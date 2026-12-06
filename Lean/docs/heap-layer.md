@@ -155,39 +155,40 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
    named `childAt` and `rotateAt`, apart from the zipper's (§7, decision 4).
    ```lean
    -- Sketch.
-   theorem rotateAt_refines (hl : Located h head a t path) (ht : t = .node c l a (.node c' rl b rr)) :
+   theorem rotateAt_refines (hl : Located h head a t path)
+       (ht : t = .node c l a (.node c' rl b rr)) :
        Located (rotateAt h a .left) head b (Oris.RB.rotate .left t) path
    ```
    The plan had the theorem also state which addresses changed (`a`, `b`, `rl`'s root, the
    parent, and `head` when `rl` is empty). As built, that list is `rotateAt_refines_left_frame`
    and `_right_frame`, with `head` arising as `(h b).left` when `rl` is empty.
-2. ✅ [step 3a] **`attach_to`, `substitute_with` and `switch_with`.** Each performs the zipper step that
-   `insert` (fill the empty hole with a red leaf) or `eraseAt` (splice, then put the successor in
-   the erased node's place) performs. `switch_with` is the first theorem where the tree of
-   addresses changes but its keys don't. As built: `attachTo_refines` (from an empty hole at
-   `path`, a red leaf there; `this` must be a real address off the path),
-   `substituteWith_refines_left` and `_right` (a node with no right, resp. left, child gives way to
-   its other child; the child's `parent` word names the slot, also when it is the sentinel), and
-   `switchWith_refines` (`node c l node r` becomes `node c l this r` for an address `this` outside
-   the tree and its path; `node`'s children's `parent` words name `this`: for the sentinel, the
-   value step 3c's hole invariant starts from). Each operation also has a per-address
-   description, `_apply` (for `rotate` too: `rotateAt_apply`, which shortened the rotation proofs:
-   at step 3a, Heap.lean elaborated in about 2.4 seconds instead of 24), and the list of the
-   records it changes, `_frame`.
-3. ✅ [step 3b] **`insert_fixup` performs `insFix`.** Its loop invariant is `Located h head cur t path`, `p`
-   being `cur`'s parent or `head`, plus the colours `insFix` assumes. As built
-   (`insertFixupLoop_refines`, `insertFixup_refines`): the invariant is `Located` alone, with `cur`
-   a real node, and the colours are read through it (`Rep.red_eq`), so the theorem holds for every
-   located input, valid red-black tree or not, with one more hypothesis: the tree's root is black
-   (`rootColour path ≠ some .red`). Without it, a red parent at the root sends the Rust into its
-   black-uncle branch at the sentinel, where `insFix` stops (`Fixup.lean`'s red-root departure).
-   The first fuel theorem, `insertFixup_refines_depth`, asks for fuel at least the starting tree's
-   `RBNode.depth` (its height in edges plus one, as §2 planned); the proof needs only the hole's
-   depth plus one. The proof's tools: `Located.up_left`/`_right` and `down_left`/`_right` (moving
-   along the path), `Located.paint` (`set_colour`), `rotateAt_red` and `Tree.makeBlack_root` (the
-   final `make_black` is the zipper's `setBlack`); since the audit of 2026-11-21, also one lemma per
-   branch of the loop (`insertFixupLoop_red_uncle`, `_black_uncle_outer`, `_black_uncle_inner`,
-   for either side), `Rep.ne_root` and `rotateAt_sentinel`, which step 3c reuses.
+2. ✅ [step 3a] **`attach_to`, `substitute_with` and `switch_with`.** Each performs the zipper step
+   that `insert` (fill the empty hole with a red leaf) or `eraseAt` (splice, then put the successor
+   in the erased node's place) performs. `switch_with` is the first theorem where the tree of
+   addresses changes but its keys don't. As built: `attachTo_refines` (from an empty hole at `path`,
+   a red leaf there; `this` must be a real address off the path), `substituteWith_refines_left` and
+   `_right` (a node with no right, resp. left, child gives way to its other child; the child's
+   `parent` word names the slot, also when it is the sentinel), and `switchWith_refines`
+   (`node c l node r` becomes `node c l this r` for an address `this` outside the tree and its path;
+   `node`'s children's `parent` words name `this`: for the sentinel, the value step 3c's hole
+   invariant starts from). Each operation also has a per-address description, `_apply` (for `rotate`
+   too: `rotateAt_apply`, which shortened the rotation proofs: at step 3a, Heap.lean elaborated in
+   about 2.4 seconds instead of 24), and the list of the records it changes, `_frame`.
+3. ✅ [step 3b] **`insert_fixup` performs `insFix`.** Its loop invariant is
+   `Located h head cur t path`, `p` being `cur`'s parent or `head`, plus the colours `insFix`
+   assumes. As built (`insertFixupLoop_refines`, `insertFixup_refines`): the invariant is `Located`
+   alone, with `cur` a real node, and the colours are read through it (`Rep.red_eq`), so the theorem
+   holds for every located input, valid red-black tree or not, with one more hypothesis: the tree's
+   root is black (`rootColour path ≠ some .red`). Without it, a red parent at the root sends the
+   Rust into its black-uncle branch at the sentinel, where `insFix` stops (`Fixup.lean`'s red-root
+   departure). The first fuel theorem, `insertFixup_refines_depth`, asks for fuel at least the
+   starting tree's `RBNode.depth` (its height in edges plus one, as §2 planned); the proof needs
+   only the hole's depth plus one. The proof's tools: `Located.up_left`/`_right` and
+   `down_left`/`_right` (moving along the path), `Located.paint` (`set_colour`), `rotateAt_red` and
+   `Tree.makeBlack_root` (the final `make_black` is the zipper's `setBlack`); since the audit of
+   2026-11-21, also one lemma per branch of the loop (`insertFixupLoop_red_uncle`,
+   `_black_uncle_outer`, `_black_uncle_inner`, for either side), `Rep.ne_root` and
+   `rotateAt_sentinel`, which step 3c reuses.
 4. ✅ [step 3c] **`erase_fixup` performs `delFix`.** The loop invariant adds a **hole invariant**:
    when `cur` is `head`, `head`'s scratch parent and side are the hole's. The loop reads `cur`'s
    `parent` word only at the top of an iteration, before any write, and every iteration after the
