@@ -1,11 +1,12 @@
 # Design note — the heap layer (`Oris/RB/Heap.lean` and `Oris/RB/Heap/`)
 
 *Status: agreed, 2026-11-14. Steps 1, 1b, 2, 3a, 3b and 3c are done (§5; 3a and 3b on 2026-11-21,
-3c on 2026-11-22); steps 3d and 4 are not yet written. Decisions taken are recorded in §7.*
+3c on 2026-11-22); steps 3d and 4 (in three parts, 4a–4c) are not yet written. Decisions taken
+are recorded in §7.*
 
-*Numbering.* "Step N" (with its parts 1b and 3a–3d) is always a row of §5's plan; "§4, theorem
-N" is an item of §4's list of theorems. Step 3a is theorem 2, 3b theorem 3, 3c theorem 4, 3d
-theorem 5, and step 4 theorems 6 and 7.
+*Numbering.* "Step N" (with its parts 1b, 3a–3d and 4a–4c) is always a row of §5's plan; "§4,
+theorem N" is an item of §4's list of theorems. Step 3a is theorem 2, 3b theorem 3, 3c theorem 4,
+3d theorem 5, 4a and 4b theorem 6, and 4c theorem 7.
 
 `Oris/RB/Fixup.lean` proves `rbtree.rs`'s red-black algorithm correct **on zippers**: a node
 together with its chain of parents is a `(subtree, path)` pair, and the fix-ups are functions on
@@ -132,14 +133,14 @@ The frame lemma takes the form "a heap that agrees on every address of `t` repre
 (`Rep.frame`), with a variant for the subtree a rotation moves across, whose first node takes a
 new `parent` and side (`Rep.reroot`).
 
-**Left for step 4** (§4, theorem 6; found by the audit of 2026-11-15). `Tree` does not require
-`head ≠ null`: in a heap whose sentinel is at `0`, the root reads as not attached, and
-`erase_counted` would take the `Link` branch. And nothing constrains `prev` and `next`, which
-`erase_counted`'s branch choice (`chained`) reads. The step-4 theorems will add `head ≠ null` (to
-`Tree`, or as a hypothesis), and `Groups` must pin `prev = a` for an attached node with no
-equal-key duplicates. No theorem so far depends on `erase_counted`'s branch choice; the step-4
-theorems about its `Node` branch will take `!chained h node` as a hypothesis or derive it from
-`Groups`.
+**Left for step 4** (§4, theorem 6, steps 4a and 4b; found by the audit of 2026-11-15). `Tree`
+does not require `head ≠ null`: in a heap whose sentinel is at `0`, the root reads as not
+attached, and `erase_counted` would take the `Link` branch. And nothing constrains `prev` and
+`next`, which `erase_counted`'s branch choice (`chained`) reads. The step-4b theorems will add
+`head ≠ null` (to `Tree`, or as a hypothesis), and `Groups` must pin `prev = a` for an attached
+node with no equal-key duplicates. No theorem so far depends on `erase_counted`'s branch choice;
+the step-4a theorems about its `Node` branch will take `!chained h node` as a hypothesis, which
+step 4b derives from `Groups`.
 
 ## 4. The theorems, in order
 
@@ -223,13 +224,28 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
    depth plus one, the hole possibly empty.
 5. [step 3d] **The cached root (§6).** `erase_fixup` with the root read once produces the same
    heap and the same rotation count as with HPHA's re-reads, **given a black root**: on a red
-   root the two readings differ (§6).
-6. [step 4] **`insert_counted` and `erase_counted`, whole.** The descent loops perform `zoom`.
-   The `Node` branches then perform `Oris.RB.insert` and `Oris.RB.erase`. The `Chain`, `Link` and
-   `Promote` branches leave the tree of keys unchanged and update `Groups` as described in §1.
-7. [step 4] **The transfer theorems.** `insert_spec` and `erase_spec` restated for the heap
+   root the two readings differ (§6). **Decided** (2026-12-06; §7, decision 6): proven as the
+   equality §6 sketches, not as step 3c's refinement proven again for the Rust's reading. That
+   refinement, and its fuel theorem, then follow from step 3c's as corollaries.
+6. [steps 4a, 4b] **`insert_counted` and `erase_counted`, whole.** The descent loops perform
+   `zoom`. The `Node` branches then perform `Oris.RB.insert` and `Oris.RB.erase`. The `Chain`,
+   `Link` and `Promote` branches leave the tree of keys unchanged and update `Groups` as described
+   in §1. In two parts (§7, decision 7):
+   - **Step 4a, the descents and the `Node` branches**, without the chains. `insertDescent`
+     performs `zoom` (it stops at an element with an equal key, or at the empty hole where the
+     key belongs) and `successorDescent` finds the in-order successor, each with a fuel theorem;
+     `insert_counted`'s `Node` branch performs `Oris.RB.insert` (steps 3a and 3b) and
+     `erase_counted`'s performs `Oris.RB.erase` (steps 3a, 3c and 3d), given `!chained h node`.
+   - **Step 4b, the chains.** The relation `Groups h t gs` (§3), with `head ≠ null` and `prev = a`
+     for an attached node with no equal-key duplicates (§3, "Left for step 4"). The `Chain`
+     (`link_into_chain`), `Link` (`unlink_from_chain`) and `Promote` (`switch_with`, then
+     `unlink_from_chain`) branches leave the tree of keys unchanged and update `Groups`; every
+     branch preserves `Groups`; and `Groups` gives the `Node` branch's `!chained h node`.
+7. [step 4c] **The transfer theorems.** `insert_spec` and `erase_spec` restated for the heap
    operations, so that "valid, ordered, the right elements, at most two or three rotations"
-   becomes a statement about `rbtree.rs`'s pointer code itself.
+   becomes a statement about `rbtree.rs`'s pointer code itself. They derive the fix-ups'
+   hypotheses (the black root, and `DelFixClean` through `delFixClean_of_balanced`) from a valid
+   tree.
 
 ## 5. Plan and checkpoints
 
@@ -243,7 +259,9 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
 | 3b ✅ | §4, theorem 3: `insert_fixup` (2026-11-21) | `insert_fixup` performs `insFix`; the first fuel theorem |
 | 3c ✅ | §4, theorem 4: `erase_fixup`, the hole invariant, `DelFixClean` (2026-11-22) | `erase_fixup` performs `delFix`; the second fuel theorem |
 | 3d | §4, theorem 5: the cached root (§6) | The two root readings agree on a black root |
-| 4 | §4, theorems 6 and 7, chains included | `insert_spec` and `erase_spec` hold for the pointer code |
+| 4a | §4, theorem 6: the descents and the `Node` branches | The descents perform `zoom`, with their fuel theorems; the `Node` branches perform `Oris.RB.insert` and `Oris.RB.erase` |
+| 4b | §4, theorem 6: the chains, `Groups` | The `Chain`, `Link` and `Promote` branches leave the tree of keys unchanged and update `Groups`; every branch preserves it |
+| 4c | §4, theorem 7: the transfer theorems | `insert_spec` and `erase_spec` hold for the pointer code; the frame lemmas still used by no proof are reconsidered (`docs/audits/2026-11-21-fresh-eyes/`) |
 
 At every step, the build, the audit, the kernel replay and the cross-check stay green
 (`../CLAUDE.md`).
@@ -328,6 +346,17 @@ both ports. It would then be fixed as a patch, with an entry in `Cpp/ERRATA.md`
    zippers alone (`Side.other`, `nodup_node`, `pathDepth`, `rootColour`) moved to `Fixup.lean`,
    generalised from addresses to any element type. Steps 3c, 3d and 4 add parts of their own
    (`EraseFixup.lean`, `CachedRoot.lean`, `Counted.lean`).
+6. **Step 3d is an equality** (decided 2026-12-06). The cached-root theorem states that the two
+   readings return the same heap and the same rotation count (§6), instead of proving step 3c's
+   refinement again for the Rust's reading. An equality of whole heaps says more than two
+   refinements that agree on the tree: it covers every field of every address, the sentinel's
+   scratch included, so whatever is proven about HPHA's reading, now or later, holds for the
+   Rust's. Step 3c's step lemmas are stated for either reading, so the proof can reuse them.
+7. **Step 4 in three parts** (decided 2026-12-06): 4a, the descents and the `Node` branches; 4b,
+   the chains; 4c, the transfer theorems (§4, theorems 6 and 7; §5), one pull request each. The
+   split follows the theorems' dependencies: the `Node` branches need nothing of the chains but
+   `!chained h node`, a hypothesis in 4a that 4b derives from `Groups`, and the transfer theorems
+   need both.
 
 ## 8. What stays outside the heap layer
 

@@ -164,9 +164,9 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
 - **The rest of the pointer layer.** Six pointer functions are proven (above), `erase_fixup` in
   HPHA's reading. Still open, in the design note's order: the cached root (step 3d: the Rust
   reads `erase_fixup`'s root once, HPHA and the zipper model re-read it; the heap model runs both
-  readings and finds no difference), and the counted operations with their descents and the
-  duplicate-key chains (step 4). Until then, that part of the correspondence rests on the
-  write-by-write transcription and on the cross-check.
+  readings and finds no difference), and the counted operations with their descents (step 4a),
+  the duplicate-key chains (step 4b) and the transfer theorems (step 4c). Until then, that part
+  of the correspondence rests on the write-by-write transcription and on the cross-check.
 - **The `Link` and `Promote` branches** of `erase_counted` and the `Chain` branch of
   `insert_counted` change the equal-key chains, not the tree of keys: they belong to the heap
   layer, where a tree node carries its chain.
