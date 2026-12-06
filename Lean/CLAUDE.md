@@ -20,8 +20,9 @@ Run from `Lean/`, in bash (on Windows, Git Bash; elan installs the pinned toolch
 2. `lake exe audit` (`Tools/Audit.lean`) — the axiom audit, run outside the build: every
    declaration of every Oris and RBTree module rests on the three standard axioms alone,
    `Oris.lean` imports every module under `Oris/`, every Oris declaration is in the `Oris`
-   namespace, and no proof module uses a banned construct (`CONVENTIONS.md` § *Kernel-only
-   proofs*). It must print `standard axioms only` and `clean`, and exit 0.
+   namespace, no proof module uses a banned construct (`CONVENTIONS.md` § *Kernel-only
+   proofs*), and the proof modules and the Markdown files under `Lean/` stay within 100 columns
+   (§ *Doc comments*). It must print `standard axioms only` and `clean`, and exit 0.
 3. `lake env leanchecker --fresh Oris` — replays every declaration through the kernel from
    scratch (about a minute); it must exit 0.
 4. When `Oris/RB/`, `Tools/XCheck.lean` or `../Rust/src/rbtree.rs` changes, the cross-check

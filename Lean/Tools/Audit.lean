@@ -33,7 +33,9 @@ Four checks, each failing the run:
    `set_option` other than `maxHeartbeats` and `maxRecDepth` (in particular
    `debug.skipKernelTC`), and the constructs `CONVENTIONS.md` bans (`sorry`, `axiom`,
    `native_decide`, `implemented_by`, ...). And every line, comments included, stays within 100
-   characters (`CONVENTIONS.md`, § Doc comments).
+   characters (`CONVENTIONS.md`, § Doc comments), as does every line of the Markdown files under
+   `Lean/` (`.lake/` and the vendored `RBTree/README.md` excepted), but for table rows and lines
+   with no space in them, such as a long URL.
 
 What this does not check: that each proof was actually checked by the kernel. A module can add a
 declaration with the kernel check switched off; checks 2 and 4 make that hard to do unnoticed, and
@@ -158,6 +160,30 @@ def lintFile (path : FilePath) : IO (Array String) := do
       bad := bad.push s!"{path}:{ln}: line of {n} characters (at most {maxColumns})"
   return bad
 
+/-- The Markdown files the width rule covers: every `.md` file under `Lean/`, but those under
+`.lake/` (build output and dependencies) and the vendored `RBTree/README.md`, kept verbatim. -/
+def markdownFiles : IO (Array FilePath) := do
+  let all ← (⟨"."⟩ : FilePath).walkDir (enter := fun p => pure (p.fileName != some ".lake"))
+  let rel := all.filterMap fun p =>
+    if p.extension == some "md" then some (p.components.filter (· != ".")) else none
+  let ours := (rel.filter (· != ["RBTree", "README.md"])).map System.mkFilePath
+  return ours.qsort (·.toString < ·.toString)
+
+/-- The width findings for one Markdown file: every line over `maxColumns` characters, but table
+rows (a `|` after the indentation) and lines with no space after the indentation (a link or a URL,
+which cannot be broken). -/
+def lintMarkdown (path : FilePath) : IO (Array String) := do
+  let src ← IO.FS.readFile path
+  let mut bad : Array String := #[]
+  let mut ln := 0
+  for line in src.splitOn "\n" do
+    ln := ln + 1
+    let n := line.length - (if line.endsWith "\r" then 1 else 0)
+    let body := (line.toList.take n).dropWhile (· == ' ')
+    if n > maxColumns && body.head? != some '|' && body.contains ' ' then
+      bad := bad.push s!"{path}:{ln}: line of {n} characters (at most {maxColumns})"
+  return bad
+
 /-- An equation lemma Lean generated, on first use, about a constant defined outside the `Oris`
 modules (`RBTree.RBNode.forM.match_1.eq_1`, ...): the lemma is filed under the module that used it,
 but its name is the foreign constant's. -/
@@ -218,6 +244,11 @@ def main : IO UInt32 := do
   -- 4. Lint.
   for f in orisFiles do
     problems := problems ++ (← lintFile f)
+  let mdFiles ← markdownFiles
+  if mdFiles.isEmpty then
+    problems := problems.push "no Markdown file found under Lean/: run from Lean/"
+  for f in mdFiles do
+    problems := problems ++ (← lintMarkdown f)
   -- Report.
   let orisCount := counts.getD `Oris 0
   let rbCount := counts.getD `RBTree 0
@@ -227,7 +258,8 @@ def main : IO UInt32 := do
   if problems.isEmpty then
     IO.println s!"audited {orisCount} declarations from {orisMods.size} Oris modules and \
       {rbCount} from {rbFiles.size + 1} RBTree modules: standard axioms only"
-    IO.println s!"namespaces, imports and lint ({orisFiles.size} files): clean"
+    IO.println s!"namespaces, imports and lint ({orisFiles.size} Lean files, \
+      {mdFiles.size} Markdown files): clean"
     return 0
   IO.println s!"audit failed: {problems.size} problems"
   return 1

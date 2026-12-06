@@ -27,14 +27,16 @@ proves it, and the cross-check runs against the Rust.
 | Create a `.lean` file | [File layout](#file-layout), [the audit covers it](#the-audit-covers-every-module) |
 | Write a `def` that models Rust code | [Transcription](#transcription-rules), [departures](#departures-are-listed) |
 | Write a theorem | [Kernel-only](#kernel-only-proofs), [statement honesty](#statements-say-what-the-doc-says), [naming](#naming), [proof robustness](#proof-robustness) |
+| Give a theorem a hypothesis about the state it starts from | [Every hypothesis is needed](#statements-say-what-the-doc-says) |
 | Write a recursive `def` or theorem | [Termination](#termination) |
 | Prove that heap code performs a zipper step | [Heap-layer proof patterns](#heap-layer-proof-patterns) |
 | Write a `def` that is not a model of Rust code | [Proof devices](#proof-devices) |
-| Try something out, or audit the proofs | [Scratch work and audits](#scratch-work-and-audits) |
+| Try something out, quote a figure in a doc, or audit the proofs | [Scratch work, evidence and audits](#scratch-work-evidence-and-audits) |
+| Finish a step of a design note's plan | [Finishing a step](#finishing-a-step) |
 | Change `Tools/Audit.lean` | [What the checks reject](#what-the-checks-reject) |
 | Reach for `native_decide`, `bv_decide`, `sorry`, `axiom`, `admit` | [Kernel-only](#kernel-only-proofs) — don't |
 | Model a `usize` computation | [Machine arithmetic](#machine-arithmetic) |
-| Write a `-- ...` or `/-- ... -/` comment | [Doc comments](#doc-comments) |
+| Write a `-- ...` or `/-- ... -/` comment, or Markdown under `Lean/` | [Doc comments](#doc-comments) |
 | Touch `RBTree/` | [Vendored code](#vendored-code) |
 | Change `rbtree.rs`, `tree.rs`, `bucket.rs` or `align.rs` | [Keeping the model in step](#keeping-the-model-in-step-with-the-rust) |
 | Bump `lean-toolchain` or the Batteries pin | [Toolchain](#toolchain) |
@@ -76,7 +78,7 @@ is too slow for the kernel is a sign to restate the lemma (prove it for a symbol
 ### What the checks reject
 
 Each case below was added to a module of a scratch copy of the project and rejected. If you change
-`Tools/Audit.lean`, re-run them all on a scratch copy (last re-run: 2026-11-21).
+`Tools/Audit.lean`, re-run them all on a scratch copy (last re-run: 2026-12-06).
 
 | Case | Rejected by |
 |---|---|
@@ -87,6 +89,7 @@ Each case below was added to a module of a scratch copy of the project and rejec
 | an `#eval!` (added 2026-11-21) | the audit's lint (any `#` command) |
 | a `_root_.Lean...` name (added 2026-11-21) | the audit's lint (any `Lean` name component) |
 | a line over 100 characters (added 2026-11-21) | the audit's lint |
+| a Markdown line over 100 characters, outside a table and with a space in it (added 2026-12-06) | the audit's lint (a table row, and a line with no space, such as a long URL, pass) |
 | a module redefining the audit's command | nothing can: the audit runs outside the build and imports no proof module (the old in-build gate could be fooled this way) |
 
 A `bv_decide` whose preprocessing closes the goal leaves an ordinary kernel proof, which the audit
@@ -158,6 +161,17 @@ a scratch copy, that every `[Std.TransCmp cmp]` a theorem takes is needed.
   `hpha_*` theorems state HPHA's `erase_fixup` assertions) or word the doc as "relies on".
 - Every hypothesis must be needed. If Lean's unused-variable linter flags a hypothesis of a
   theorem, drop it (the theorem becomes stronger) rather than silencing the linter.
+- **The linter is not enough.** It sees only a hypothesis the proof never uses; a hypothesis the
+  proof uses can still be one the statement does not need. So a headline theorem (one a design
+  note plans or the README cites) shows that each hypothesis about the state it starts from is
+  needed (the black root, the hole invariant, `DelFixClean`; not those that only say what the
+  input is, such as a located subtree): a counterexample that meets every other hypothesis and
+  falsifies the conclusion. Prefer a kernel-checked theorem on concrete data, named
+  `<theorem>_needs_<hypothesis>` (`eraseFixup_cached_eq_needs_delFixClean`, proven by `decide`
+  on a concrete heap); otherwise record the counterexample in the theorem's doc, with the
+  evidence behind it ([Scratch work, evidence and audits](#scratch-work-evidence-and-audits)).
+  The data is a `private def` next to its theorem, whose doc names the theorem (`cexHeapClean`);
+  it is never defined in `Heap/Model.lean`.
 - Give the result its strongest honest form: prefer an equation with an independent reference
   (`insert_spec`: the same `toList` as the library's verified `RBNode.insert`) over a property
   checked in isolation.
@@ -220,6 +234,15 @@ How the refinement proofs of `Oris/RB/Heap/` are built; follow the same shapes f
 - **Mirror images.** Each case comes as `_left` and `_right`, written out; a side-generic lemma is
   preferred wherever the statement does not depend on the side (`rotateAt_sentinel`, the step
   lemmas).
+- **State a lemma in the form its users rewrite with.** `rw` finds its pattern by its head
+  symbol, so it does not see through an `abbrev` or a definition: a lemma about the loop's exit
+  says `rootOf head false root₀ H`, as the step lemmas leave it, not the address it unfolds to,
+  and opens its proof with `show` to the unfolded form (`finish_exit_eq`).
+- **Expose a witness without changing a statement.** When a later step needs what a theorem
+  builds and then hides (behind `∃`, or by concluding something weaker), split out a core theorem
+  that returns it (`finish_left_located`, which names the located subtree the finish leaves) and
+  prove the original from the core, its statement unchanged (`finish_left`), so that its users do
+  not change.
 
 ### Proof devices
 
@@ -233,14 +256,47 @@ Such a **proof device** is allowed when:
    ...), so it adds nothing a reader must trust;
 3. it is never defined in `Heap/Model.lean`, which holds only transcriptions.
 
+Counterexample data (`cexHeapClean`; see
+[Statements say what the doc says](#statements-say-what-the-doc-says)) is not a proof device: it
+names no transcription, and the theorem that uses it states all a reader must trust.
+
 ---
 
-## Scratch work and audits
+## Finishing a step
+
+A step of a design note's plan (`docs/heap-layer.md`, §5) is finished in its own pull request,
+together with every place that records what is proven, so that none of them falls behind (the
+`Heap.lean` overview's opening line still named steps 1 to 3b two weeks after step 3c merged). In
+the same pull request:
+
+1. **The design note**: the status line; in §4, the theorem's ✅ and its "As built" paragraph; in
+   §5, the row's ✅ and date; any section that sketched the step (§6 for step 3d).
+2. **The layer's overview module** (`Oris/RB/Heap.lean`): the step's bullet, what remains, the
+   file list.
+3. **The module docs that pointed forward to the step** ("... is step 3d") now name what proves
+   it, and so do the departures it settles: the module docs' lists and the table of
+   [Departures are listed](#departures-are-listed).
+4. **`README.md`**: what is proven, what is not (yet), and the layout row of a new file.
+5. **This file's [File layout](#file-layout)**, for a new file.
+6. **`../CHANGELOG.md`**: a bullet under `[Unreleased]` naming the theorems a reader would cite.
+7. **`../ROADMAP.md`**: the layer's status.
+
+Then search the tree for the step's name and for the words a plan uses ("expected", "to be
+proven", "evidence so far", "not yet", "remain"): each hit is either still true or updated.
+
+---
+
+## Scratch work, evidence and audits
 
 - **Scratch files** go outside `Oris/` (a `Scratch.lean` next to `Oris.lean`, or outside the
   repository), are checked with `lake env lean <file>`, which reads the built project without
   changing it, and are never committed. Before committing, delete them; `lake build` does not see
   them, but they confuse a reader of `git status`.
+- **Evidence.** A figure or a counterexample that a doc quotes and no theorem states (the counts
+  of a search, a timing) comes from a script kept in `docs/evidence/<date>-<name>/`, which the doc
+  cites: the script (with the SPDX header, the commit it last ran against and how to run it; not
+  built, not maintained) and a `README.md` (what it tests, the method, the results, and what
+  became theorems). An exploration that no doc quotes stays scratch.
 - **Audits.** A full audit keeps its record in `docs/audits/<date>-<name>/`: `findings.json`
   (every finding with its verdict, and the corrected fix where a verifier changed it), the scratch
   files behind the findings in `scratch/` (each with the SPDX header, not built, not maintained),
@@ -290,6 +346,7 @@ case analysis on its argument may recurse on an explicit size bound instead
 | Lemma about a definition | `<def>_<property>` | `insFix_toList`, `delFix_rotations`, `stage2L_balanced` |
 | Mirror-image standalone theorems | suffix `_left` / `_right` | `hpha_sibling_not_sentinel_left` |
 | Correctness theorem of an operation | `<def>_spec` | `insert_spec`, `erase_spec`, `normalizeSize_spec` |
+| A hypothesis of a theorem is needed (a counterexample without it) | `<theorem>_needs_<hypothesis>` | `eraseFixup_cached_eq_needs_delFixClean`, `_needs_blackRoot` |
 | A fact HPHA asserts | `hpha_<fact>` | `hpha_far_child_red_left` |
 | A fact about HPHA's own code | `hpha_<function>_...`, or `<def>_<property>` for a model of HPHA's code | `hpha_normalize_SIZE_MAX`; `hphaMask_eq` (about the model `hphaMask`) |
 
@@ -308,7 +365,9 @@ bound), `_balanced` (red-black invariant), `_spec` (the operation's full contrac
   Lemmas that only serve one proof may go without.
 - Backtick Rust and Lean identifiers. Name Rust functions as the Rust spells them, and say which
   file they are in the first time.
-- Lines stay within 100 columns, as in the ports.
+- Lines stay within 100 columns, as in the ports: in `.lean` files and in the Markdown under
+  `Lean/` alike, but for Markdown table rows and lines with no space in them (a long URL). The
+  audit checks both, counting characters, not bytes; the vendored files keep their own.
 
 ## File layout
 
@@ -325,7 +384,7 @@ bound), `_balanced` (red-black invariant), `_spec` (the operation's full contrac
 | `Oris/RB/Heap/EraseFixup.lean` | `erase_fixup`, HPHA's reading, performs `delFix` |
 | `Oris/RB/Heap/CachedRoot.lean` | `erase_fixup`'s two root readings agree; step 3c's theorems for the Rust's reading (later parts: `Counted.lean`, ...) |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer) |
-| `docs/` | Design notes (`heap-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them, not built |
+| `docs/` | Design notes (`heap-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
 | `RBTree/` | Vendored, verbatim |
 
 ---
