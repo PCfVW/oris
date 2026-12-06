@@ -17,6 +17,12 @@
 *.py   text eol=lf
 *.patch -text
 
+# Lean: the proofs and the toolchain pins. Stored LF like the sources above; without
+# a rule, core.autocrlf=true checked them out as CRLF on Windows.
+*.lean text eol=lf
+Lean/lean-toolchain text eol=lf
+Lean/lake-manifest.json text eol=lf
+
 # Trace corpus: the transition records are compared byte for byte across three
 # implementations and three OSes, so a CRLF checkout must never touch them.
 *.trace  text eol=lf
