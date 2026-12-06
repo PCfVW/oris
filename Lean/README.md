@@ -138,24 +138,25 @@ chained inserts, 1,554 `Link` and 1,188 `Promote` erases), and the tree's size g
 phases that drain it to empty 75 times, so the fix-ups also run at the root (82 erases rotate at
 the root; every rotation count from 0 to 3 occurs). A chain member not attached to the tree
 appears only by id, in its group's chain: its children, side and colour, which `link_into_chain`
-writes and `switch_with` overwrites before any read, are checked by reading the model only. `lake exe xcheck` replays the same operations through two Lean models and
-fails on any difference:
+writes and `switch_with` overwrites before any read, are checked by reading the model only.
+`lake exe xcheck` replays the same operations through two Lean models and fails on any
+difference:
 
 - the zipper model the theorems are about (`Oris/RB/Fixup.lean`), against the tree of keys;
-- the heap model (`Oris/RB/Heap/Model.lean`), which runs the Rust's pointer code write by write on a
-  model heap, against the whole line. On every erase it also runs `erase_fixup` with HPHA's
+- the heap model (`Oris/RB/Heap/Model.lean`), which runs the Rust's pointer code write by write
+  on a model heap, against the whole line. On every erase it also runs `erase_fixup` with HPHA's
   reading of the root (re-read at each use, where the Rust reads it once) and requires the same
   rotation count and the same heap.
 
 It also fails if the trace is truncated (it ends with an `XC-END` line giving its counts), or if
 it stops exercising an operation kind, a rotation count, an emptied tree or a rotation at the
 root (an erase of a node other than the root that changes the root: erasing the root itself
-changes it without any rotation, so it does not count). Both
-models agree with the Rust on all 20,000 lines, and the two root readings give identical heaps
-on all 9,935 erases. `xcheck` was checked to fail on a flipped side bit, a changed chain member
-or a changed sentinel field in the trace (its right link included); on a truncated trace, a stale `XC-END` line, lines
-after it, a trace missing a rotation count or never emptying the tree, and empty input; and,
-injected into the heap model, on a black new node in `attach_to` and a chain link written the
+changes it without any rotation, so it does not count). Both models agree with the Rust on all
+20,000 lines, and the two root readings give identical heaps on all 9,935 erases. `xcheck` was
+checked to fail on a flipped side bit, a changed chain member or a changed sentinel field in the
+trace (its right link included); on a truncated trace, a stale `XC-END` line, lines after it, a
+trace missing a rotation count or never emptying the tree, and empty input; and, injected into
+the heap model, on a black new node in `attach_to` and a chain link written the
 wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds at all:
 `rotateAt_refines_left` fails.) The run takes about 15 seconds after building.
 
@@ -164,9 +165,9 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
 - **The rest of the pointer layer.** Six pointer functions are proven (above), `erase_fixup` in
   HPHA's reading. Still open, in the design note's order: the cached root (step 3d: the Rust
   reads `erase_fixup`'s root once, HPHA and the zipper model re-read it; the heap model runs both
-  readings and finds no difference), and the counted operations with their descents and the
-  duplicate-key chains (step 4). Until then, that part of the correspondence rests on the
-  write-by-write transcription and on the cross-check.
+  readings and finds no difference), and the counted operations with their descents (step 4a),
+  the duplicate-key chains (step 4b) and the transfer theorems (step 4c). Until then, that part
+  of the correspondence rests on the write-by-write transcription and on the cross-check.
 - **The `Link` and `Promote` branches** of `erase_counted` and the `Chain` branch of
   `insert_counted` change the equal-key chains, not the tree of keys: they belong to the heap
   layer, where a tree node carries its chain.

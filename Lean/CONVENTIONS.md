@@ -143,7 +143,7 @@ settles it. The current ones (update this table with the module docs):
 |---|---|---|
 | `Fixup.lean` | `erase_fixup`'s root: the model re-reads it, as HPHA does; the Rust reads it once | step 3d, the cached-root theorem (it needs a black root: on a red root the readings differ) |
 | `Fixup.lean` | `paint`, `setBlack`, `setRed` leave `nil` alone where the Rust's `make_black` writes the sentinel's colour bit | harmless: reachable only when an erase empties the tree, black over black |
-| `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` (HPHA's reading); step 3d (the Rust's reading of `erase_fixup`); step 4 (the descents) |
+| `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` (HPHA's reading); step 3d (the Rust's reading of `erase_fixup`); step 4a (the descents) |
 | `Heap/Model.lean` | `eraseFixupHpha` reads the root before testing `cur`'s colour, where HPHA's `&&` short-circuits | harmless: a read |
 
 Lean's unused-variable linter does not see instance arguments: check by hand, by deleting it in
