@@ -131,7 +131,9 @@ and nothing more unless stated:
 - `eraseFixup_cached_eq`: the Rust's `erase_fixup`, which reads the root once, and HPHA's, which
   re-reads it, return the same heap and the same rotation count on those inputs, in a tree with a
   black root (on a red root they can differ); hence `eraseFixup_refines` and
-  `eraseFixup_refines_depth`, the two theorems above for the Rust's reading.
+  `eraseFixup_refines_depth`, the two theorems above for the Rust's reading. Each hypothesis is
+  needed: `eraseFixup_cached_eq_needs_delFixClean`, `_needs_hole` and `_needs_blackRoot` exhibit
+  heaps on which the two readings differ without it.
 
 **The model agrees with the Rust code.** `rbtree.rs`'s ignored test
 `print_lean_model_cross_check_trace` runs 20,000 inserts and erases and prints, after each, the

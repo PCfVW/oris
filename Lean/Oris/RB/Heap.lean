@@ -39,7 +39,8 @@ Steps 1 to 3d of the heap layer, as numbered in the plan of `Lean/docs/heap-laye
   once, as the Rust does, and re-reading it, as HPHA does, return the same heap and the same
   rotation count, on every input of step 3c's theorem, in a tree with a black root (on a red root
   they can differ). Step 3c's theorems follow for the Rust's reading: `eraseFixup_refines` and
-  `eraseFixup_refines_depth`.
+  `eraseFixup_refines_depth`. Each hypothesis is needed: `eraseFixup_cached_eq_needs_delFixClean`,
+  `_needs_hole` and `_needs_blackRoot` give a heap on which the readings differ without it.
 
 Step 4 remains, in three parts: 4a (the descents and the `Node` branches), 4b (the chains) and 4c
 (the transfer theorems).

@@ -343,13 +343,16 @@ no fidelity bug and no `Cpp/ERRATA.md` entry; its proof follows the general argu
 root, and on two black nodes when it was (the old `p`, made black by the fourth case; the new
 root, which took the root's colour, black, or was made black by the first case).
 
-**Each hypothesis is needed.** A scratch search, run on the model and not kept in the repository,
-went through every tree of up to 6 nodes (every shape, every colouring), every position of `cur`
-(every node and every empty hole) and, at a hole, every scratch value (a parent among the null
-address, the sentinel and the tree's nodes, on either side), the sentinel at address 1. With the
-scratch the hole invariant asks for, 68,509 inputs have a black root, and the 33,625 of them that
-meet `DelFixClean` give equal results. Dropping one hypothesis, the others holding, gives inputs
-on which the two readings return different results:
+**Each hypothesis is needed**, as three kernel-checked theorems state:
+`eraseFixup_cached_eq_needs_delFixClean`, `_needs_hole` and `_needs_blackRoot`, each a concrete heap
+meeting every other hypothesis on which the two readings differ, with fuel the tree's depth plus
+one. They are the smallest counterexamples a search found (`docs/evidence/2026-12-06-cached-root/`).
+The search, run on the model, went through every tree of up to 6 nodes (every shape, every
+colouring), every position of `cur` (every node and every empty hole) and, at a hole, every scratch
+value (a parent among the null address, the sentinel and the tree's nodes, on either side), the
+sentinel at address 1. With the scratch the hole invariant asks for, 68,509 inputs have a black
+root, and the 33,625 of them that meet `DelFixClean` give equal results. Dropping one hypothesis,
+the others holding, gives inputs on which the two readings return different results:
 - **`DelFixClean`**: 816 of the other 34,884 inputs differ. A smallest one: the tree
   `((· 2R ·) 3B ((· 4B ·) 5B ·))`, the hole left of 4, whose sibling is empty; node 2 ends red in
   the Rust's reading, black in HPHA's, with three rotations in each. On a valid tree `DelFixClean`

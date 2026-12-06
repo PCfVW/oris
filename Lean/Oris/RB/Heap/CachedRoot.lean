@@ -31,8 +31,10 @@ new root, which took `p`'s red: the heaps differ (`Lean/docs/audits/2026-11-21-f
 `scratch/redroot.lean`). The tree the Rust's `erase_fixup` works on has a black root.
 
 **So are the others.** Without `DelFixClean`, or with a scratch `parent` word that is not the
-hole's, the two readings can also return different heaps: the note's §6 gives the smallest
-counterexamples, found by a search of every tree of up to 6 nodes.
+hole's, the two readings can also return different heaps. The last section proves it for each of
+the three hypotheses (`eraseFixup_cached_eq_needs_delFixClean`, `_needs_hole`, `_needs_blackRoot`),
+on the smallest counterexamples that a search of every tree of up to 6 nodes found (the note's §6;
+the search: `Lean/docs/evidence/2026-12-06-cached-root/`).
 
 There is no fuel hypothesis: the two loops run the same iterations, so they run out of fuel
 together.
@@ -385,6 +387,133 @@ theorem eraseFixup_refines_depth {fuel : Nat} {h : Heap} {head cur P : Addr} {S 
       Tree H head (delFix path x).1 := by
   rw [eraseFixup_cached_eq hl hhole hc hroot]
   exact eraseFixupHpha_refines_depth hl hhole hc hf
+
+/-! ## Each hypothesis is needed
+
+For each hypothesis of `eraseFixup_cached_eq` but the located subtree, a concrete heap that meets
+every other hypothesis and on which the two readings return different heaps, with fuel the depth
+of the tree plus one, the bound of `eraseFixup_refines_depth` (so the difference is not the fuel
+running out). Each heap is a tree of 3 or 4 nodes, at addresses from 2, with the sentinel at 1;
+`prev` and `next` are the node itself, as for a node with no equal-key duplicates. The heaps are
+compared at one node's colour bit. -/
+
+/-- The counterexample of `eraseFixup_cached_eq_needs_delFixClean`: the tree
+`((· 2R ·) 3B ((· 4B ·) 5B ·))`, unbalanced, with the sentinel's scratch naming the hole left of 4,
+whose sibling is empty. -/
+private def cexHeapClean : Heap := fun a =>
+  if a = 1 then { left := 3, right := 1, parent := 4, side := .left }
+  else if a = 2 then { left := 1, right := 1, prev := 2, next := 2, parent := 3, red := true }
+  else if a = 3 then { left := 2, right := 5, prev := 3, next := 3, parent := 1 }
+  else if a = 4 then { left := 1, right := 1, prev := 4, next := 4, parent := 5 }
+  else if a = 5 then { left := 4, right := 1, prev := 5, next := 5, parent := 3, side := .right }
+  else {}
+
+/-- The path of the hole left of 4 in `cexHeapClean`'s tree. -/
+private def cexPathClean : Path Addr :=
+  .left .black (.left .black (.right .black (.node .red .nil 2 .nil) 3 .root) 5 .nil) 4 .nil
+
+/-- **`DelFixClean` is needed**: without it, on an unbalanced tree whose hole has an empty sibling,
+the two readings differ (node 2 ends red in the Rust's, black in HPHA's, after three rotations in
+each). -/
+theorem eraseFixup_cached_eq_needs_delFixClean : ∃ (fuel : Nat) (h : Heap) (head cur P : Addr)
+    (S : Side) (x : RBNode Addr) (path : Path Addr),
+    Located h head cur P S x path ∧ (cur = head → parent h cur = P ∧ parentSide h cur = S) ∧
+      rootColour path ≠ some .red ∧ ¬ DelFixClean path x ∧
+      eraseFixup fuel h head cur ≠ eraseFixupHpha fuel h head cur := by
+  refine ⟨4, cexHeapClean, 1, 1, 4, .left, .nil, cexPathClean, ⟨.nil, ?_⟩, ?_, ?_, ?_, ?_⟩
+  · exact .left (by decide) (by decide) (by decide) (by decide) .nil
+      (.left (by decide) (by decide) (by decide) (by decide) .nil
+        (.right (by decide) (by decide) (by decide) (by decide)
+          (.node (by decide) (by decide) (by decide) (by decide) (by decide) .nil .nil)
+          (.root (by decide) (by decide) (by decide))))
+  · intro _
+    exact ⟨by decide, by decide⟩
+  · simp only [cexPathClean, rootColour, Option.getD_none, Option.getD_some, ne_eq,
+      Option.some.injEq, reduceCtorEq, not_false_eq_true]
+  · simp only [cexPathClean, DelFixClean, red?, Bool.false_eq_true, ne_eq, not_true_eq_false,
+      or_self, imp_false, false_and, not_false_eq_true]
+  · intro e
+    have e₂ := congrArg (fun o => o.map fun r => (r.1 2).red) e
+    revert e₂
+    decide
+
+/-- The counterexample of `eraseFixup_cached_eq_needs_hole`: the tree `(· 2B (· 3B (· 4R ·)))`,
+with the sentinel's scratch naming its own right side instead of the hole left of 2. -/
+private def cexHeapHole : Heap := fun a =>
+  if a = 1 then { left := 2, right := 1, parent := 1, side := .right }
+  else if a = 2 then { left := 1, right := 3, prev := 2, next := 2, parent := 1 }
+  else if a = 3 then { left := 1, right := 4, prev := 3, next := 3, parent := 2, side := .right }
+  else if a = 4 then
+    { left := 1, right := 1, prev := 4, next := 4, parent := 3, red := true, side := .right }
+  else {}
+
+/-- The path of the hole left of 2 in `cexHeapHole`'s tree. -/
+private def cexPathHole : Path Addr :=
+  .left .black .root 2 (.node .black .nil 3 (.node .red .nil 4 .nil))
+
+/-- **The hole invariant is needed**: with a scratch `parent` word that does not name the hole,
+the two readings differ (node 4 ends red in the Rust's, black in HPHA's, after two rotations in
+each). -/
+theorem eraseFixup_cached_eq_needs_hole : ∃ (fuel : Nat) (h : Heap) (head cur P : Addr)
+    (S : Side) (x : RBNode Addr) (path : Path Addr),
+    Located h head cur P S x path ∧ ¬ (cur = head → parent h cur = P ∧ parentSide h cur = S) ∧
+      DelFixClean path x ∧ rootColour path ≠ some .red ∧
+      eraseFixup fuel h head cur ≠ eraseFixupHpha fuel h head cur := by
+  refine ⟨4, cexHeapHole, 1, 1, 2, .left, .nil, cexPathHole, ⟨.nil, ?_⟩, ?_, ?_, ?_, ?_⟩
+  · exact .left (by decide) (by decide) (by decide) (by decide)
+      (.node (by decide) (by decide) (by decide) (by decide) (by decide) .nil
+        (.node (by decide) (by decide) (by decide) (by decide) (by decide) .nil .nil))
+      (.root (by decide) (by decide) (by decide))
+  · decide
+  · simp only [cexPathHole, DelFixClean, red?, Bool.false_eq_true, ne_eq, reduceCtorEq,
+      not_false_eq_true, implies_true, and_self, or_true]
+  · simp only [cexPathHole, rootColour, Option.getD_none, ne_eq, Option.some.injEq, reduceCtorEq,
+      not_false_eq_true]
+  · intro e
+    have e₄ := congrArg (fun o => o.map fun r => (r.1 4).red) e
+    revert e₄
+    decide
+
+/-- The counterexample of `eraseFixup_cached_eq_needs_blackRoot`: the tree
+`((· 3B ·) 2R (· 4B (· 5R ·)))`, whose root is red, `cur` being 3 (the module doc's red-root
+case; the audit of 2026-11-21's `scratch/redroot.lean`). -/
+private def cexHeapRedRoot : Heap := fun a =>
+  if a = 1 then { left := 2, right := 1, parent := 1 }
+  else if a = 2 then { left := 3, right := 4, prev := 2, next := 2, parent := 1, red := true }
+  else if a = 3 then { left := 1, right := 1, prev := 3, next := 3, parent := 2 }
+  else if a = 4 then { left := 1, right := 5, prev := 4, next := 4, parent := 2, side := .right }
+  else if a = 5 then
+    { left := 1, right := 1, prev := 5, next := 5, parent := 4, red := true, side := .right }
+  else {}
+
+/-- The path of node 3 in `cexHeapRedRoot`'s tree. -/
+private def cexPathRedRoot : Path Addr :=
+  .left .red .root 2 (.node .black .nil 4 (.node .red .nil 5 .nil))
+
+/-- **The black root is needed**: on a red root, when the fourth case rotates at the root with no
+first case before it, the two readings differ (node 4, the new root, which took the root's red,
+stays red in the Rust's reading and ends black in HPHA's). -/
+theorem eraseFixup_cached_eq_needs_blackRoot : ∃ (fuel : Nat) (h : Heap) (head cur P : Addr)
+    (S : Side) (x : RBNode Addr) (path : Path Addr),
+    Located h head cur P S x path ∧ (cur = head → parent h cur = P ∧ parentSide h cur = S) ∧
+      DelFixClean path x ∧ ¬ rootColour path ≠ some .red ∧
+      eraseFixup fuel h head cur ≠ eraseFixupHpha fuel h head cur := by
+  refine ⟨4, cexHeapRedRoot, 1, 3, 2, .left, .node .black .nil 3 .nil, cexPathRedRoot,
+    ⟨?_, ?_⟩, ?_, ?_, ?_, ?_⟩
+  · exact .node (by decide) (by decide) (by decide) (by decide) (by decide) .nil .nil
+  · exact .left (by decide) (by decide) (by decide) (by decide)
+      (.node (by decide) (by decide) (by decide) (by decide) (by decide) .nil
+        (.node (by decide) (by decide) (by decide) (by decide) (by decide) .nil .nil))
+      (.root (by decide) (by decide) (by decide))
+  · decide
+  · simp only [cexPathRedRoot, DelFixClean, red?, Bool.false_eq_true, ne_eq, reduceCtorEq,
+      not_false_eq_true, implies_true, and_self, or_true]
+  · simp only [cexPathRedRoot, rootColour, Option.getD_none, ne_eq, not_true_eq_false,
+      not_false_eq_true]
+  · intro e
+    have e₄ := congrArg (fun o => o.map fun r => (r.1 4).red) e
+    revert e₄
+    decide
 
 end Heap
 

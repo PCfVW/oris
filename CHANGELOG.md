@@ -19,7 +19,9 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
   count, on every input of `eraseFixupHpha_refines`, in a tree with a black root, with any fuel.
   This settles the open question of the first stage with no fidelity fix and no `Cpp/ERRATA.md`
   entry. Corollaries for the Rust's reading: `eraseFixup_refines` and `eraseFixup_refines_depth`.
-  Each hypothesis is needed (the design note's §6 gives counterexamples). New lemmas:
+  Each hypothesis is needed: `eraseFixup_cached_eq_needs_delFixClean`, `_needs_hole` and
+  `_needs_blackRoot` are kernel-checked counterexamples on concrete heaps, the smallest found by a
+  search kept in `Lean/docs/evidence/2026-12-06-cached-root/`. New lemmas:
   `rootValue`, `rootValue_getD` and `fill_node_root` (`Fixup.lean`), `Located.root_eq` and
   `Located.root_red`, `makeBlack_eq_self`, `eraseFixupLoop_zero`, and `finish_left_located` and
   `_right_located`, from which `finish_left` and `_right` now follow.
