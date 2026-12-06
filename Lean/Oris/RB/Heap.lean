@@ -5,11 +5,12 @@ import Oris.RB.Heap.Apply
 import Oris.RB.Heap.Structural
 import Oris.RB.Heap.InsertFixup
 import Oris.RB.Heap.EraseFixup
+import Oris.RB.Heap.CachedRoot
 
 /-!
 # `rbtree.rs`'s pointer code, on a model heap
 
-Steps 1, 2, 3a and 3b of the heap layer, as numbered in the plan of `Lean/docs/heap-layer.md`
+Steps 1 to 3d of the heap layer, as numbered in the plan of `Lean/docs/heap-layer.md`
 (§5, whose steps 3a–3d prove §4's theorems 2–5; theorem 1 is `rotateAt_refines`, in step 2).
 
 - **Step 1, the definitions** (`Heap/Model.lean`). Every function there transcribes one function
@@ -34,9 +35,14 @@ Steps 1, 2, 3a and 3b of the heap layer, as numbered in the plan of `Lean/docs/h
   same rotation count, from any located subtree, the hole possibly empty, given the hole invariant
   (for the sentinel, its scratch `parent` and side name the slot), `DelFixClean` and enough fuel.
   `eraseFixupHpha_refines_depth` is the second fuel theorem.
+- **Step 3d, the cached root.** `eraseFixup_cached_eq` proves that `erase_fixup` reading the root
+  once, as the Rust does, and re-reading it, as HPHA does, return the same heap and the same
+  rotation count, on every input of step 3c's theorem, in a tree with a black root (on a red root
+  they can differ). Step 3c's theorems follow for the Rust's reading: `eraseFixup_refines` and
+  `eraseFixup_refines_depth`.
 
-Steps 3d (the cached root: the Rust's reading) and 4 remain, step 4 in three parts: 4a (the
-descents and the `Node` branches), 4b (the chains) and 4c (the transfer theorems).
+Step 4 remains, in three parts: 4a (the descents and the `Node` branches), 4b (the chains) and 4c
+(the transfer theorems).
 
 ## The files
 
@@ -52,6 +58,8 @@ Every declaration lives in the namespace `Oris.RB.Heap`, whichever file defines 
 - `Heap/InsertFixup.lean`: `insert_fixup` performs `insFix`; the first fuel theorem.
 - `Heap/EraseFixup.lean`: `erase_fixup`, HPHA's reading, performs `delFix`; the second fuel
   theorem.
+- `Heap/CachedRoot.lean`: the two readings of `erase_fixup`'s root agree; step 3c's theorems for
+  the Rust's reading.
 
 The type `Heap` lives at `Oris.RB.Heap.Heap`, so `Heap.modify` is `Oris.RB.Heap.Heap.modify`.
 -/

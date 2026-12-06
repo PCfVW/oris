@@ -57,12 +57,13 @@ statements it performs.
     `cur = root`; the Rust (and Zig) read it once, on entry, and use that value in the loop test,
     in the fourth case's `cur = root` and so in the final `make_black(cur)`. At this level nodes
     have no identity, so the model follows HPHA (see `delFix` for when the stale value is used,
-    and why it is expected to change nothing). Of the two reachable departures, this is the one
-    that could change a transition: whether the two readings ever differ is a question for the
-    heap layer, which models both (`Oris/RB/Heap/Model.lean`, `eraseFixup` and
-    `eraseFixupHpha`). The evidence so far: on every erase of the cross-check
-    (`Lean/README.md`), the heap model runs both readings and they leave the same heap, and this
-    model agrees with the running Rust code on every rotation count, shape and colour.
+    and why it changes nothing). Of the two reachable departures, this is the one that could
+    have changed a transition. The heap layer, which models both readings
+    (`Oris/RB/Heap/Model.lean`, `eraseFixup` and `eraseFixupHpha`), proves that it does not on
+    the inputs its theorem about this loop covers: in a tree with a black root, the two readings
+    return the same heap and the same rotation count (`Oris/RB/Heap/CachedRoot.lean`,
+    `eraseFixup_cached_eq`), so what it proves about HPHA's reading holds for the Rust's
+    (`eraseFixup_refines`).
 -/
 
 open RBTree RBTree.RBNode RBTree.RBColor
@@ -415,16 +416,15 @@ rotation). Then
 `cur = mHead.child(LEFT)`; both Rust and Zig read it once, on entry. At this level nodes have no
 identity, so the model follows HPHA: the loop's "is root" test is "the path is empty", and the
 finishing `make_black` blackens the whole tree's root. Whether the Rust's stale root changes
-anything is a question about node identity, settled in the heap layer. The expectation, to be
-proven there: the root changes only by a rotation at `p == root`. After the first case at the
-root, a second case stops the loop on `red(p)` before the stale value is compared, and a fourth
-case finishes as below. After a fourth case, the stale root *is* used, as `cur = root` (ending the
-loop) and by the final `make_black(cur)`. If that fourth case rotated at the root, the stale
-value is the old `p`, which `make_black(p)` has just made black, so that write changes nothing,
-while HPHA's lands on the new root, already black too if the tree's root was black (the new root
-takes `p`'s colour; on a red root the readings differ); otherwise it is still the true root, and
-both readings write the same node. The evidence so far: the heap model runs both readings on
-every erase of the cross-check (`Lean/README.md`) and they leave the same heap.
+anything is a question about node identity, settled in the heap layer
+(`Oris/RB/Heap/CachedRoot.lean`, `eraseFixup_cached_eq`), along these lines: the root changes only
+by a rotation at `p == root`. After the first case at the root, a second case stops the loop on
+`red(p)` before the stale value is compared, and a fourth case finishes as below. After a fourth
+case, the stale root *is* used, as `cur = root` (ending the loop) and by the final
+`make_black(cur)`. If that fourth case rotated at the root, the stale value is the old `p`, which
+`make_black(p)` has just made black, so that write changes nothing, while HPHA's lands on the new
+root, already black too if the tree's root was black (the new root takes `p`'s colour; on a red root
+the readings differ); otherwise it is still the true root, and both readings write the same node.
 
 One more departure, reachable and harmless: at the `.root` arm with `x` the sentinel (an erase
 that empties the tree), `x.setBlack` leaves `nil` alone, where the Rust's final
@@ -1463,6 +1463,39 @@ theorem rootColour_up_right {c : RBColor} {pp : Path α} {y : α} {b : RBNode α
   cases e : rootColour pp with
   | none => simp
   | some c₀ => simp only [rootColour, e, Option.getD_some] at h; exact h
+
+/-- The value at a path's topmost node, the whole tree's root (`none` for the empty path, where
+the hole is the root): at the heap level, the root's address. -/
+def rootValue : Path α → Option α
+  | .root => none
+  | .left _ pp y _ => (rootValue pp).getD y |> some
+  | .right _ _ y pp => (rootValue pp).getD y |> some
+
+/-- Below a non-empty path, the root does not depend on what fills the hole. -/
+theorem rootValue_getD {pp : Path α} (h : pp ≠ .root) (d d' : α) :
+    (rootValue pp).getD d = (rootValue pp).getD d' := by
+  cases pp with
+  | root => exact absurd rfl h
+  | left => simp only [rootValue, Option.getD_some]
+  | right => simp only [rootValue, Option.getD_some]
+
+/-- **The root of a filled path**: filling a path with a node gives a tree whose root has the
+path's root colour and value, or the node's own when the path is empty. -/
+theorem fill_node_root (pp : Path α) (c : RBColor) (l : RBNode α) (v : α) (r : RBNode α) :
+    ∃ l' r', pp.fill (node c l v r) =
+      node ((rootColour pp).getD c) l' ((rootValue pp).getD v) r' := by
+  induction pp generalizing c l v r with
+  | root =>
+    simp only [Path.fill, rootColour, rootValue, Option.getD_none]
+    exact ⟨l, r, rfl⟩
+  | left c' pp y b ih =>
+    obtain ⟨l', r', e⟩ := ih c' (node c l v r) y b
+    simp only [Path.fill, rootColour, rootValue, Option.getD_some]
+    exact ⟨l', r', e⟩
+  | right c' b y pp ih =>
+    obtain ⟨l', r', e⟩ := ih c' b y (node c l v r)
+    simp only [Path.fill, rootColour, rootValue, Option.getD_some]
+    exact ⟨l', r', e⟩
 
 /-- The hole of a path lies above the subtree in it: the depth of the filled tree is at least the
 hole's depth plus the subtree's. -/

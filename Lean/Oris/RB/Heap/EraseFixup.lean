@@ -6,7 +6,7 @@ import Oris.RB.Heap.InsertFixup
 
 `Lean/docs/heap-layer.md`, §4, theorem 4. HPHA's reading of the loop (`eraseFixupHpha`, the root
 re-read at each test) performs `Fixup.lean`'s `delFix`: the same tree and the same rotation count.
-The Rust's own reading, the root read once, is step 3d (§6).
+The Rust's own reading, the root read once, is step 3d (§6; `Heap/CachedRoot.lean`).
 
 The loop invariant is a located subtree (`Located h head cur p s x path`), `cur` possibly the
 sentinel (an empty hole), with the **hole invariant**: when `cur` is the sentinel, its scratch
@@ -22,7 +22,9 @@ The proof works in three layers:
   unfold one iteration each, for either side, in terms of two proof devices, `case1Heap` and
   `finishHeap` (the writes of the first case, and of the third and fourth);
 - the **case lemmas** (`case1_left`, ..., `finish_right`) say what those writes do to a located
-  subtree, from `Located.paint` and `rotateAt_refines_*`;
+  subtree, from `Located.paint` and `rotateAt_refines_*` (the finish's through
+  `finish_left_located` and `_right_located`, which also name the located subtree it leaves,
+  for step 3d);
 - `eraseFixupLoop_refines` follows `delFix` arm by arm, by induction on fuel.
 -/
 
@@ -57,6 +59,11 @@ def finishHeap (h : Heap) (p w : Addr) (s : Side) : Heap × Nat :=
     else (h, w, 1)
   let h := makeBlack (setColour h w (red h p)) p
   (rotateAt (makeBlack h (childAt h w o)) p s, k)
+
+/-- Out of fuel, the loop returns `none`: the model's one departure (`Heap/Model.lean`). -/
+theorem eraseFixupLoop_zero {head : Addr} {reread : Bool} {root₀ : Addr} {h : Heap} {cur : Addr}
+    {rot : Nat} : eraseFixupLoop head reread root₀ 0 h cur rot = none := by
+  rw [eraseFixupLoop]
 
 /-- The loop's exit: a red `cur`, or `cur` the root, ends it with `make_black(cur)`. -/
 theorem eraseFixupLoop_exit {head : Addr} {reread : Bool} {root₀ : Addr} {fuel : Nat} {h : Heap}
@@ -245,15 +252,16 @@ theorem case3_left {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
   rw [hc]
   exact Lp
 
-/-- **The finish (`cur` a left child)**: when `stage2L` returns the finished tree, the third case
-(if the far child is black) and the fourth leave a heap whose final `make_black` of the root
-represents it, after `stage2L`'s rotations. -/
-theorem finish_left {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
+/-- **The finish (`cur` a left child), before the final `make_black`**: when `stage2L` returns
+the finished tree, the third case (if the far child is black) and the fourth leave in `p`'s slot a
+subtree with `p`'s colour at its top, whose filled tree made black is `stage2L`'s, after
+`stage2L`'s rotations. -/
+theorem finish_left_located {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
     {x a b : RBNode Addr} {w : Addr} {pp : Path Addr} {r : RBNode Addr × Nat}
     (hl : Located h head y P S (.node pc x y (.node cw a w b)) pp)
     (hs : stage2L pc pp y (.node cw a w b) x = some r) :
-    Tree (makeBlack (finishHeap h y w .left).1 (childAt (finishHeap h y w .left).1 head .left))
-      head r.1 ∧ (finishHeap h y w .left).2 = r.2 := by
+    ∃ l v r', Located (finishHeap h y w .left).1 head v P S (.node pc l v r') pp ∧
+      r = ((pp.fill (.node pc l v r')).setBlack, (finishHeap h y w .left).2) := by
   have hhead := hl.2.head_red
   have Lw := hl.down_right
   rw [Lw.1.node_inv.eq] at Lw
@@ -273,7 +281,7 @@ theorem finish_left {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
       simp only [finishHeap, hrb, hb, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     rw [hF]
     have L := case4_left hl
-    exact ⟨(L.2.fill L.1).makeBlack_root, rfl⟩
+    exact ⟨_, _, _, L, rfl⟩
   | false =>
     have ha : red? a = true := by
       cases ha' : red? a
@@ -298,7 +306,19 @@ theorem finish_left {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
       simp only [finishHeap, hrb, hb, Bool.not_false, ↓reduceIte, hc]
     rw [hF]
     have L := case4_left L3
-    exact ⟨(L.2.fill L.1).makeBlack_root, rfl⟩
+    exact ⟨_, _, _, L, rfl⟩
+
+/-- **The finish (`cur` a left child)**: when `stage2L` returns the finished tree, the third case
+(if the far child is black) and the fourth leave a heap whose final `make_black` of the root
+represents it, after `stage2L`'s rotations. -/
+theorem finish_left {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
+    {x a b : RBNode Addr} {w : Addr} {pp : Path Addr} {r : RBNode Addr × Nat}
+    (hl : Located h head y P S (.node pc x y (.node cw a w b)) pp)
+    (hs : stage2L pc pp y (.node cw a w b) x = some r) :
+    Tree (makeBlack (finishHeap h y w .left).1 (childAt (finishHeap h y w .left).1 head .left))
+      head r.1 ∧ (finishHeap h y w .left).2 = r.2 := by
+  obtain ⟨l, v, r', L, rfl⟩ := finish_left_located hl hs
+  exact ⟨(L.2.fill L.1).makeBlack_root, rfl⟩
 
 /-- **The first case (`cur` a left child, `w` red)**: `make_black(w); make_red(p); w =
 w.child(s); rotate(p, s)`. Afterwards `p`, now red, hangs one level deeper under `w`, with the
@@ -408,13 +428,13 @@ theorem case3_right {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
   rw [hc]
   exact Lp
 
-/-- The mirror image of `finish_left`. -/
-theorem finish_right {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
+/-- The mirror image of `finish_left_located`. -/
+theorem finish_right_located {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
     {x a b : RBNode Addr} {w : Addr} {pp : Path Addr} {r : RBNode Addr × Nat}
     (hl : Located h head y P S (.node pc (.node cw a w b) y x) pp)
     (hs : stage2R pc pp y (.node cw a w b) x = some r) :
-    Tree (makeBlack (finishHeap h y w .right).1 (childAt (finishHeap h y w .right).1 head .left))
-      head r.1 ∧ (finishHeap h y w .right).2 = r.2 := by
+    ∃ l v r', Located (finishHeap h y w .right).1 head v P S (.node pc l v r') pp ∧
+      r = ((pp.fill (.node pc l v r')).setBlack, (finishHeap h y w .right).2) := by
   have hhead := hl.2.head_red
   have Lw := hl.down_left
   rw [Lw.1.node_inv.eq] at Lw
@@ -434,7 +454,7 @@ theorem finish_right {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
       simp only [finishHeap, hra, ha, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     rw [hF]
     have L := case4_right hl
-    exact ⟨(L.2.fill L.1).makeBlack_root, rfl⟩
+    exact ⟨_, _, _, L, rfl⟩
   | false =>
     have hb : red? b = true := by
       cases hb' : red? b
@@ -459,7 +479,17 @@ theorem finish_right {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
       simp only [finishHeap, hra, ha, Bool.not_false, ↓reduceIte, hc]
     rw [hF]
     have L := case4_right L3
-    exact ⟨(L.2.fill L.1).makeBlack_root, rfl⟩
+    exact ⟨_, _, _, L, rfl⟩
+
+/-- The mirror image of `finish_left`. -/
+theorem finish_right {h : Heap} {head y P : Addr} {S : Side} {pc cw : RBColor}
+    {x a b : RBNode Addr} {w : Addr} {pp : Path Addr} {r : RBNode Addr × Nat}
+    (hl : Located h head y P S (.node pc (.node cw a w b) y x) pp)
+    (hs : stage2R pc pp y (.node cw a w b) x = some r) :
+    Tree (makeBlack (finishHeap h y w .right).1 (childAt (finishHeap h y w .right).1 head .left))
+      head r.1 ∧ (finishHeap h y w .right).2 = r.2 := by
+  obtain ⟨l, v, r', L, rfl⟩ := finish_right_located hl hs
+  exact ⟨(L.2.fill L.1).makeBlack_root, rfl⟩
 
 /-- The mirror image of `case1_left`. -/
 theorem case1_right {h : Heap} {head y P : Addr} {S : Side} {pc : RBColor}

@@ -329,6 +329,20 @@ theorem setColour_red_ne (h : Heap) (a : Addr) (b : Bool) {x : Addr} (hx : x ≠
 theorem setColour_red_eq (h : Heap) (a : Addr) (b : Bool) : (setColour h a b a).red = b := by
   simp [setColour, Heap.modify]
 
+/-- **`make_black` of a black node changes nothing**: the heap is the same function. -/
+theorem makeBlack_eq_self {h : Heap} {a : Addr} (ha : red h a = false) : makeBlack h a = h := by
+  funext x
+  by_cases e : x = a
+  · subst e
+    have key : ∀ n : NodeRec, n.red = false → { n with red := false } = n := by
+      intro n hn
+      cases n
+      simp only at hn
+      rw [hn]
+    simp only [makeBlack, setColour, Heap.modify, ↓reduceIte]
+    exact key _ ha
+  · simp only [makeBlack, setColour, Heap.modify, e, ↓reduceIte]
+
 /-- A write that keeps colours keeps every address's colour. -/
 theorem Heap.modify_red (h : Heap) (a : Addr) (f : NodeRec → NodeRec)
     (hf : ∀ n, (f n).red = n.red) (x : Addr) : (h.modify a f x).red = (h x).red := by
