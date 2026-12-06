@@ -35,8 +35,8 @@ Steps 1, 2, 3a and 3b of the heap layer, as numbered in the plan of `Lean/docs/h
   (for the sentinel, its scratch `parent` and side name the slot), `DelFixClean` and enough fuel.
   `eraseFixupHpha_refines_depth` is the second fuel theorem.
 
-Steps 3d (the cached root: the Rust's reading) and 4 (the counted operations, the chains and the
-transfer theorems) remain.
+Steps 3d (the cached root: the Rust's reading) and 4 remain, step 4 in three parts: 4a (the
+descents and the `Node` branches), 4b (the chains) and 4c (the transfer theorems).
 
 ## The files
 
