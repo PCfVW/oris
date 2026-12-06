@@ -264,7 +264,7 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
 | 3d | §4, theorem 5: the cached root (§6) | The two root readings agree on a black root |
 | 4a | §4, theorem 6: the descents and the `Node` branches | The descents perform `zoom` and `leftmost`, with their fuel theorems; the `Node` branches perform `Oris.RB.insert` and `eraseAt` |
 | 4b | §4, theorem 6: the chains, `Groups` | The `Chain`, `Link` and `Promote` branches leave the tree of keys unchanged and update `Groups`; every branch preserves it |
-| 4c | §4, theorem 7: the transfer theorems | `insert_spec` and `eraseAt_spec` hold for the pointer code; the frame lemmas still used by no proof are reconsidered (`Lean/docs/audits/2026-11-21-fresh-eyes/`) |
+| 4c | §4, theorem 7: the transfer theorems | `insert_spec` and `eraseAt_spec` hold for the pointer code; the cross-check's comparison of the two root readings is retired (§7, decision 8); the frame lemmas still used by no proof are reconsidered (`Lean/docs/audits/2026-11-21-fresh-eyes/`) |
 
 At every step, the build, the audit, the kernel replay and the cross-check stay green
 (`../CLAUDE.md`).
@@ -333,7 +333,9 @@ both ports. It would then be fixed as a patch, with an entry in `Cpp/ERRATA.md`
    on the development machine, copying the whole heap into a table after each operation. Since
    the audit of 2026-11-15 it copies only the addresses an operation can reach (the live nodes,
    the sentinel and the operation's node), and the whole replay, with the richer trace (equal
-   keys, drains to empty, every node's `parent` word and chain), takes about 15 seconds.
+   keys, drains to empty, every node's `parent` word and chain), takes about 15 seconds. The
+   heap replay stays; its comparison of `erase_fixup`'s two root readings retires at step 4c
+   (decision 8).
 3. **The chains' proofs go in `Heap.lean`** (decided 2026-11-14). Since the split of 2026-11-21
    (decision 5), that means a part of `Oris/RB/Heap/`, as step 4 is written.
 4. **The heap's `child` and `rotate` are `childAt` and `rotateAt`** (decided 2026-11-21).
@@ -363,6 +365,18 @@ both ports. It would then be fixed as a patch, with an entry in `Cpp/ERRATA.md`
    split follows the theorems' dependencies: the `Node` branches need nothing of the chains but
    `!chained h node`, a hypothesis in 4a that 4b derives from `Groups`, and the transfer theorems
    need both.
+8. **The cross-check's comparison of the two root readings retires at step 4c** (decided
+   2026-12-06). On every erase, `xcheck` runs `eraseCountedHpha` beside `eraseCounted` and requires
+   the same heap and rotation count (step 1b). Step 3d proves that equality, but under hypotheses
+   (a located subtree, the hole invariant, `DelFixClean`, a black root) that nothing proves at
+   `erase_counted`'s call to `erase_fixup` until step 4c derives them from a valid tree; until
+   then, the comparison is what checks that call. Step 4c removes it: `eraseCountedHpha`, which
+   only `xcheck` uses, and `eraseCountedWith`'s `reread` parameter go, so that `eraseCounted` calls
+   `eraseFixup` as the Rust calls `erase_fixup`; `eraseFixupHpha`, which steps 3c and 3d are
+   about, stays; and `Lean/CLAUDE.md`'s expected output, the README's account of the cross-check
+   and `Tools/XCheck.lean`'s doc change with it. The run still checks the two readings against
+   each other in one way: the zipper model, which re-reads the root as HPHA does, is compared with
+   the Rust, which reads it once, on every operation (the tree of keys and the rotation count).
 
 ## 8. What stays outside the heap layer
 
