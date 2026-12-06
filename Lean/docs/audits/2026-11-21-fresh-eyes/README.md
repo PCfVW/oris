@@ -54,6 +54,12 @@ The `line` numbers refer to commit `1a990a9`.
 - **The unused frame lemmas** (`rotateAt_parent_fields`, `rotateAt_links`,
   `rotateAt_refines_left_frame`/`_right_frame`, `switchWith_frame`): re-proved robustly now.
   Whichever step 3c does not use is to be reconsidered then.
+  *Reconsidered after step 3c* (2026-12-06): step 3c uses `rotateAt_parent_fields`, through
+  `rotateAt_slot_left` and `_right` (the third case's rotation, in `case3_left` and `_right`).
+  The other four (`rotateAt_links`, `rotateAt_refines_left_frame`/`_right_frame`,
+  `switchWith_frame`) are still used by no proof. They are kept for step 4, where
+  `switchWith_frame` is a candidate for `Promote` (step 4b), and reconsidered once more when
+  step 4 is done (`../../heap-layer.md`, §5, step 4c).
 
 ## Follow-up
 
