@@ -12,6 +12,19 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: `erase_fixup`'s two root readings agree** (step 3d of the heap layer,
+  `Lean/docs/heap-layer.md` §4 theorem 5 and §6; `Lean/Oris/RB/Heap/CachedRoot.lean`).
+  `eraseFixup_cached_eq`: `rbtree.rs`'s `erase_fixup`, which reads the root once, and HPHA's,
+  which re-reads it, return the same heap (every field of every address) and the same rotation
+  count, on every input of `eraseFixupHpha_refines`, in a tree with a black root, with any fuel.
+  This settles the open question of the first stage with no fidelity fix and no `Cpp/ERRATA.md`
+  entry. Corollaries for the Rust's reading: `eraseFixup_refines` and `eraseFixup_refines_depth`.
+  Each hypothesis is needed: `eraseFixup_cached_eq_needs_delFixClean`, `_needs_hole` and
+  `_needs_blackRoot` are kernel-checked counterexamples on concrete heaps, the smallest found by a
+  search kept in `Lean/docs/evidence/2026-12-06-cached-root/`. New lemmas:
+  `rootValue`, `rootValue_getD` and `fill_node_root` (`Fixup.lean`), `Located.root_eq` and
+  `Located.root_red`, `makeBlack_eq_self`, `eraseFixupLoop_zero`, and `finish_left_located` and
+  `_right_located`, from which `finish_left` and `_right` now follow.
 - **Lean: `erase_fixup` performs `delFix`** (step 3c of the heap layer, `Lean/docs/heap-layer.md`
   §5; `Lean/Oris/RB/Heap/EraseFixup.lean`). `eraseFixupLoop_refines` and `eraseFixupHpha_refines`:
   in HPHA's reading (the root re-read), from any located subtree, the hole possibly empty, given
@@ -20,7 +33,7 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
   valid tree), the pointer code leaves a heap representing `delFix`'s tree, after `delFix`'s
   number of rotations. `eraseFixupHpha_refines_depth`, the second fuel theorem. `Fixup.lean` gains
   `delFix`'s arms as equations (`delFix_root`, `delFix_{left,right}_{red,black}_{some,none}`).
-  The Rust's reading, the root read once, is step 3d.
+  The Rust's reading, the root read once, is step 3d (above).
 - **Lean: `insert_fixup` performs `insFix`** (step 3b of the heap layer, `Lean/docs/heap-layer.md`
   §5). `insertFixupLoop_refines` and `insertFixup_refines`: from any located subtree whose tree
   has a black root, `insert_fixup`'s pointer code leaves a heap representing `insFix`'s tree, after

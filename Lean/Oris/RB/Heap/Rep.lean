@@ -549,6 +549,29 @@ theorem Located.eq_root_iff {h : Heap} {head a P : Addr} {S : Side} {x : RBNode 
     cases hl.2 with
     | root e => exact e.symm
 
+/-- **The root's address, read from any located node**: the path's root value, or the node's
+own address at the empty path (`fill_node_root`). -/
+theorem Located.root_eq {h : Heap} {head a P : Addr} {S : Side} {c : RBColor}
+    {l r : RBNode Addr} {v : Addr} {path : Path Addr}
+    (hl : Located h head a P S (.node c l v r) path) : (h head).left = (rootValue path).getD v := by
+  obtain ⟨l', r', e⟩ := fill_node_root path c l v r
+  have hT := hl.2.fill hl.1
+  rw [e] at hT
+  exact hT.1.node_inv.eq
+
+/-- **The root's colour, read from any located node**: the path's root colour, or the node's own
+colour at the empty path (`fill_node_root`). -/
+theorem Located.root_red {h : Heap} {head a P : Addr} {S : Side} {c : RBColor}
+    {l r : RBNode Addr} {v : Addr} {path : Path Addr}
+    (hl : Located h head a P S (.node c l v r) path) :
+    red h (h head).left = colourBit ((rootColour path).getD c) := by
+  obtain ⟨l', r', e⟩ := fill_node_root path c l v r
+  have hT := hl.2.fill hl.1
+  rw [e] at hT
+  have V := hT.1.node_inv
+  rw [V.eq]
+  exact V.red
+
 end Heap
 
 end Oris.RB

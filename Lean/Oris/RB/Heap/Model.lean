@@ -33,12 +33,14 @@ in the other modules of `Oris/RB/Heap/` (overview: `Oris/RB/Heap.lean`).
   descents) suffices. For `insert_fixup` this is proven (`insertFixup_refines_depth`: fuel at
   least `RBNode.depth`, the number of nodes on the longest branch, which is the height in edges
   plus one); for `erase_fixup` in HPHA's reading too (`eraseFixupHpha_refines_depth`: the depth
-  plus one, the hole possibly empty); for the Rust's reading it follows from step 3d, and for the
-  descents it is step 4a. Each loop's doc repeats this.
+  plus one, the hole possibly empty); for the Rust's reading through step 3d
+  (`eraseFixup_refines_depth`, on a tree with a black root); for the descents it is step 4a.
+  Each loop's doc repeats this.
 - `erase_fixup`'s root comes in two readings: `eraseFixup` reads it once on entry, as the Rust
   does, and `eraseFixupHpha` re-reads it, as `Cpp/hpha.cpp` does (reading it before testing
-  `cur`'s colour, where HPHA's `&&` short-circuits: a read, so no field changes). The note's §6
-  plans the theorem that they agree on a tree with a black root (on a red root they need not).
+  `cur`'s colour, where HPHA's `&&` short-circuits: a read, so no field changes). They return
+  the same heap and rotation count on a tree with a black root (`eraseFixup_cached_eq`, step 3d;
+  on a red root they need not).
 
 ## Not modelled
 

@@ -141,9 +141,9 @@ settles it. The current ones (update this table with the module docs):
 
 | Where | Departure | Settled by |
 |---|---|---|
-| `Fixup.lean` | `erase_fixup`'s root: the model re-reads it, as HPHA does; the Rust reads it once | step 3d, the cached-root theorem (it needs a black root: on a red root the readings differ) |
+| `Fixup.lean` | `erase_fixup`'s root: the model re-reads it, as HPHA does; the Rust reads it once | `eraseFixup_cached_eq` (step 3d): the two readings return the same heap on a tree with a black root (on a red root they can differ) |
 | `Fixup.lean` | `paint`, `setBlack`, `setRed` leave `nil` alone where the Rust's `make_black` writes the sentinel's colour bit | harmless: reachable only when an erase empties the tree, black over black |
-| `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` (HPHA's reading); step 3d (the Rust's reading of `erase_fixup`); step 4a (the descents) |
+| `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); step 4a (the descents) |
 | `Heap/Model.lean` | `eraseFixupHpha` reads the root before testing `cur`'s colour, where HPHA's `&&` short-circuits | harmless: a read |
 
 Lean's unused-variable linter does not see instance arguments: check by hand, by deleting it in
@@ -322,7 +322,8 @@ bound), `_balanced` (red-black invariant), `_spec` (the operation's full contrac
 | `Oris/RB/Heap/Apply.lean` | Each structural operation address by address (`_apply`, `_frame`), the colour writes |
 | `Oris/RB/Heap/Structural.lean` | `rotate`, `attach_to`, `substitute_with`, `switch_with` perform their zipper steps |
 | `Oris/RB/Heap/InsertFixup.lean` | `insert_fixup` performs `insFix` |
-| `Oris/RB/Heap/EraseFixup.lean` | `erase_fixup`, HPHA's reading, performs `delFix` (later parts: `CachedRoot.lean`, `Counted.lean`, ...) |
+| `Oris/RB/Heap/EraseFixup.lean` | `erase_fixup`, HPHA's reading, performs `delFix` |
+| `Oris/RB/Heap/CachedRoot.lean` | `erase_fixup`'s two root readings agree; step 3c's theorems for the Rust's reading (later parts: `Counted.lean`, ...) |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer) |
 | `docs/` | Design notes (`heap-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them, not built |
 | `RBTree/` | Vendored, verbatim |

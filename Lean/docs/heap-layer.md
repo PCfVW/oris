@@ -1,8 +1,8 @@
 # Design note — the heap layer (`Oris/RB/Heap.lean` and `Oris/RB/Heap/`)
 
-*Status: agreed, 2026-11-14. Steps 1, 1b, 2, 3a, 3b and 3c are done (§5; 3a and 3b on 2026-11-21,
-3c on 2026-11-22); steps 3d and 4 (in three parts, 4a–4c) are not yet written. Decisions taken
-are recorded in §7.*
+*Status: agreed, 2026-11-14. Steps 1, 1b, 2, 3a, 3b, 3c and 3d are done (§5; 3a and 3b on
+2026-11-21, 3c on 2026-11-22, 3d on 2026-12-06); step 4 (in three parts, 4a–4c) is not yet
+written. Decisions taken are recorded in §7.*
 
 *Numbering.* "Step N" (with its parts 1b, 3a–3d and 4a–4c) is always a row of §5's plan; "§4,
 theorem N" is an item of §4's list of theorems. Step 3a is theorem 2, 3b theorem 3, 3c theorem 4,
@@ -15,7 +15,8 @@ Today that correspondence rests on the transcription being reviewable and on the
 cross-check. The heap layer replaces both with a theorem.
 
 It also settles the one open question the first stage left: the ports' `erase_fixup` reads the
-root once, where HPHA re-reads it (`ROADMAP.md`, § Machine-checked proofs).
+root once, where HPHA re-reads it (`ROADMAP.md`, § Machine-checked proofs). Step 3d settled it:
+the two readings agree, given a black root (§4, theorem 5; §6).
 
 ## 1. What the Rust does that the model must capture
 
@@ -223,11 +224,26 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
    the first and second cases the path keeps its depth, but the next test exits at once (`p` is
    red). The second fuel theorem, `eraseFixupHpha_refines_depth`, asks for the starting tree's
    depth plus one, the hole possibly empty.
-5. [step 3d] **The cached root (§6).** `erase_fixup` with the root read once produces the same
+5. ✅ [step 3d] **The cached root (§6).** `erase_fixup` with the root read once produces the same
    heap and the same rotation count as with HPHA's re-reads, **given a black root**: on a red
    root the two readings differ (§6). **Decided** (2026-12-06; §7, decision 6): proven as the
    equality §6 sketches, not as step 3c's refinement proven again for the Rust's reading. That
    refinement, and its fuel theorem, then follow from step 3c's as corollaries.
+
+   **As built** (`Oris/RB/Heap/CachedRoot.lean`, 2026-12-06): `eraseFixup_cached_eq`, with
+   `eraseFixupHpha_refines`'s hypotheses but the fuel, plus the black root
+   (`rootColour path ≠ some .red`), and the corollaries `eraseFixup_refines` and
+   `eraseFixup_refines_depth`. The loop form, `eraseFixupLoop_cached_eq`, is proven by induction on
+   fuel over the same arms as step 3c's loop theorem, with one more invariant: the root read on
+   entry, `root₀`, is the root (`root₀ = (h head).left`). The second case keeps it (it rotates
+   nowhere); after the first case and then the second, both loops stop at the next test, on
+   `red(cur)`, before reading `root₀`; the finish is `finish_exit_eq` and `case1_finish_exit_eq`,
+   through `finish_makeBlack_eq` (§6). Their tools: `finishHeap_red` (the third and fourth cases
+   leave `p` black), `Located.root_eq` and `Located.root_red` (the root's address and colour, read
+   from a located subtree and its path, through `Fixup.lean`'s `rootValue` and `fill_node_root`),
+   `makeBlack_eq_self`, and `eraseFixupLoop_zero`; step 3c's `finish_left` and `_right` now come
+   from `finish_left_located` and `_right_located`, which also name the located subtree that the
+   finish leaves.
 6. [steps 4a, 4b] **`insert_counted` and `erase_counted`, whole.** The descent loops perform
    their zipper descents: `zoom` for `insert_counted`'s, `leftmost` for `erase_counted`'s descent
    to the in-order successor. The `Node` branches then perform `Oris.RB.insert` and `eraseAt` at
@@ -261,7 +277,7 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
 | 3a ✅ | §4, theorem 2: `attach_to`, `substitute_with`, `switch_with` (2026-11-21) | Each performs its zipper step |
 | 3b ✅ | §4, theorem 3: `insert_fixup` (2026-11-21) | `insert_fixup` performs `insFix`; the first fuel theorem |
 | 3c ✅ | §4, theorem 4: `erase_fixup`, the hole invariant, `DelFixClean` (2026-11-22) | `erase_fixup` performs `delFix`; the second fuel theorem |
-| 3d | §4, theorem 5: the cached root (§6) | The two root readings agree on a black root |
+| 3d ✅ | §4, theorem 5: the cached root (§6) (2026-12-06) | The two root readings agree on a black root |
 | 4a | §4, theorem 6: the descents and the `Node` branches | The descents perform `zoom` and `leftmost`, with their fuel theorems; the `Node` branches perform `Oris.RB.insert` and `eraseAt` |
 | 4b | §4, theorem 6: the chains, `Groups` | The `Chain`, `Link` and `Promote` branches leave the tree of keys unchanged and update `Groups`; every branch preserves it |
 | 4c | §4, theorem 7: the transfer theorems | `insert_spec` and `eraseAt_spec` hold for the pointer code; the cross-check's comparison of the two root readings is retired (§7, decision 8); the frame lemmas still used by no proof are reconsidered (`Lean/docs/audits/2026-11-21-fresh-eyes/`) |
@@ -320,6 +336,33 @@ It is an equality of whole heaps and rotation counts, so the Rust inherits every
 about the HPHA reading. If the theorem turns out false, the counterexample is a fidelity bug in
 both ports. It would then be fixed as a patch, with an entry in `Cpp/ERRATA.md`
 (`ROADMAP.md`, § Versioning policy).
+
+**As built** (step 3d, 2026-12-06). The theorem holds with the expected hypotheses, so there is
+no fidelity bug and no `Cpp/ERRATA.md` entry; its proof follows the general argument above
+(§4, theorem 5). In the finish, both final writes land on the same address when `p` was not the
+root, and on two black nodes when it was (the old `p`, made black by the fourth case; the new
+root, which took the root's colour, black, or was made black by the first case).
+
+**Each hypothesis is needed**, as three kernel-checked theorems state:
+`eraseFixup_cached_eq_needs_delFixClean`, `_needs_hole` and `_needs_blackRoot`, each a concrete heap
+meeting every other hypothesis on which the two readings differ, with fuel the tree's depth plus
+one. They are the smallest counterexamples a search found (`docs/evidence/2026-12-06-cached-root/`).
+The search, run on the model, went through every tree of up to 6 nodes (every shape, every
+colouring), every position of `cur` (every node and every empty hole) and, at a hole, every scratch
+value (a parent among the null address, the sentinel and the tree's nodes, on either side), the
+sentinel at address 1. With the scratch the hole invariant asks for, 68,509 inputs have a black
+root, and the 33,625 of them that meet `DelFixClean` give equal results. Dropping one hypothesis,
+the others holding, gives inputs on which the two readings return different results:
+- **`DelFixClean`**: 816 of the other 34,884 inputs differ. A smallest one: the tree
+  `((· 2R ·) 3B ((· 4B ·) 5B ·))`, the hole left of 4, whose sibling is empty; node 2 ends red in
+  the Rust's reading, black in HPHA's, with three rotations in each. On a valid tree `DelFixClean`
+  holds (`delFixClean_of_balanced`), so step 4c supplies it.
+- **The hole invariant**: 3,525 of 133,837 wrong scratch values differ. A smallest one: the tree
+  `(· 2B (· 3B (· 4R ·)))`, the hole left of 2, with the scratch naming the sentinel's right side;
+  node 4 ends red in the Rust's reading, black in HPHA's, with two rotations in each.
+  `erase_counted`'s writes establish it (step 3a's `switchWith_refines` and
+  `substituteWith_refines_*`), and step 4a proves that they do at the call.
+- **The black root**: the red-root case above.
 
 ## 7. Decisions
 
