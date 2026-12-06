@@ -195,7 +195,8 @@ In brief (the full rules, with the reasons, are in [`CONVENTIONS.md`](CONVENTION
 1. **Kernel-checked only.** No `sorry`, `native_decide`, `bv_decide` or `axiom`. The audit
    enforces it on every declaration of every Oris and RBTree module (private and auxiliary ones
    included, whatever their names), and lints the proof sources against metaprogramming and
-   debug options; the kernel replay re-checks every declaration. Both run in CI on every pull
+   debug options (and them and the Markdown under `Lean/` for line width); the kernel replay
+   re-checks every declaration. Both run in CI on every pull
    request; the cases they were checked to reject, and which check rejects each, are tabled in
    [`CONVENTIONS.md`, § What the checks reject](CONVENTIONS.md#what-the-checks-reject).
 2. **Transcribe, don't re-derive.** Each definition names the Rust it models, follows its

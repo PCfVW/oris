@@ -51,6 +51,16 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Changed
 
+- **Lean: conventions for finishing a step, and for hypotheses and evidence**
+  (`Lean/CONVENTIONS.md`). A step of a design note's plan is finished in its own pull request with
+  every place that records what is proven (§ *Finishing a step*, a checklist). A headline
+  theorem shows that each hypothesis about its starting state is needed, preferably by a
+  kernel-checked `<theorem>_needs_<hypothesis>` counterexample (§ *Statements say what the doc
+  says*). Figures a doc quotes come from scripts kept in `Lean/docs/evidence/` (§ *Scratch work,
+  evidence and audits*). Two heap-layer proof patterns: lemmas stated in the form their users
+  rewrite with, and core theorems that expose a witness. `lake exe audit` also holds the
+  Markdown under `Lean/` to 100 columns (table rows and unbreakable lines excepted); every case
+  of § *What the checks reject* was re-run.
 - **Lean: proof robustness** (the audit of 2026-11-21; `Lean/CONVENTIONS.md` § *Proof
   robustness*). `Rep.node_inv` and `nodup_node` return structures with named fields
   (`Rep.NodeView`, `NodupNode`); core's `List.nodup_append` shape is unpacked in Fixup.lean only
