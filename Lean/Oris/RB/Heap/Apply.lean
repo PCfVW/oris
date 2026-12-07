@@ -8,8 +8,10 @@ Each operation's result, address by address, under the distinctness its callers 
 `if` chain per operation (`rotateAt_apply`, `attachTo_apply`, `substituteWith_apply`,
 `switchWith_apply`), so that a proof reads a field of the new heap with one `simp` instead of
 unfolding every write; and the list of the addresses each leaves unchanged (`_frame`). Plus the
-colour writes' lemmas (`setColour_*`, `rotateAt_red`). These mention the model only, not the
-abstraction relation.
+colour writes' lemmas (`setColour_*`, `rotateAt_red`), and the chain writes': `setNeighbour`
+writes no child link or `parent` word (`setNeighbour_left`, ...), nor does `linkIntoChain` away
+from the node it links (`linkIntoChain_links`). These mention the model only, not the abstraction
+relation.
 -/
 
 namespace Oris.RB
@@ -276,6 +278,42 @@ theorem switchWith_frame (h : Heap) (this node : Addr) {x : Addr}
   by_cases h₀ : node = this
   · subst h₀; simp [h₁, h₂, h₃, h₄]
   · simp [h₁, h₂, h₃, h₄, h₀]
+
+/-! `setNeighbour` writes a chain link only: every record keeps its child links and its `parent`
+word. -/
+
+@[simp] theorem setNeighbour_left (h : Heap) (a : Addr) (s : Side) (v x : Addr) :
+    (setNeighbour h a s v x).left = (h x).left := by
+  by_cases e : x = a <;> cases s <;> simp [setNeighbour, Heap.modify, e]
+@[simp] theorem setNeighbour_right (h : Heap) (a : Addr) (s : Side) (v x : Addr) :
+    (setNeighbour h a s v x).right = (h x).right := by
+  by_cases e : x = a <;> cases s <;> simp [setNeighbour, Heap.modify, e]
+@[simp] theorem setNeighbour_parent (h : Heap) (a : Addr) (s : Side) (v x : Addr) :
+    (setNeighbour h a s v x).parent = (h x).parent := by
+  by_cases e : x = a <;> cases s <;> simp [setNeighbour, Heap.modify, e]
+@[simp] theorem setNeighbour_side (h : Heap) (a : Addr) (s : Side) (v x : Addr) :
+    (setNeighbour h a s v x).side = (h x).side := by
+  by_cases e : x = a <;> cases s <;> simp [setNeighbour, Heap.modify, e]
+@[simp] theorem setNeighbour_red (h : Heap) (a : Addr) (s : Side) (v x : Addr) :
+    (setNeighbour h a s v x).red = (h x).red := by
+  by_cases e : x = a <;> cases s <;> simp [setNeighbour, Heap.modify, e]
+
+/-- **`linkIntoChain` writes only chain links away from `this`**: every other record keeps its child
+links and its `parent` word (pointer, side and colour). -/
+theorem linkIntoChain_links (h : Heap) (this node : Addr) {x : Addr} (hx : x ≠ this) :
+    (linkIntoChain h this node x).left = (h x).left ∧
+      (linkIntoChain h this node x).right = (h x).right ∧
+      (linkIntoChain h this node x).parent = (h x).parent ∧
+      (linkIntoChain h this node x).side = (h x).side ∧
+      (linkIntoChain h this node x).red = (h x).red := by
+  -- The last five writes are at `this`, the first four write chain links only.
+  have hthis : ∀ g : Heap, makeRed (setParentSide (setParentPtr (setChild (setChild g this .left
+      null) this .right null) this null) this .left) this x = g x := fun g => by
+    simp [makeRed, setColour, setParentSide, setParentPtr, setChild_eq, Heap.modify, hx]
+  simp only [linkIntoChain]
+  rw [hthis]
+  simp only [setNeighbour_left, setNeighbour_right, setNeighbour_parent, setNeighbour_side,
+    setNeighbour_red, and_self]
 
 /-- **The sentinel's fields under a rotation**, for either side: if the sentinel is neither
 `this` nor `top`, `rotateAt` keeps its right link and colour, and its left link unless it is

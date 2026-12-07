@@ -1326,6 +1326,22 @@ theorem eraseAt_spec {t : RBNode α} {n : Nat} {c : RBColor} {l r : RBNode α}
         · exact delFix_rotations _ _
       · simp
 
+/-- True when `eraseAt` never reaches `delFix`'s departure (a `nil` sibling; `DelFixClean`):
+wherever it calls `delFix`, from the hole that a black spliced node leaves, `DelFixClean` holds
+there. By the same cases as `eraseAt`; true where it calls no `delFix`. The heap layer's theorem
+about `erase_counted`'s `Node` branch (`eraseCounted_refines`, step 4a) takes it as a
+hypothesis. -/
+def EraseAtClean (path : Path α) : RBNode α → Prop
+  | nil => True
+  | node c l _ nil => c = black → DelFixClean path l
+  | node c nil _ (node cr rl rv rr) => c = black → DelFixClean path (node cr rl rv rr)
+  | node c (node cl ll lv lr) _ (node cr rl rv rr) =>
+    match (leftmost (node cr rl rv rr) .root).1 with
+    | node cm _ m mr =>
+      cm = black →
+        DelFixClean (leftmost (node cr rl rv rr) (.right c (node cl ll lv lr) m path)).2 mr
+    | nil => True
+
 /-- `IntrusiveMultiRbTree::erase_counted`, on the tree of keys, for an element with no equal-key
 duplicates (`Node`). The Rust is handed the node itself; here it is found by key (`zoom`, the same
 descent as `insert`). `none` if no element has that key, which the Rust's contract (the node is in
@@ -1520,6 +1536,114 @@ theorem fill_ne_nil {path : Path α} {t : RBNode α} (ht : t ≠ .nil) : path.fi
   | root => exact ht
   | left c pp y b ih => exact ih (fun e => nomatch e)
   | right c b y pp ih => exact ih (fun e => nomatch e)
+
+/-- Filling a non-empty path gives a non-empty tree, whatever fills the hole. -/
+theorem fill_ne_nil_of_ne_root {path : Path α} (hp : path ≠ .root) (u : RBNode α) :
+    path.fill u ≠ .nil := by
+  cases path with
+  | root => exact absurd rfl hp
+  | left c pp y b => exact fill_ne_nil (t := node c u y b) (fun e => nomatch e)
+  | right c b y pp => exact fill_ne_nil (t := node c b y u) (fun e => nomatch e)
+
+/-- The root's colour does not depend on what fills the hole below it, when that is a node of a
+given colour: the two trees have the same root colour, the path's or the node's own
+(`fill_node_root`). -/
+theorem red?_fill_node (path : Path α) (c : RBColor) (l : RBNode α) (v : α) (r l' : RBNode α)
+    (v' : α) (r' : RBNode α) :
+    red? (path.fill (node c l v r)) = red? (path.fill (node c l' v' r')) := by
+  obtain ⟨l₁, r₁, e₁⟩ := fill_node_root path c l v r
+  obtain ⟨l₂, r₂, e₂⟩ := fill_node_root path c l' v' r'
+  rw [e₁, e₂]
+  cases (rootColour path).getD c <;> rfl
+
+/-- A tree with a black root has a path whose root colour is not red, whatever fills its hole. -/
+theorem rootColour_ne_red_of_fill {path : Path α} {u : RBNode α}
+    (h : red? (path.fill u) = false) : rootColour path ≠ some .red := by
+  cases path with
+  | root => simp [rootColour]
+  | left c pp y b =>
+    obtain ⟨l', r', e⟩ := fill_node_root pp c u y b
+    simp only [Path.fill] at h
+    rw [e] at h
+    simp only [rootColour, ne_eq, Option.some.injEq]
+    intro hc
+    rw [hc] at h
+    cases h
+  | right c b y pp =>
+    obtain ⟨l', r', e⟩ := fill_node_root pp c b y u
+    simp only [Path.fill] at h
+    rw [e] at h
+    simp only [rootColour, ne_eq, Option.some.injEq]
+    intro hc
+    rw [hc] at h
+    cases h
+
+/-! ### Grafting a path below another, and `leftmost`'s path -/
+
+/-- `graft q p`: the steps of `q` on top of `p`, so that `q`'s hole lies below `p`'s. It describes
+`leftmost`'s path (`leftmost_snd_graft`), whose steps are the same wherever the subtree hangs:
+`erase_counted`'s descent records them below the erased node, and `eraseAt`'s path has them below
+the successor that takes the erased node's place. -/
+def graft : Path α → Path α → Path α
+  | .root, p => p
+  | .left c q y b, p => .left c (graft q p) y b
+  | .right c b y q, p => .right c b y (graft q p)
+
+/-- Filling a grafted path fills `q`, then `p`. -/
+theorem fill_graft (q p : Path α) (u : RBNode α) : (graft q p).fill u = p.fill (q.fill u) := by
+  induction q generalizing u with
+  | root => simp only [graft, Path.fill]
+  | left c q y b ih => exact ih (node c u y b)
+  | right c b y q ih => exact ih (node c b y u)
+
+/-- Grafting is associative: `leftmost_snd_graft`'s induction grafts one step at a time. -/
+theorem graft_assoc (q r p : Path α) : graft (graft q r) p = graft q (graft r p) := by
+  induction q with
+  | root => simp only [graft]
+  | left c q y b ih => simp only [graft, ih]
+  | right c b y q ih => simp only [graft, ih]
+
+/-- **`leftmost`'s path is grafted**: the path down the left spine, on top of the path it starts
+from. -/
+theorem leftmost_snd_graft (t : RBNode α) (p : Path α) :
+    (leftmost t p).2 = graft (leftmost t .root).2 p := by
+  induction t generalizing p with
+  | nil => simp only [leftmost, graft]
+  | node c l v r ihl _ =>
+    cases l with
+    | nil => simp only [leftmost, graft]
+    | node cl ll lv lr =>
+      simp only [leftmost]
+      rw [ihl (.left c p v r), ihl (.left c .root v r), graft_assoc]
+      simp only [graft]
+
+/-- The leftmost node lies no deeper than the tree below the path it starts from. -/
+theorem pathDepth_leftmost_le (t : RBNode α) (p : Path α) :
+    pathDepth (leftmost t p).2 + (leftmost t p).1.depth ≤ pathDepth p + t.depth := by
+  induction t generalizing p with
+  | nil => simp [leftmost]
+  | node c l v r ihl _ =>
+    cases l with
+    | nil => simp [leftmost]
+    | node cl ll lv lr =>
+      simp only [leftmost]
+      have := ihl (.left c p v r)
+      have hmax := Nat.le_max_left (RBNode.node cl ll lv lr).depth r.depth
+      simp only [pathDepth, RBNode.depth] at this hmax ⊢
+      omega
+
+/-- The trees `stage2L` returns have a black root: its fourth case ends with `setBlack` of the
+whole tree, the final `make_black(cur)` at the root. -/
+theorem stage2L_red? {pc : RBColor} {pp : Path α} {y : α} {w x : RBNode α} {r : RBNode α × Nat}
+    (h : stage2L pc pp y w x = some r) : red? r.1 = false := by
+  dsimp only [stage2L] at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · simp only [Option.some.injEq] at h
+      rw [← h]
+      cases RBTree.RBNode.Path.fill pp _ <;> rfl
 
 /-- `stage2L` returns a tree only when the sibling's children are not both black (the
 converse of `stage2L_none`'s case). -/

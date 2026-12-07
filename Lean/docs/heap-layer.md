@@ -1,7 +1,7 @@
 # Design note — the heap layer (`Oris/RB/Heap.lean` and `Oris/RB/Heap/`)
 
-*Status: agreed, 2026-11-14. Steps 1, 1b, 2, 3a, 3b, 3c and 3d are done (§5; 3a and 3b on
-2026-11-21, 3c on 2026-11-22, 3d on 2026-12-06); step 4 (in three parts, 4a–4c) is not yet
+*Status: agreed, 2026-11-14. Steps 1, 1b, 2, 3a, 3b, 3c, 3d and 4a are done (§5; 3a and 3b on
+2026-11-21, 3c on 2026-11-22, 3d on 2026-12-06, 4a on 2026-12-07); steps 4b and 4c are not yet
 written. Decisions taken are recorded in §7.*
 
 *Numbering.* "Step N" (with its parts 1b, 3a–3d and 4a–4c) is always a row of §5's plan; "§4,
@@ -139,9 +139,10 @@ does not require `head ≠ null`: in a heap whose sentinel is at `0`, the root r
 attached, and `erase_counted` would take the `Link` branch. And nothing constrains `prev` and
 `next`, which `erase_counted`'s branch choice (`chained`) reads. The step-4b theorems will add
 `head ≠ null` (to `Tree`, or as a hypothesis), and `Groups` must pin `prev = a` for an attached
-node with no equal-key duplicates. No theorem so far depends on `erase_counted`'s branch choice;
-the step-4a theorems about its `Node` branch will take `!chained h node` as a hypothesis, which
-step 4b derives from `Groups`.
+node with no equal-key duplicates. Step 4a's theorem about its `Node` branch,
+`eraseCounted_refines`, takes `!chained h node` as a hypothesis (needed:
+`eraseCounted_refines_needs_notChained`), which step 4b derives from `Groups`; it reads no
+`parent` word for the branch choice, so it needs no `head ≠ null`.
 
 ## 4. The theorems, in order
 
@@ -244,27 +245,49 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
    `makeBlack_eq_self`, and `eraseFixupLoop_zero`; step 3c's `finish_left` and `_right` now come
    from `finish_left_located` and `_right_located`, which also name the located subtree that the
    finish leaves.
-6. [steps 4a, 4b] **`insert_counted` and `erase_counted`, whole.** The descent loops perform
+6. [steps 4a ✅, 4b] **`insert_counted` and `erase_counted`, whole.** The descent loops perform
    their zipper descents: `zoom` for `insert_counted`'s, `leftmost` for `erase_counted`'s descent
    to the in-order successor. The `Node` branches then perform `Oris.RB.insert` and `eraseAt` at
    the erased node's location (`erase_counted` is handed the node, where `Oris.RB.erase` first
-   finds it by key, with `zoom`). The `Chain`, `Link` and `Promote` branches leave the tree of keys
-   unchanged and update `Groups` as described in §1. In two parts (§7, decision 7):
+   finds it by key, with `zoom`). The `Chain` branch leaves the tree unchanged, and the `Link` and
+   `Promote` branches leave the tree of keys unchanged; all three update `Groups` as described in
+   §1. In two parts (§7, decision 7):
    - **Step 4a, the descents and the `Node` branches**, without the chains. `insertDescent`
      performs `zoom` (it stops at an element with an equal key, or at the empty hole where the
      key belongs) and `successorDescent` performs `leftmost`, each with a fuel theorem;
      `insert_counted`'s `Node` branch performs `Oris.RB.insert` (steps 3a and 3b) and
      `erase_counted`'s performs `eraseAt` (steps 3a, 3c and 3d), given `!chained h node`.
+
+     **As built** (`Oris/RB/Heap/Counted.lean`, 2026-12-07): `insertDescent_refines` (from any
+     located subtree, fuel its depth plus one; the result is `zoom`'s node, or its hole's slot)
+     and `successorDescent_refines` (from a located node, fuel its left subtree's depth plus
+     one; the result is `leftmost`'s node, located at `leftmost`'s path). `insertCounted_refines`
+     covers `insert_counted` whole, in a tree with a black root, fuel the tree's depth plus one:
+     the `Chain` branch too, whose tree is unchanged because `link_into_chain` writes only chain
+     links, besides the new node's own record, which is not in the tree (`linkIntoChain_links`,
+     `Tree.frame_links`). `eraseCounted_refines` covers the `Node`
+     branch at a located node, fuel the tree's depth, given `!chained h node`, a black root and
+     `EraseAtClean` (`Fixup.lean`: `DelFixClean` at the hole `eraseAt` hands `delFix`, by
+     `eraseAt`'s cases). It takes no hole-invariant hypothesis: its proof establishes the
+     invariant from `substitute_with`'s and `switch_with`'s writes. It is proven per way of
+     finding the spliced node (`eraseCounted_splice_left`, `_splice_right`,
+     `eraseCounted_successor`). In the two-child case, the descent records the successor's path
+     below the erased node and `eraseAt` below the successor: `leftmost`'s path is the same
+     steps grafted onto either (`graft`, `leftmost_snd_graft`), and `Located.up_graft` and
+     `down_graft` climb and descend them around `switch_with`. Each hypothesis about the
+     starting state is needed (`insertCounted_refines_needs_blackRoot`,
+     `eraseCounted_refines_needs_blackRoot`, `_needs_notChained`, `_needs_eraseAtClean`).
    - **Step 4b, the chains.** The relation `Groups h t gs` (§3), with `head ≠ null` and `prev = a`
      for an attached node with no equal-key duplicates (§3, "Left for step 4"). The `Chain`
-     (`link_into_chain`), `Link` (`unlink_from_chain`) and `Promote` (`switch_with`, then
-     `unlink_from_chain`) branches leave the tree of keys unchanged and update `Groups`; every
-     branch preserves `Groups`; and `Groups` gives the `Node` branch's `!chained h node`.
+     branch (`link_into_chain`, its tree step 4a's) updates `Groups`; the `Link`
+     (`unlink_from_chain`) and `Promote` (`switch_with`, then `unlink_from_chain`) branches leave
+     the tree of keys unchanged and update `Groups`; every branch preserves `Groups`; and `Groups`
+     gives the `Node` branch's `!chained h node`.
 7. [step 4c] **The transfer theorems.** `insert_spec` and `eraseAt_spec` restated for the heap
    operations (`eraseAt_spec`, not `erase_spec`: the pointer code has no lookup by key), so that
    "valid, ordered, the right elements, at most two or three rotations" becomes a statement about
-   `rbtree.rs`'s pointer code itself. They derive the fix-ups' hypotheses (the black root, and
-   `DelFixClean` through `delFixClean_of_balanced`) from a valid tree.
+   `rbtree.rs`'s pointer code itself. They derive step 4a's hypotheses (the black root, and
+   `EraseAtClean` through `delFixClean_of_balanced`) from a valid tree.
 
 ## 5. Plan and checkpoints
 
@@ -278,8 +301,8 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
 | 3b ✅ | §4, theorem 3: `insert_fixup` (2026-11-21) | `insert_fixup` performs `insFix`; the first fuel theorem |
 | 3c ✅ | §4, theorem 4: `erase_fixup`, the hole invariant, `DelFixClean` (2026-11-22) | `erase_fixup` performs `delFix`; the second fuel theorem |
 | 3d ✅ | §4, theorem 5: the cached root (§6) (2026-12-06) | The two root readings agree on a black root |
-| 4a | §4, theorem 6: the descents and the `Node` branches | The descents perform `zoom` and `leftmost`, with their fuel theorems; the `Node` branches perform `Oris.RB.insert` and `eraseAt` |
-| 4b | §4, theorem 6: the chains, `Groups` | The `Chain`, `Link` and `Promote` branches leave the tree of keys unchanged and update `Groups`; every branch preserves it |
+| 4a ✅ | §4, theorem 6: the descents and the `Node` branches (2026-12-07) | The descents perform `zoom` and `leftmost`, with their fuel theorems; the `Node` branches perform `Oris.RB.insert` and `eraseAt` |
+| 4b | §4, theorem 6: the chains, `Groups` | The `Link` and `Promote` branches leave the tree of keys unchanged; the `Chain`, `Link` and `Promote` branches update `Groups`; every branch preserves it |
 | 4c | §4, theorem 7: the transfer theorems | `insert_spec` and `eraseAt_spec` hold for the pointer code; the cross-check's comparison of the two root readings is retired (§7, decision 8); the frame lemmas still used by no proof are reconsidered (`Lean/docs/audits/2026-11-21-fresh-eyes/`) |
 
 At every step, the build, the audit, the kernel replay and the cross-check stay green
@@ -361,7 +384,8 @@ the others holding, gives inputs on which the two readings return different resu
   `(· 2B (· 3B (· 4R ·)))`, the hole left of 2, with the scratch naming the sentinel's right side;
   node 4 ends red in the Rust's reading, black in HPHA's, with two rotations in each.
   `erase_counted`'s writes establish it (step 3a's `switchWith_refines` and
-  `substituteWith_refines_*`), and step 4a proves that they do at the call.
+  `substituteWith_refines_*`), and at the call `eraseCounted_refines` (step 4a) takes no
+  hole-invariant hypothesis: its proof establishes the invariant from those writes.
 - **The black root**: the red-root case above.
 
 ## 7. Decisions
@@ -413,7 +437,10 @@ the others holding, gives inputs on which the two readings return different resu
    the same heap and rotation count (step 1b). Step 3d proves that equality, but under hypotheses
    (a located subtree, the hole invariant, `DelFixClean`, a black root) that nothing proves at
    `erase_counted`'s call to `erase_fixup` until step 4c derives them from a valid tree; until
-   then, the comparison is what checks that call. Step 4c removes it: `eraseCountedHpha`, which
+   then, the comparison is what checks that call. (Since step 4a, `eraseCounted_refines` takes
+   neither the located subtree nor the hole invariant as a hypothesis, its proof establishing both
+   at the call; `DelFixClean`, as `EraseAtClean`, and the black root remain its hypotheses until
+   step 4c.) Step 4c removes it: `eraseCountedHpha`, which
    only `xcheck` uses, and `eraseCountedWith`'s `reread` parameter go, so that `eraseCounted` calls
    `eraseFixup` as the Rust calls `erase_fixup`; `eraseFixupHpha`, which steps 3c and 3d are
    about, stays; and `Lean/CLAUDE.md`'s expected output, the README's account of the cross-check

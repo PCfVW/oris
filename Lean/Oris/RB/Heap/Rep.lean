@@ -9,7 +9,10 @@ of `Oris/RB/Fixup.lean`. `Rep` for a subtree, `RepPath` for its ancestors, `Loca
 pair, `Tree` for a whole tree. Their basic lemmas: no address occurs twice in a represented tree
 (`Rep.nodup`), writes outside a tree preserve it (`Rep.frame`, `RepPath.frame`), a slot can change
 occupant (`RepPath.retarget`), colour bits read back as the zipper's colours (`Rep.red_eq`), and a
-located subtree moves up and down its path (`Located.up_left`, ..., `Located.down_right`).
+located subtree moves up and down its path (`Located.up_left`, ..., `Located.down_right`), and
+along a grafted path at once (`Located.up_graft`, `Located.down_graft`, `RepPath.slot_graft`).
+Writes that keep every record's child links and `parent` word preserve a tree, whatever they do
+to the chain links (`Rep.frame_links`, `Tree.frame_links`).
 -/
 
 namespace Oris.RB
@@ -571,6 +574,79 @@ theorem Located.root_red {h : Heap} {head a P : Addr} {S : Side} {c : RBColor}
   have V := hT.1.node_inv
   rw [V.eq]
   exact V.red
+
+/-! ## Grafted paths and the chain links -/
+
+/-- **Climbing a grafted path**: a subtree located at `graft q p` is part of the subtree `q.fill u`,
+located at `p`. -/
+theorem Located.up_graft {h : Heap} {head a P : Addr} {S : Side} {u : RBNode Addr}
+    {q p : Path Addr} (hl : Located h head a P S u (graft q p)) :
+    ∃ a₀ P₀ S₀, Located h head a₀ P₀ S₀ (q.fill u) p := by
+  induction q generalizing a P S u with
+  | root => exact ⟨a, P, S, hl⟩
+  | left c q y b ih =>
+    obtain ⟨rfl, rfl⟩ := RepPath.left_inv hl.2
+    exact ih (Located.up_left hl)
+  | right c b y q ih =>
+    obtain ⟨rfl, rfl⟩ := RepPath.right_inv hl.2
+    exact ih (Located.up_right hl)
+
+/-- **Descending a grafted path**, the converse of `up_graft`: in the subtree `q.fill u`, located
+at `p`, the subtree `u` is located at `graft q p`. -/
+theorem Located.down_graft {h : Heap} {head a P : Addr} {S : Side} {u : RBNode Addr}
+    {q p : Path Addr} (hl : Located h head a P S (q.fill u) p) :
+    ∃ a' P' S', Located h head a' P' S' u (graft q p) := by
+  induction q generalizing a P S u with
+  | root => exact ⟨a, P, S, hl⟩
+  | left c q y b ih =>
+    obtain ⟨a₁, P₁, S₁, hl₁⟩ := ih (u := .node c u y b) hl
+    obtain rfl := hl₁.1.node_inv.eq
+    exact ⟨_, _, _, Located.down_left hl₁⟩
+  | right c b y q ih =>
+    obtain ⟨a₁, P₁, S₁, hl₁⟩ := ih (u := .node c b y u) hl
+    obtain rfl := hl₁.1.node_inv.eq
+    exact ⟨_, _, _, Located.down_right hl₁⟩
+
+/-- Below a grafted path whose own steps are not empty, the slot is `q`'s first step, whatever `p`
+is and whatever the heap: two paths grafted from the same `q` have the same slot. -/
+theorem RepPath.slot_graft {h h' : Heap} {head a a' P P' : Addr} {S S' : Side}
+    {q p p' : Path Addr} (hq : q ≠ .root) (h₁ : RepPath h head a P S (graft q p))
+    (h₂ : RepPath h' head a' P' S' (graft q p')) : P = P' ∧ S = S' := by
+  cases q with
+  | root => exact absurd rfl hq
+  | left c q y b =>
+    obtain ⟨rfl, rfl⟩ := RepPath.left_inv h₁
+    obtain ⟨rfl, rfl⟩ := RepPath.left_inv h₂
+    exact ⟨rfl, rfl⟩
+  | right c b y q =>
+    obtain ⟨rfl, rfl⟩ := RepPath.right_inv h₁
+    obtain ⟨rfl, rfl⟩ := RepPath.right_inv h₂
+    exact ⟨rfl, rfl⟩
+
+/-- **The frame lemma for the chain links.** `Rep` reads only a node's two child links and its
+`parent` word, never `prev` and `next`: a heap that agrees with `h` on those fields at every
+address of `t` represents `t` at the same slot, whatever it wrote to the equal-key chains. -/
+theorem Rep.frame_links {h h' : Heap} {head a p : Addr} {s : Side} {t : RBNode Addr}
+    (hr : Rep h head a p s t)
+    (hf : ∀ x ∈ t.toList, (h' x).left = (h x).left ∧ (h' x).right = (h x).right ∧
+      (h' x).parent = (h x).parent ∧ (h' x).side = (h x).side ∧ (h' x).red = (h x).red) :
+    Rep h' head a p s t := by
+  induction hr with
+  | nil => exact .nil
+  | @node a p s c l r ha hn hp hs hc _ _ ihl ihr =>
+    obtain ⟨e₁, e₂, e₃, e₄, e₅⟩ := hf a (by simp)
+    refine .node ha hn (e₃.trans hp) (e₄.trans hs) (e₅.trans hc) ?_ ?_
+    · rw [e₁]; exact ihl fun x hx => hf x (by simp [hx])
+    · rw [e₂]; exact ihr fun x hx => hf x (by simp [hx])
+
+/-- `Rep.frame_links` for a whole tree: the sentinel must also keep its links and colour. -/
+theorem Tree.frame_links {h h' : Heap} {head : Addr} {t : RBNode Addr} (ht : Tree h head t)
+    (hf : ∀ x ∈ t.toList, (h' x).left = (h x).left ∧ (h' x).right = (h x).right ∧
+      (h' x).parent = (h x).parent ∧ (h' x).side = (h x).side ∧ (h' x).red = (h x).red)
+    (e₁ : (h' head).left = (h head).left) (e₂ : (h' head).right = (h head).right)
+    (e₃ : (h' head).red = (h head).red) : Tree h' head t := by
+  obtain ⟨hr, f₂, f₃⟩ := ht
+  exact ⟨e₁ ▸ hr.frame_links hf, e₂.trans f₂, e₃.trans f₃⟩
 
 end Heap
 

@@ -29,13 +29,16 @@ in the other modules of `Oris/RB/Heap/` (overview: `Oris/RB/Heap.lean`).
 - The loops (`insert_fixup`, `erase_fixup` and the two descents) take explicit fuel and return
   `none` when it runs out. That is this file's one departure from the Rust's behaviour: the Rust
   loops until the tree's structure stops them. Each loop spends one unit of fuel on its final,
-  failing test, so fuel at least the tree's height **plus one** (its size plus one, for the
-  descents) suffices. For `insert_fixup` this is proven (`insertFixup_refines_depth`: fuel at
-  least `RBNode.depth`, the number of nodes on the longest branch, which is the height in edges
-  plus one); for `erase_fixup` in HPHA's reading too (`eraseFixupHpha_refines_depth`: the depth
-  plus one, the hole possibly empty); for the Rust's reading through step 3d
-  (`eraseFixup_refines_depth`, on a tree with a black root); for the descents it is step 4a.
-  Each loop's doc repeats this.
+  failing test, and the fuel that suffices is proven, measured by `RBNode.depth` (the number of
+  nodes on the longest branch, the height in edges plus one): for `insert_fixup`, the tree's
+  depth (`insertFixup_refines_depth`); for `erase_fixup`, the depth plus one, the hole possibly
+  empty, in HPHA's reading (`eraseFixupHpha_refines_depth`) and, through step 3d, in the Rust's
+  (`eraseFixup_refines_depth`, on a tree with a black root); for the descents, the depth of the
+  subtree they walk plus one, one unit per node passed (`insertDescent_refines`,
+  `successorDescent_refines`); for the counted operations, which share their fuel between their
+  loops, the tree's depth plus one for `insert_counted` on a tree with a black root
+  (`insertCounted_refines`), and its depth for `erase_counted`'s `Node` branch, given a black
+  root and `EraseAtClean` (`eraseCounted_refines`). Each loop's doc repeats this.
 - `erase_fixup`'s root comes in two readings: `eraseFixup` reads it once on entry, as the Rust
   does, and `eraseFixupHpha` re-reads it, as `Cpp/hpha.cpp` does (reading it before testing
   `cur`'s colour, where HPHA's `&&` short-circuits: a read, so no field changes). They return
@@ -382,8 +385,9 @@ def eraseFixupHpha (fuel : Nat) (h : Heap) (head node : Addr) : Option (Heap × 
 
 /-- The descent of `rbtree.rs` `insert_counted`, from its test `while cur != end`: `inl cur` if it
 meets a node with an equal key, `inr (last, s)` if it reaches the sentinel below `last` on side `s`.
-The fuel is this file's one departure from the Rust (see the module doc): `none` when it runs out.
--/
+The fuel is this file's one departure from the Rust (see the module doc): `none` when it runs out,
+which fuel at least the depth of the subtree below `cur` plus one rules out
+(`insertDescent_refines`). -/
 def insertDescent {α : Type _} (cmp : α → α → Ordering) (key : Addr → α) (h : Heap)
     (head node : Addr) : Nat → Addr → Addr → Side → Option (Addr ⊕ (Addr × Side))
   | 0, _, _, _ => none
@@ -399,7 +403,9 @@ def insertDescent {α : Type _} (cmp : α → α → Ordering) (key : Addr → �
 /-- `rbtree.rs` `IntrusiveMultiRbTree::insert_counted`: inserts `node`, chaining it onto an existing
 element with an equal key (`Chain`, no rotation) or attaching it as a red leaf and rebalancing
 (`Node`). The fuel is this file's one departure from the Rust (see the module doc): `none` when it
-runs out. Not modelled: `head_ptr`'s lazy-initialization test (the `head` here is initialized). -/
+runs out, which fuel at least the tree's depth plus one rules out, on a tree with a black root
+(`insertCounted_refines`). Not modelled: `head_ptr`'s lazy-initialization test (the `head` here is
+initialized). -/
 def insertCounted {α : Type _} (cmp : α → α → Ordering) (key : Addr → α) (fuel : Nat)
     (h : Heap) (head node : Addr) : Option (Heap × InsertKind × Nat) :=
   match insertDescent cmp key h head node fuel head (childAt h head .left) .left with
@@ -411,7 +417,8 @@ def insertCounted {α : Type _} (cmp : α → α → Ordering) (key : Addr → �
 
 /-- The descent of `rbtree.rs` `erase_counted` to the in-order successor, from its test `while
 repl_left != end`: the leftmost node below `repl`. The fuel is this file's one departure from the
-Rust (see the module doc): `none` when it runs out. -/
+Rust (see the module doc): `none` when it runs out, which fuel at least the depth of `repl`'s left
+subtree plus one rules out (`successorDescent_refines`). -/
 def successorDescent (h : Heap) (head : Addr) : Nat → Addr → Addr → Option Addr
   | 0, _, _ => none
   | fuel + 1, repl, replLeft =>
@@ -423,8 +430,10 @@ chooses (see `eraseFixupLoop`). A chained, non-attached node is unlinked (`Link`
 attached one hands its tree position to its chain successor (`Promote`); otherwise the node, or its
 in-order successor if it has two children, is spliced out, the successor takes the node's place, and
 the tree is rebalanced if the spliced node was black (`Node`). The fuel is this file's one departure
-from the Rust (see the module doc): `none` when it runs out. Not modelled: `head_ptr`'s
-lazy-initialization test, and the `debug_assert!`s on `repl != head` and `is_attached(repl)`. -/
+from the Rust (see the module doc): `none` when it runs out, which fuel at least the tree's depth
+rules out in the `Node` branch, given a located node, a black root and `EraseAtClean`
+(`eraseCounted_refines`, for the Rust's reading). Not modelled: `head_ptr`'s lazy-initialization
+test, and the `debug_assert!`s on `repl != head` and `is_attached(repl)`. -/
 def eraseCountedWith (reread : Bool) (fuel : Nat) (h : Heap) (head node : Addr) :
     Option (Heap × EraseKind × Nat) :=
   if chained h node then

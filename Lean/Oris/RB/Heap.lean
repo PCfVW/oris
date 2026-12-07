@@ -6,12 +6,14 @@ import Oris.RB.Heap.Structural
 import Oris.RB.Heap.InsertFixup
 import Oris.RB.Heap.EraseFixup
 import Oris.RB.Heap.CachedRoot
+import Oris.RB.Heap.Counted
 
 /-!
 # `rbtree.rs`'s pointer code, on a model heap
 
-Steps 1 to 3d of the heap layer, as numbered in the plan of `Lean/docs/heap-layer.md`
-(§5, whose steps 3a–3d prove §4's theorems 2–5; theorem 1 is `rotateAt_refines`, in step 2).
+Steps 1 to 4a of the heap layer, as numbered in the plan of `Lean/docs/heap-layer.md`
+(§5, whose steps 3a–3d prove §4's theorems 2–5 and step 4a the first part of theorem 6; theorem 1
+is `rotateAt_refines`, in step 2).
 
 - **Step 1, the definitions** (`Heap/Model.lean`). Every function there transcribes one function
   of `Rust/src/rbtree.rs`, **one heap update per Rust write, in the Rust's order**, with every
@@ -41,9 +43,18 @@ Steps 1 to 3d of the heap layer, as numbered in the plan of `Lean/docs/heap-laye
   they can differ). Step 3c's theorems follow for the Rust's reading: `eraseFixup_refines` and
   `eraseFixup_refines_depth`. Each hypothesis is needed: `eraseFixup_cached_eq_needs_delFixClean`,
   `_needs_hole` and `_needs_blackRoot` give a heap on which the readings differ without it.
+- **Step 4a, the descents and the `Node` branches.** `insertDescent_refines` and
+  `successorDescent_refines` prove that the counted operations' descents perform `zoom` and
+  `leftmost`, with the fuel that suffices. `insertCounted_refines` proves that `insert_counted`
+  performs `Oris.RB.insert`, both branches, in a tree with a black root (in the `Chain` branch, the
+  tree is unchanged). `eraseCounted_refines` proves that `erase_counted`'s `Node` branch performs
+  `eraseAt` at a located node that is not chained (`!chained h node`), given a black root and
+  `EraseAtClean`; it takes no hole-invariant hypothesis, its proof establishing `erase_fixup`'s
+  from `substitute_with`'s and `switch_with`'s writes. Each hypothesis about the starting state is
+  needed (`insertCounted_refines_needs_blackRoot`, `eraseCounted_refines_needs_blackRoot`,
+  `_needs_notChained`, `_needs_eraseAtClean`).
 
-Step 4 remains, in three parts: 4a (the descents and the `Node` branches), 4b (the chains) and 4c
-(the transfer theorems).
+Step 4 remains in two parts: 4b (the chains) and 4c (the transfer theorems).
 
 ## The files
 
@@ -61,6 +72,8 @@ Every declaration lives in the namespace `Oris.RB.Heap`, whichever file defines 
   theorem.
 - `Heap/CachedRoot.lean`: the two readings of `erase_fixup`'s root agree; step 3c's theorems for
   the Rust's reading.
+- `Heap/Counted.lean`: the descents, `insert_counted`, and `erase_counted`'s `Node` branch perform
+  their zipper operations.
 
 The type `Heap` lives at `Oris.RB.Heap.Heap`, so `Heap.modify` is `Oris.RB.Heap.Heap.modify`.
 -/

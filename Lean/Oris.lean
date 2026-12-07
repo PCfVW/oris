@@ -11,3 +11,4 @@ import Oris.RB.Heap.Structural
 import Oris.RB.Heap.InsertFixup
 import Oris.RB.Heap.EraseFixup
 import Oris.RB.Heap.CachedRoot
+import Oris.RB.Heap.Counted
