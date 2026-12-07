@@ -39,7 +39,7 @@ CI runs all four (`../.github/workflows/lean-ci.yml`).
 | `RBTree/`, `RBTree.lean` | A verified functional red-black tree library, vendored verbatim (`RBTree/NOTICE.md`) |
 | `Oris/Arith.lean` | Size arithmetic: `round_up`, `normalize_size`, `MAX_ALLOCATION`, `Tree::grow`, `alloc_aligned`'s guard, the bucket size classes |
 | `Oris/RB/Fixup.lean` | `rbtree.rs`'s `insert_fixup`, `insert_counted`, `erase_fixup` and `erase_counted` (its `Node` branch), on zippers |
-| `Oris/RB/Heap.lean`, `Oris/RB/Heap/` | The same functions as pointer code on a model heap, one write per Rust write (`Heap/Model.lean`); the abstraction relation to zippers (`Heap/Rep.lean`), and refinement proofs for `rotate`, `attach_to`, `substitute_with`, `switch_with` (`Heap/Structural.lean`), `insert_fixup` (`Heap/InsertFixup.lean`) and `erase_fixup` (`Heap/EraseFixup.lean`), and the agreement of `erase_fixup`'s two root readings (`Heap/CachedRoot.lean`); `Heap.lean` gives the overview (the rest is planned in `docs/heap-layer.md`) |
+| `Oris/RB/Heap.lean`, `Oris/RB/Heap/` | The same functions as pointer code on a model heap, one write per Rust write (`Heap/Model.lean`); the abstraction relation to zippers (`Heap/Rep.lean`), and refinement proofs for `rotate`, `attach_to`, `substitute_with`, `switch_with` (`Heap/Structural.lean`), `insert_fixup` (`Heap/InsertFixup.lean`) and `erase_fixup` (`Heap/EraseFixup.lean`), the agreement of `erase_fixup`'s two root readings (`Heap/CachedRoot.lean`), and the counted operations' descents and `Node` branches (`Heap/Counted.lean`); `Heap.lean` gives the overview (the rest is planned in `docs/heap-layer.md`) |
 | `Oris.lean` | Imports every proof module (what the kernel replay checks) |
 | `Tools/Audit.lean` | `lake exe audit`: the axiom audit, the import and namespace checks, and the lint, run outside the build |
 | `Tools/XCheck.lean` | `lake exe xcheck`: replays `rbtree.rs`'s cross-check trace through both models |
@@ -134,6 +134,19 @@ and nothing more unless stated:
   `eraseFixup_refines_depth`, the two theorems above for the Rust's reading. Each hypothesis is
   needed: `eraseFixup_cached_eq_needs_delFixClean`, `_needs_hole` and `_needs_blackRoot` exhibit
   heaps on which the two readings differ without it.
+- `insertDescent_refines`, `successorDescent_refines`: the counted operations' descents perform
+  `zoom` and `leftmost`; fuel at least the depth of the subtree walked plus one suffices.
+- `insertCounted_refines`: `insert_counted` performs `Oris.RB.insert` (the same kind, rotation
+  count and tree), inserting a real address not in the tree into a tree with a black root, with
+  fuel at least its depth plus one; in the `Chain` branch the tree is unchanged.
+- `eraseCounted_refines`: `erase_counted`'s `Node` branch, at a located node that is not chained
+  (`!chained h node`), performs `eraseAt` at the node's location, given a black root and
+  `EraseAtClean` (`DelFixClean` at the hole `eraseAt` hands `delFix`), with fuel at least the
+  tree's depth. It takes no hole-invariant hypothesis: its proof establishes the invariant
+  `erase_fixup` needs from `substitute_with`'s and `switch_with`'s writes. Each hypothesis about
+  the starting state is needed: `insertCounted_refines_needs_blackRoot`,
+  `eraseCounted_refines_needs_blackRoot`, `_needs_notChained` and `_needs_eraseAtClean` exhibit
+  heaps on which the conclusion fails without it.
 
 **The model agrees with the Rust code.** `rbtree.rs`'s ignored test
 `print_lean_model_cross_check_trace` runs 20,000 inserts and erases and prints, after each, the
@@ -169,14 +182,14 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
 ## What is not (yet) proven, and the trust base
 
 - **The rest of the pointer layer.** Six pointer functions are proven (above), `erase_fixup` in
-  both readings of its root. Still open, in the design note's order: the counted operations with
-  their descents (step 4a), the duplicate-key chains (step 4b) and the transfer theorems
-  (step 4c). Until then, that part of the correspondence rests on the write-by-write
-  transcription and on the cross-check, and so do the hypotheses the fix-up theorems take at the
-  counted operations' calls (the black root, the hole invariant, `DelFixClean`).
-- **The `Link` and `Promote` branches** of `erase_counted` and the `Chain` branch of
-  `insert_counted` change the equal-key chains, not the tree of keys: they belong to the heap
-  layer, where a tree node carries its chain.
+  both readings of its root, and so are the counted operations' descents, `insert_counted`, and
+  `erase_counted`'s `Node` branch (step 4a). Still open, in the design note's order: the
+  duplicate-key chains (step 4b) and the transfer theorems (step 4c). Until then, the hypotheses
+  step 4a's theorems take (the black root, `EraseAtClean`, `!chained`) rest on the cross-check,
+  and so does the chains' part of the correspondence.
+- **The `Link` and `Promote` branches** of `erase_counted`, and what the `Chain` branch of
+  `insert_counted` does to the chains (its tree of keys is step 4a's), change the equal-key chains,
+  not the tree of keys: they belong to the heap layer, where a tree node carries its chain.
 - **Memory management** (`tree.rs`'s invariants): after the tree.
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.

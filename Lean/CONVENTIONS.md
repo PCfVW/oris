@@ -146,7 +146,7 @@ settles it. The current ones (update this table with the module docs):
 |---|---|---|
 | `Fixup.lean` | `erase_fixup`'s root: the model re-reads it, as HPHA does; the Rust reads it once | `eraseFixup_cached_eq` (step 3d): the two readings return the same heap on a tree with a black root (on a red root they can differ) |
 | `Fixup.lean` | `paint`, `setBlack`, `setRed` leave `nil` alone where the Rust's `make_black` writes the sentinel's colour bit | harmless: reachable only when an erase empties the tree, black over black |
-| `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); step 4a (the descents) |
+| `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); `insertDescent_refines` and `successorDescent_refines` (the descents); `insertCounted_refines` and `eraseCounted_refines` (`insert_counted`, and `erase_counted`'s `Node` branch) |
 | `Heap/Model.lean` | `eraseFixupHpha` reads the root before testing `cur`'s colour, where HPHA's `&&` short-circuits | harmless: a read |
 
 Lean's unused-variable linter does not see instance arguments: check by hand, by deleting it in
@@ -221,7 +221,8 @@ How the refinement proofs of `Oris/RB/Heap/` are built; follow the same shapes f
 - **Moving along the path.** `Located.up_left`/`_right` climb from a child to its parent's
   subtree, `down_left`/`_right` descend. After a write, a climb needs the slot node's `parent`
   word in the *new* heap: rewrite the indices first, with `setColour_slot` after a colour write
-  and `rotateAt_slot_left`/`_right` after a rotation.
+  and `rotateAt_slot_left`/`_right` after a rotation. `Located.up_graft` and `down_graft` climb
+  and descend a whole `graft`ed path at once, such as `leftmost`'s (`leftmost_snd_graft`).
 - **Distinctness.** `Rep.ne_root`: an address that is neither the sentinel nor in a subtree is not
   that subtree's first address. Membership in `toList` (`fun e => hxt (by simp [e])`) for the
   rest; `Rep.addr_eq` when two heaps represent the same subtree.
@@ -382,7 +383,8 @@ bound), `_balanced` (red-black invariant), `_spec` (the operation's full contrac
 | `Oris/RB/Heap/Structural.lean` | `rotate`, `attach_to`, `substitute_with`, `switch_with` perform their zipper steps |
 | `Oris/RB/Heap/InsertFixup.lean` | `insert_fixup` performs `insFix` |
 | `Oris/RB/Heap/EraseFixup.lean` | `erase_fixup`, HPHA's reading, performs `delFix` |
-| `Oris/RB/Heap/CachedRoot.lean` | `erase_fixup`'s two root readings agree; step 3c's theorems for the Rust's reading (later parts: `Counted.lean`, ...) |
+| `Oris/RB/Heap/CachedRoot.lean` | `erase_fixup`'s two root readings agree; step 3c's theorems for the Rust's reading |
+| `Oris/RB/Heap/Counted.lean` | The descents, `insert_counted`, and `erase_counted`'s `Node` branch perform their zipper operations (later parts of step 4 add to it or follow it) |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer) |
 | `docs/` | Design notes (`heap-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
 | `RBTree/` | Vendored, verbatim |

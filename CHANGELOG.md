@@ -12,6 +12,24 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the counted operations' descents and `Node` branches** (step 4a of the heap layer,
+  `Lean/docs/heap-layer.md` §4 theorem 6; `Lean/Oris/RB/Heap/Counted.lean`).
+  `insertDescent_refines` and `successorDescent_refines`: `insert_counted`'s and `erase_counted`'s
+  descents perform `zoom` and `leftmost`, fuel the depth of the subtree walked plus one.
+  `insertCounted_refines`: `insert_counted` performs `Oris.RB.insert` (kind, rotation count and
+  tree) in a tree with a black root, the `Chain` branch included (its tree is unchanged).
+  `eraseCounted_refines`: `erase_counted`'s `Node` branch, at a located node that is not chained
+  (`!chained h node`), performs `eraseAt`, given a black root and `EraseAtClean` (new in
+  `Fixup.lean`: `DelFixClean` at the hole `eraseAt` hands `delFix`); it takes no hole-invariant
+  hypothesis, its proof establishing `erase_fixup`'s from `substitute_with`'s and `switch_with`'s
+  writes. Each hypothesis is needed: `insertCounted_refines_needs_blackRoot`,
+  `eraseCounted_refines_needs_blackRoot`, `_needs_notChained` and `_needs_eraseAtClean`. New
+  definitions `EraseAtClean` and `graft` (`Fixup.lean`); new lemmas: `fill_graft`, `graft_assoc`,
+  `leftmost_snd_graft`, `pathDepth_leftmost_le`, `red?_fill_node`, `rootColour_ne_red_of_fill`,
+  `fill_ne_nil_of_ne_root` and `stage2L_red?` (`Fixup.lean`);
+  `Located.up_graft`, `Located.down_graft`, `RepPath.slot_graft`, `Rep.frame_links` and
+  `Tree.frame_links` (`Rep.lean`); `setNeighbour_left` (and its four siblings) and
+  `linkIntoChain_links` (`Apply.lean`).
 - **Lean: `erase_fixup`'s two root readings agree** (step 3d of the heap layer,
   `Lean/docs/heap-layer.md` §4 theorem 5 and §6; `Lean/Oris/RB/Heap/CachedRoot.lean`).
   `eraseFixup_cached_eq`: `rbtree.rs`'s `erase_fixup`, which reads the root once, and HPHA's,
