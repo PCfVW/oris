@@ -7,13 +7,15 @@ import Oris.RB.Heap.InsertFixup
 import Oris.RB.Heap.EraseFixup
 import Oris.RB.Heap.CachedRoot
 import Oris.RB.Heap.Counted
+import Oris.RB.Heap.Footprint
+import Oris.RB.Heap.Chains
 
 /-!
 # `rbtree.rs`'s pointer code, on a model heap
 
-Steps 1 to 4a of the heap layer, as numbered in the plan of `Lean/docs/heap-layer.md`
-(§5, whose steps 3a–3d prove §4's theorems 2–5 and step 4a the first part of theorem 6; theorem 1
-is `rotateAt_refines`, in step 2).
+Steps 1 to 4b of the heap layer, as numbered in the plan of `Lean/docs/heap-layer.md`
+(§5, whose steps 3a–3d prove §4's theorems 2–5 and steps 4a and 4b theorem 6; theorem 1 is
+`rotateAt_refines`, in step 2).
 
 - **Step 1, the definitions** (`Heap/Model.lean`). Every function there transcribes one function
   of `Rust/src/rbtree.rs`, **one heap update per Rust write, in the Rust's order**, with every
@@ -53,8 +55,20 @@ is `rotateAt_refines`, in step 2).
   from `substitute_with`'s and `switch_with`'s writes. Each hypothesis about the starting state is
   needed (`insertCounted_refines_needs_blackRoot`, `eraseCounted_refines_needs_blackRoot`,
   `_needs_notChained`, `_needs_eraseAtClean`).
+- **Step 4b, the chains.** `Groups h head t g` says that each attached node of `t` heads a ring, on
+  `next` and back on `prev`, through the other members of its group, `g a`, which are detached,
+  real, listed once, outside the tree and in one group; `Stored t g x`, that the multi-tree stores
+  `x`. One theorem per branch gives the new tree, groups and stored set: `eraseCounted_link`,
+  `eraseCounted_promote` (given `head ≠ null`), `eraseCounted_node` (the groups give `!chained`:
+  `Groups.not_chained`) and `insertCounted_groups`. `Keyed` (the members compare equal to their
+  attached node) is kept by every branch. The `Node` branches keep the groups because the fix-ups
+  write no chain link and no record outside the tree and the sentinel: `Footprint`, carried by the
+  `_frame` cores of the fix-up and counted theorems (`insertFixup_refines_frame`,
+  `eraseFixup_refines_frame`, `eraseCounted_refines_frame`, ...). Each hypothesis about the starting
+  state is needed (`eraseCounted_promote_needs_headNotNull`, `eraseCounted_node_needs_alone`,
+  `_needs_eraseAtClean`, `_needs_blackRoot`, `insertCounted_groups_needs_blackRoot`).
 
-Step 4 remains in two parts: 4b (the chains) and 4c (the transfer theorems).
+Step 4c, the transfer theorems, remains.
 
 ## The files
 
@@ -74,6 +88,8 @@ Every declaration lives in the namespace `Oris.RB.Heap`, whichever file defines 
   the Rust's reading.
 - `Heap/Counted.lean`: the descents, `insert_counted`, and `erase_counted`'s `Node` branch perform
   their zipper operations.
+- `Heap/Footprint.lean`: what the tree's pointer code leaves alone (`Footprint`, `LinksClosed`).
+- `Heap/Chains.lean`: the equal-key chains, every branch of the counted operations.
 
 The type `Heap` lives at `Oris.RB.Heap.Heap`, so `Heap.modify` is `Oris.RB.Heap.Heap.modify`.
 -/

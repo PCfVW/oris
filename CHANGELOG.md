@@ -12,6 +12,26 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the equal-key chains** (step 4b of the heap layer, `Lean/docs/heap-layer.md` §4
+  theorem 6; `Lean/Oris/RB/Heap/Chains.lean` and `Footprint.lean`). `Groups h head t g`: each
+  attached node heads a ring, on `next` and back on `prev`, through the other members of its
+  group, which are detached, real addresses, listed once, outside the tree and in one group;
+  `Stored t g x`: the multi-tree stores `x`; `Keyed cmp key t g`: the members compare equal to
+  their attached node. One theorem per branch of the counted operations, giving the new tree,
+  groups and stored set (the erased node leaves it, the inserted one joins it):
+  `eraseCounted_link`, `eraseCounted_promote` (given `head ≠ null`), `eraseCounted_node` (the
+  groups give `!chained`: `Groups.not_chained`) and `insertCounted_groups`; `Keyed.link`,
+  `Keyed.promote` (the promoted member compares equal to the erased node), `Keyed.subtree` and
+  `Keyed.insert`. Each hypothesis about the starting state is needed:
+  `eraseCounted_promote_needs_headNotNull`, `eraseCounted_node_needs_alone`, `_needs_eraseAtClean`,
+  `_needs_blackRoot` and `insertCounted_groups_needs_blackRoot`. The fix-ups' footprints:
+  `Footprint` (no chain link changes, no record outside the sentinel and a list of addresses) and
+  `LinksClosed`, with `Tree.linksClosed` and the rotation, colour and structural lemmas; new
+  `_frame` cores, from which the earlier statements follow unchanged:
+  `insertFixupLoop_refines_frame`, `insertFixup_refines_frame`, `eraseFixupLoop_refines_frame`,
+  `eraseFixupHpha_refines_frame`, `eraseFixup_refines_frame`, `eraseCounted_refines_frame` and
+  `insertCounted_refines_frame` (which also gives the `Chain` branch's heap). New lemma
+  `eraseAt_toList` (`Fixup.lean`), extracted from `eraseAt_spec`.
 - **Lean: the counted operations' descents and `Node` branches** (step 4a of the heap layer,
   `Lean/docs/heap-layer.md` §4 theorem 6; `Lean/Oris/RB/Heap/Counted.lean`).
   `insertDescent_refines` and `successorDescent_refines`: `insert_counted`'s and `erase_counted`'s

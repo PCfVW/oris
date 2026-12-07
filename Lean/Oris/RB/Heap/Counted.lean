@@ -16,13 +16,17 @@ operations of `Oris/RB/Fixup.lean`:
   `Oris.RB.insert`, the same kind, rotation count and tree. In the `Chain` branch the tree is
   unchanged: `link_into_chain` writes only chain links, besides the new node's own record, which
   is not in the tree (`linkIntoChain_links`), and the abstraction relation does not read chain
-  links (`Tree.frame_links`); what it does to the chains is step 4b.
+  links (`Tree.frame_links`); what it does to the chains is step 4b's `insertCounted_groups`
+  (`Heap/Chains.lean`).
 - **`erase_counted`'s `Node` branch** (`eraseCounted_refines`): for a located node that is not
   chained (`!chained h node`), it performs `eraseAt` at the node's location, given what
   `erase_fixup`'s theorem takes at the hole `eraseAt` hands `delFix` (`EraseAtClean`, a black
   root). The hole invariant is not a hypothesis: `substitute_with` and `switch_with` establish it.
   One theorem per way the Rust finds the node it splices out (`eraseCounted_splice_left`,
   `_splice_right`, `eraseCounted_successor`).
+- **What step 4b needs**: `insertCounted_refines_frame` and `eraseCounted_refines_frame`, the
+  cores of the two theorems, add what each branch writes: in `insert_counted`'s `Chain` branch,
+  `link_into_chain`'s heap; in the `Node` branches, the footprint (`Heap/Footprint.lean`).
 
 The descents' theorems settle the fuel departure of `Heap/Model.lean` for the descents, as
 `insertFixup_refines_depth` and `eraseFixup_refines_depth` settle it for the fix-ups. The counted
@@ -42,8 +46,8 @@ word alone: `switchWith_apply`).
 **Each hypothesis is needed**: the black root (`insertCounted_refines_needs_blackRoot`,
 `eraseCounted_refines_needs_blackRoot`), `!chained` (`eraseCounted_refines_needs_notChained`)
 and `EraseAtClean` (`eraseCounted_refines_needs_eraseAtClean`), each by a concrete heap checked
-by the kernel. Step 4c will derive the black root and `EraseAtClean` from a valid tree, and step
-4b will derive `!chained` from the chains' relation.
+by the kernel. Step 4c will derive the black root and `EraseAtClean` from a valid tree; step 4b
+derives `!chained` from the chains' relation (`Groups.not_chained`, in `eraseCounted_node`).
 -/
 
 namespace Oris.RB
@@ -140,21 +144,29 @@ theorem successorDescent_refines {h : Heap} {head : Addr} {l : RBNode Addr} :
 
 /-! ## `insert_counted` -/
 
-/-- **`insert_counted` performs `Oris.RB.insert`.** In a tree with a black root, inserting a node
-that is not in it (a real address, neither the sentinel nor null) returns the kind and the
-rotation count `Oris.RB.insert` returns, for the order `insert_counted` compares with, and a heap
-that represents `Oris.RB.insert`'s tree. In the `Node` branch, that is the tree after `attach_to`
-and `insert_fixup` (steps 3a and 3b); in the `Chain` branch, the tree is unchanged, since
-`link_into_chain` writes only chain links, besides the new node's own record (what it does to the
-chains is step 4b's). Fuel at least
-the tree's depth plus one is enough, for the descent and for `insert_fixup` alike. -/
-theorem insertCounted_refines {α : Type _} {cmp : α → α → Ordering} {key : Addr → α}
+/-- **`insert_counted` performs `Oris.RB.insert`, and what it writes**: what
+`insertCounted_refines` says, and, per branch, what step 4b's theorems about the equal-key chains
+need. In the `Chain` branch, the tree is unchanged and the heap is `link_into_chain`'s, linking
+the node to an element of the tree whose key compares equal to its own. In the `Node` branch, the
+tree holds the node and the old tree's addresses, and from `attach_to`'s heap (the node attached
+at a slot whose node is the sentinel or in the tree) `insert_fixup` keeps its footprint
+(`Footprint`). -/
+theorem insertCounted_refines_frame {α : Type _} {cmp : α → α → Ordering} {key : Addr → α}
     {fuel : Nat} {h : Heap} {head node : Addr} {T : RBNode Addr} (hT : Tree h head T)
     (hn : node ≠ head) (hn0 : node ≠ null) (hfresh : node ∉ T.toList) (hroot : red? T = false)
     (hf : T.depth + 1 ≤ fuel) :
     ∃ H, insertCounted cmp key fuel h head node =
         some (H, (insert (fun a b => cmp (key a) (key b)) T node).2) ∧
-      Tree H head (insert (fun a b => cmp (key a) (key b)) T node).1 := by
+      Tree H head (insert (fun a b => cmp (key a) (key b)) T node).1 ∧
+      (((insert (fun a b => cmp (key a) (key b)) T node).2.1 = .chain ∧
+          (insert (fun a b => cmp (key a) (key b)) T node).1 = T ∧
+          ∃ a ∈ T.toList, cmp (key node) (key a) = .eq ∧ H = linkIntoChain h node a) ∨
+        ((insert (fun a b => cmp (key a) (key b)) T node).2.1 = .node ∧
+          (∀ x, x ∈ (insert (fun a b => cmp (key a) (key b)) T node).1.toList ↔
+            x = node ∨ x ∈ T.toList) ∧
+          ∃ last s, (last = head ∨ last ∈ T.toList) ∧
+            Footprint head (insert (fun a b => cmp (key a) (key b)) T node).1.toList
+              (attachTo h node last s) H)) := by
   obtain ⟨a, P', S', hz, hd⟩ :=
     insertDescent_refines (cmp := cmp) (key := key) (node := node) (tree_iff_located.1 hT) hf
   have hd' : insertDescent cmp key h head node fuel head (childAt h head .left) .left =
@@ -166,7 +178,8 @@ theorem insertCounted_refines {α : Type _} {cmp : α → α → Ordering} {key 
   · -- The empty hole: `attach_to`, then `insert_fixup`.
     rw [e] at hz
     dsimp only at hz
-    obtain rfl := hz.1.nil_inv
+    have ha : head = a := hz.1.nil_inv.symm
+    subst ha
     have hpf : path'.fill .nil = T := (RBTree.RBNode.Path.zoom_fill e).symm
     have hfr : node ∉ path'.listL ++ path'.listR := fun hx => hfresh (by
       rw [← hpf, RBTree.RBNode.Path.fill_toList]
@@ -174,18 +187,67 @@ theorem insertCounted_refines {α : Type _} {cmp : α → α → Ordering} {key 
       rcases hx with hx | hx <;> simp [hx])
     have hdepth := pathDepth_add_depth_le path' .nil
     rw [hpf] at hdepth
-    obtain ⟨H, hH, hT'⟩ := insertFixup_refines (fuel := fuel)
+    obtain ⟨H, hH, hT', hF⟩ := insertFixup_refines_frame (fuel := fuel)
       (attachTo_refines hz.2 hn hn0 hfr) hn (rootColour_ne_red_of_fill (by rw [hpf]; exact hroot))
       (by simp only [RBNode.depth] at hdepth; omega)
-    exact ⟨H, by simp [hH], hT'⟩
+    have hmem : ∀ y, y ∈ (insFix path' (.node .red .nil node .nil)).1.toList ↔
+        y = node ∨ y ∈ T.toList := fun y => by
+      rw [insFix_toList, ← hpf]
+      simp only [RBTree.RBNode.Path.fill_toList, RBNode.toList_node, RBNode.toList_nil,
+        List.nil_append, List.append_nil, List.mem_append, List.mem_cons, List.not_mem_nil,
+        or_false]
+      constructor
+      · rintro ((hy | rfl) | hy)
+        · exact .inr (.inl hy)
+        · exact .inl rfl
+        · exact .inr (.inr hy)
+      · rintro (rfl | hy | hy)
+        · exact .inl (.inr rfl)
+        · exact .inl (.inl hy)
+        · exact .inr hy
+    have hlast : P' = head ∨ P' ∈ T.toList := by
+      rcases hz.2.slot with hp | hp
+      · exact .inl hp
+      · refine .inr ?_
+        rw [← hpf, RBTree.RBNode.Path.fill_toList]
+        simp only [List.mem_append] at hp ⊢
+        rcases hp with hp | hp
+        · exact .inl (.inl hp)
+        · exact .inr hp
+    refine ⟨H, by simp [hH], hT', .inr ⟨rfl, hmem, P', S', hlast, ?_⟩⟩
+    rw [insFix_toList]
+    exact hF
   · -- An equal key: `link_into_chain`, the tree unchanged.
     rw [e] at hz
     dsimp only at hz
     obtain ⟨rfl, hx, -, -, -, -, -, -⟩ := hz.1.node_inv
-    refine ⟨linkIntoChain h node a, by simp [hx], ?_⟩
+    have hfill : path'.fill (.node c l a r) = T := (RBTree.RBNode.Path.zoom_fill e).symm
+    have haT : a ∈ T.toList := by
+      rw [← hfill, RBTree.RBNode.Path.fill_toList]
+      simp
+    refine ⟨linkIntoChain h node a, by simp [hx], ?_,
+      .inl ⟨rfl, rfl, a, haT, RBTree.RBNode.Path.zoom_zoomed₁ e, rfl⟩⟩
     obtain ⟨e₁, e₂, -, -, e₃⟩ := linkIntoChain_links h node a (Ne.symm hn)
     refine hT.frame_links (fun y hy => linkIntoChain_links h node a ?_) e₁ e₂ e₃
     rintro rfl; exact hfresh hy
+
+/-- **`insert_counted` performs `Oris.RB.insert`.** In a tree with a black root, inserting a node
+that is not in it (a real address, neither the sentinel nor null) returns the kind and the
+rotation count `Oris.RB.insert` returns, for the order `insert_counted` compares with, and a heap
+that represents `Oris.RB.insert`'s tree. In the `Node` branch, that is the tree after `attach_to`
+and `insert_fixup` (steps 3a and 3b); in the `Chain` branch, the tree is unchanged, since
+`link_into_chain` writes only chain links, besides the new node's own record (what it does to the
+chains: step 4b's `insertCounted_groups`). Fuel at least the tree's depth plus one is enough, for
+the descent and for `insert_fixup` alike. -/
+theorem insertCounted_refines {α : Type _} {cmp : α → α → Ordering} {key : Addr → α}
+    {fuel : Nat} {h : Heap} {head node : Addr} {T : RBNode Addr} (hT : Tree h head T)
+    (hn : node ≠ head) (hn0 : node ≠ null) (hfresh : node ∉ T.toList) (hroot : red? T = false)
+    (hf : T.depth + 1 ≤ fuel) :
+    ∃ H, insertCounted cmp key fuel h head node =
+        some (H, (insert (fun a b => cmp (key a) (key b)) T node).2) ∧
+      Tree H head (insert (fun a b => cmp (key a) (key b)) T node).1 :=
+  let ⟨H, hH, hT', _⟩ := insertCounted_refines_frame hT hn hn0 hfresh hroot hf
+  ⟨H, hH, hT'⟩
 
 /-! ## `erase_counted`'s `Node` branch
 
@@ -194,36 +256,46 @@ and two children), then `eraseCounted_refines`. -/
 
 /-- `erase_counted`'s `Node` branch when the node has no right child: it is spliced out itself
 (`repl = node`, `s = Left`), its left subtree takes its place, and `erase_fixup` runs from there if
-it was black. -/
+it was black. The heap changes within the footprint of the sentinel and the tree's addresses
+(`Footprint`). -/
 theorem eraseCounted_splice_left {fuel : Nat} {h : Heap} {head node P : Addr} {S : Side}
     {c : RBColor} {l : RBNode Addr} {path : Path Addr}
     (hl : Located h head node P S (.node c l node .nil) path) (hch : chained h node = false)
     (hclean : EraseAtClean path (.node c l node .nil)) (hroot : rootColour path ≠ some .red)
     (hf : pathDepth path + 1 ≤ fuel) :
     ∃ H, eraseCounted fuel h head node = some (H, .node, (eraseAt path (.node c l node .nil)).2) ∧
-      Tree H head (eraseAt path (.node c l node .nil)).1 := by
+      Tree H head (eraseAt path (.node c l node .nil)).1 ∧
+      Footprint head (path.fill (.node c l node .nil)).toList h H := by
   have V := hl.1.node_inv
   have hR : (h node).right = head := V.right.nil_inv
   obtain ⟨hl1, hpar, hside⟩ := substituteWith_refines_left hl
+  have hC := (hl.2.fill hl.1).linksClosed
+  have hnL : node ∈ (path.fill (.node c l node .nil)).toList := by simp
+  have f₁ : Footprint head (path.fill (.node c l node .nil)).toList h
+      (substituteWith h node (h node).left) :=
+    Footprint.substituteWith hC hnL (hC.child node (.inr hnL) .left)
   cases c with
   | red =>
     have hred : (h node).red = true := V.red
-    refine ⟨substituteWith h node (h node).left, ?_, ?_⟩
+    refine ⟨substituteWith h node (h node).left, ?_, ?_, f₁⟩
     · simp [eraseCounted, eraseCountedWith, hch, hR, hred, red, childAt, eraseAt]
     · simp only [eraseAt]
       exact hl1.2.fill hl1.1
   | black =>
     have hred : (h node).red = false := V.red
-    obtain ⟨H, hH, hT⟩ := eraseFixup_refines hl1 (fun _ => ⟨hpar, hside⟩) (hclean rfl) hroot hf
+    obtain ⟨H, hH, hT, hF⟩ :=
+      eraseFixup_refines_frame hl1 (fun _ => ⟨hpar, hside⟩) (hclean rfl) hroot hf
     simp only [eraseFixup] at hH
-    refine ⟨H, ?_, ?_⟩
+    refine ⟨H, ?_, ?_, f₁.trans (hF.mono fun x hx => fill_toList_subset (fun y hy => by
+      rw [RBNode.toList_node]; exact List.mem_append_left _ hy) hx)⟩
     · simp [eraseCounted, eraseCountedWith, hch, hR, hred, red, childAt, hH, eraseAt]
     · simp only [eraseAt]
       exact hT
 
 /-- `erase_counted`'s `Node` branch when the node has a right child but no left child: it is
 spliced out itself (`repl = node`, `s = Right`), its right subtree takes its place, and
-`erase_fixup` runs from there if it was black. -/
+`erase_fixup` runs from there if it was black. The heap changes within the footprint of the
+sentinel and the tree's addresses (`Footprint`). -/
 theorem eraseCounted_splice_right {fuel : Nat} {h : Heap} {head node P : Addr} {S : Side}
     {c cr : RBColor} {rl rr : RBNode Addr} {rv : Addr} {path : Path Addr}
     (hl : Located h head node P S (.node c .nil node (.node cr rl rv rr)) path)
@@ -232,23 +304,31 @@ theorem eraseCounted_splice_right {fuel : Nat} {h : Heap} {head node P : Addr} {
     (hroot : rootColour path ≠ some .red) (hf : pathDepth path + 1 ≤ fuel) :
     ∃ H, eraseCounted fuel h head node =
         some (H, .node, (eraseAt path (.node c .nil node (.node cr rl rv rr))).2) ∧
-      Tree H head (eraseAt path (.node c .nil node (.node cr rl rv rr))).1 := by
+      Tree H head (eraseAt path (.node c .nil node (.node cr rl rv rr))).1 ∧
+      Footprint head (path.fill (.node c .nil node (.node cr rl rv rr))).toList h H := by
   have V := hl.1.node_inv
   have hL : (h node).left = head := V.left.nil_inv
   obtain ⟨hR, hrv, -, -, -, -, -, -⟩ := V.right.node_inv
   obtain ⟨hl1, hpar, hside⟩ := substituteWith_refines_right hl
+  have hC := (hl.2.fill hl.1).linksClosed
+  have hnL : node ∈ (path.fill (.node c .nil node (.node cr rl rv rr))).toList := by simp
+  have f₁ : Footprint head (path.fill (.node c .nil node (.node cr rl rv rr))).toList h
+      (substituteWith h node (h node).right) :=
+    Footprint.substituteWith hC hnL (hC.child node (.inr hnL) .right)
   cases c with
   | red =>
     have hred : (h node).red = true := V.red
-    refine ⟨substituteWith h node (h node).right, ?_, ?_⟩
+    refine ⟨substituteWith h node (h node).right, ?_, ?_, f₁⟩
     · simp [eraseCounted, eraseCountedWith, hch, hL, hR, hrv, hred, red, childAt, eraseAt]
     · simp only [eraseAt]
       exact hl1.2.fill hl1.1
   | black =>
     have hred : (h node).red = false := V.red
-    obtain ⟨H, hH, hT⟩ := eraseFixup_refines hl1 (fun _ => ⟨hpar, hside⟩) (hclean rfl) hroot hf
+    obtain ⟨H, hH, hT, hF⟩ :=
+      eraseFixup_refines_frame hl1 (fun _ => ⟨hpar, hside⟩) (hclean rfl) hroot hf
     simp only [eraseFixup] at hH
-    refine ⟨H, ?_, ?_⟩
+    refine ⟨H, ?_, ?_, f₁.trans (hF.mono fun x hx => fill_toList_subset (fun y hy => by
+      rw [RBNode.toList_node]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hy)) hx)⟩
     · rw [hR] at hH
       simp [eraseCounted, eraseCountedWith, hch, hL, hR, hrv, hred, red, childAt, hH, eraseAt]
     · simp only [eraseAt]
@@ -260,7 +340,8 @@ successor `m` (`successorDescent_refines`), `m`'s right subtree takes `m`'s plac
 `erase_fixup` runs from `m`'s old place if `m` was black. The hole invariant holds at the end:
 when the hole is the sentinel, its scratch `parent` word names the hole's slot, written by
 `substitute_with` when `m` was deeper than the node's right child, overwritten by `switch_with`
-when `m` was that child. -/
+when `m` was that child. The heap changes within the footprint of the sentinel and the tree's
+addresses (`Footprint`). -/
 theorem eraseCounted_successor {fuel : Nat} {h : Heap} {head node P : Addr} {S : Side}
     {c cl cr : RBColor} {ll lr rl rr : RBNode Addr} {lv rv : Addr} {path : Path Addr}
     (hl : Located h head node P S (.node c (.node cl ll lv lr) node (.node cr rl rv rr)) path)
@@ -271,7 +352,9 @@ theorem eraseCounted_successor {fuel : Nat} {h : Heap} {head node P : Addr} {S :
       fuel) :
     ∃ H, eraseCounted fuel h head node =
         some (H, .node, (eraseAt path (.node c (.node cl ll lv lr) node (.node cr rl rv rr))).2) ∧
-      Tree H head (eraseAt path (.node c (.node cl ll lv lr) node (.node cr rl rv rr))).1 := by
+      Tree H head (eraseAt path (.node c (.node cl ll lv lr) node (.node cr rl rv rr))).1 ∧
+      Footprint head (path.fill (.node c (.node cl ll lv lr) node (.node cr rl rv rr))).toList h
+        H := by
   have V := hl.1.node_inv
   obtain ⟨hL, hlv, -, -, -, -, -, -⟩ := V.left.node_inv
   obtain ⟨hR, hrv, -, -, -, -, -, -⟩ := V.right.node_inv
@@ -398,10 +481,40 @@ theorem eraseCounted_successor {fuel : Nat} {h : Heap} {head node P : Addr} {S :
     simp only [pathDepth, RBNode.depth] at h₁ h₂ hf ⊢
     omega
   simp only [EraseAtClean, hlm0, hpm] at hclean
+  -- The footprint: `substitute_with` and `switch_with` write inside the tree, then `erase_fixup`.
+  have hC := (hl.2.fill hl.1).linksClosed
+  have hnL : node ∈ (path.fill (.node c (.node cl ll lv lr) node (.node cr rl rv rr))).toList := by
+    simp
+  have hmLT : m ∈ (path.fill (.node c (.node cl ll lv lr) node (.node cr rl rv rr))).toList := by
+    rw [RBTree.RBNode.Path.fill_toList, RBNode.toList_node]
+    exact List.mem_append_left _
+      (List.mem_append_right _ (List.mem_append_right _ (List.mem_cons_of_mem _ hmR)))
+  have f₂ : Footprint head (path.fill (.node c (.node cl ll lv lr) node (.node cr rl rv rr))).toList
+      h (switchWith (substituteWith h m (h m).right) m node) :=
+    (Footprint.substituteWith hC hmLT (hC.child m (.inr hmLT) .right)).trans
+      (Footprint.switchWith (hC.substituteWith hmLT (hC.child m (.inr hmLT) .right)) hmLT hnL)
+  have hQsub : ∀ y ∈ (Q.fill mr).toList, y ∈ (RBNode.node cr rl rv rr).toList := by
+    intro y hy
+    rw [← hRQ]
+    exact fill_toList_subset (fun z hz => by
+      rw [RBNode.toList_node]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hz)) hy
+  have hsub : ∀ x ∈ ((graft Q (.right c (.node cl ll lv lr) m path)).fill mr).toList,
+      x ∈ (path.fill (.node c (.node cl ll lv lr) node (.node cr rl rv rr))).toList := by
+    intro x hx
+    rw [fill_graft] at hx
+    simp only [Path.fill] at hx
+    refine fill_toList_subset (fun y hy => ?_) hx
+    rw [RBNode.toList_node] at hy ⊢
+    rcases List.mem_append.1 hy with hy | hy
+    · exact List.mem_append_left _ hy
+    · refine List.mem_append_right _ (List.mem_cons_of_mem _ ?_)
+      rcases List.mem_cons.1 hy with rfl | hy
+      · exact hmR
+      · exact hQsub y hy
   cases cm with
   | red =>
     have hred : (h m).red = true := hmred
-    refine ⟨switchWith (substituteWith h m (h m).right) m node, ?_, ?_⟩
+    refine ⟨switchWith (substituteWith h m (h m).right) m node, ?_, ?_, f₂⟩
     · simp only [childAt] at hsd
       simp [eraseCounted, eraseCountedWith, hch, childAt, hR, hL, hrv, hlv, hsd, red, hred, hmn,
         eraseAt, hlm0]
@@ -409,19 +522,46 @@ theorem eraseCounted_successor {fuel : Nat} {h : Heap} {head node P : Addr} {S :
       exact hl2'.2.fill hl2'.1
   | black =>
     have hred : (h m).red = false := hmred
-    obtain ⟨H, hH, hT⟩ := eraseFixup_refines hl2' hhole (hclean rfl) hrc hdepth
+    obtain ⟨H, hH, hT, hF⟩ := eraseFixup_refines_frame hl2' hhole (hclean rfl) hrc hdepth
     simp only [eraseFixup] at hH
-    refine ⟨H, ?_, ?_⟩
+    refine ⟨H, ?_, ?_, f₂.trans (hF.mono hsub)⟩
     · simp only [childAt] at hsd
       simp [eraseCounted, eraseCountedWith, hch, childAt, hR, hL, hrv, hlv, hsd, red, hred, hmn,
         hH, eraseAt, hlm0, hpm]
     · simp only [eraseAt, hlm0, hpm]
       exact hT
 
+/-- **`erase_counted`'s `Node` branch performs `eraseAt`, within its footprint**: what
+`eraseCounted_refines` says, and the branch's footprint (`Footprint`): no chain link changes,
+and no record outside the sentinel and the tree's addresses, which step 4b's theorems about the
+equal-key chains need. -/
+theorem eraseCounted_refines_frame {fuel : Nat} {h : Heap} {head node P : Addr} {S : Side}
+    {c : RBColor} {l r : RBNode Addr} {path : Path Addr}
+    (hl : Located h head node P S (.node c l node r) path) (hch : chained h node = false)
+    (hclean : EraseAtClean path (.node c l node r))
+    (hroot : red? (path.fill (.node c l node r)) = false)
+    (hf : (path.fill (.node c l node r)).depth ≤ fuel) :
+    ∃ H, eraseCounted fuel h head node = some (H, .node, (eraseAt path (.node c l node r)).2) ∧
+      Tree H head (eraseAt path (.node c l node r)).1 ∧
+      Footprint head (path.fill (.node c l node r)).toList h H := by
+  have hd := pathDepth_add_depth_le path (.node c l node r)
+  have hrc := rootColour_ne_red_of_fill hroot
+  cases r with
+  | nil =>
+    exact eraseCounted_splice_left hl hch hclean hrc
+      (by simp only [RBNode.depth] at hd; omega)
+  | node cr rl rv rr =>
+    cases l with
+    | nil =>
+      exact eraseCounted_splice_right hl hch hclean hrc
+        (by simp only [RBNode.depth] at hd; omega)
+    | node cl ll lv lr => exact eraseCounted_successor hl hch hclean hroot (by omega)
+
 /-- **`erase_counted`'s `Node` branch performs `eraseAt`.** Erasing a located node that is not
-chained (`!chained h node`, which step 4b will derive from the chains' relation) returns
-`Node`, `eraseAt`'s rotation count, and a heap that represents `eraseAt`'s tree, at the node's own
-location: the Rust is handed the node, where `Oris.RB.erase` finds it by key. It takes what
+chained (`!chained h node`, which step 4b derives from the chains' relation:
+`Groups.not_chained`, in `eraseCounted_node`) returns `Node`, `eraseAt`'s rotation count, and a
+heap that represents `eraseAt`'s tree, at the node's own location: the Rust is handed the node,
+where `Oris.RB.erase` finds it by key. It takes what
 `erase_fixup`'s theorems take (step 3d, `eraseFixup_refines`), at the hole `eraseAt` hands
 `delFix`: `EraseAtClean` (`DelFixClean` there) and a black root; the hole invariant is not a
 hypothesis, since `substitute_with` and `switch_with` establish it. The black root is stated of the
@@ -435,19 +575,9 @@ theorem eraseCounted_refines {fuel : Nat} {h : Heap} {head node P : Addr} {S : S
     (hroot : red? (path.fill (.node c l node r)) = false)
     (hf : (path.fill (.node c l node r)).depth ≤ fuel) :
     ∃ H, eraseCounted fuel h head node = some (H, .node, (eraseAt path (.node c l node r)).2) ∧
-      Tree H head (eraseAt path (.node c l node r)).1 := by
-  have hd := pathDepth_add_depth_le path (.node c l node r)
-  have hrc := rootColour_ne_red_of_fill hroot
-  cases r with
-  | nil =>
-    exact eraseCounted_splice_left hl hch hclean hrc
-      (by simp only [RBNode.depth] at hd; omega)
-  | node cr rl rv rr =>
-    cases l with
-    | nil =>
-      exact eraseCounted_splice_right hl hch hclean hrc
-        (by simp only [RBNode.depth] at hd; omega)
-    | node cl ll lv lr => exact eraseCounted_successor hl hch hclean hroot (by omega)
+      Tree H head (eraseAt path (.node c l node r)).1 :=
+  let ⟨H, hH, hT, _⟩ := eraseCounted_refines_frame hl hch hclean hroot hf
+  ⟨H, hH, hT⟩
 
 /-! ## Each hypothesis is needed
 

@@ -12,3 +12,5 @@ import Oris.RB.Heap.InsertFixup
 import Oris.RB.Heap.EraseFixup
 import Oris.RB.Heap.CachedRoot
 import Oris.RB.Heap.Counted
+import Oris.RB.Heap.Footprint
+import Oris.RB.Heap.Chains

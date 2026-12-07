@@ -146,7 +146,7 @@ settles it. The current ones (update this table with the module docs):
 |---|---|---|
 | `Fixup.lean` | `erase_fixup`'s root: the model re-reads it, as HPHA does; the Rust reads it once | `eraseFixup_cached_eq` (step 3d): the two readings return the same heap on a tree with a black root (on a red root they can differ) |
 | `Fixup.lean` | `paint`, `setBlack`, `setRed` leave `nil` alone where the Rust's `make_black` writes the sentinel's colour bit | harmless: reachable only when an erase empties the tree, black over black |
-| `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); `insertDescent_refines` and `successorDescent_refines` (the descents); `insertCounted_refines` and `eraseCounted_refines` (`insert_counted`, and `erase_counted`'s `Node` branch) |
+| `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); `insertDescent_refines` and `successorDescent_refines` (the descents); `insertCounted_refines` and `eraseCounted_refines` (`insert_counted`, and `erase_counted`'s `Node` branch); `eraseCounted_link` and `eraseCounted_promote` (the `Link` and `Promote` branches, which run no loop: any fuel) |
 | `Heap/Model.lean` | `eraseFixupHpha` reads the root before testing `cur`'s colour, where HPHA's `&&` short-circuits | harmless: a read |
 
 Lean's unused-variable linter does not see instance arguments: check by hand, by deleting it in
@@ -351,8 +351,10 @@ case analysis on its argument may recurse on an explicit size bound instead
 | A fact HPHA asserts | `hpha_<fact>` | `hpha_far_child_red_left` |
 | A fact about HPHA's own code | `hpha_<function>_...`, or `<def>_<property>` for a model of HPHA's code | `hpha_normalize_SIZE_MAX`; `hphaMask_eq` (about the model `hphaMask`) |
 
-Properties use the same words everywhere: `_toList` (only rearranges), `_rotations` (rotation
-bound), `_balanced` (red-black invariant), `_spec` (the operation's full contract).
+Properties use the same words everywhere: `_toList` (the element list the operation leaves: the
+same list for `rotate`, `paint` and the fix-ups, the erased element dropped for `eraseAt`),
+`_rotations` (rotation bound), `_balanced` (red-black invariant), `_spec` (the operation's full
+contract).
 
 ---
 
@@ -384,7 +386,9 @@ bound), `_balanced` (red-black invariant), `_spec` (the operation's full contrac
 | `Oris/RB/Heap/InsertFixup.lean` | `insert_fixup` performs `insFix` |
 | `Oris/RB/Heap/EraseFixup.lean` | `erase_fixup`, HPHA's reading, performs `delFix` |
 | `Oris/RB/Heap/CachedRoot.lean` | `erase_fixup`'s two root readings agree; step 3c's theorems for the Rust's reading |
-| `Oris/RB/Heap/Counted.lean` | The descents, `insert_counted`, and `erase_counted`'s `Node` branch perform their zipper operations (later parts of step 4 add to it or follow it) |
+| `Oris/RB/Heap/Counted.lean` | The descents, `insert_counted`, and `erase_counted`'s `Node` branch perform their zipper operations |
+| `Oris/RB/Heap/Footprint.lean` | What the tree's pointer code leaves alone (`Footprint`, `LinksClosed`) |
+| `Oris/RB/Heap/Chains.lean` | The equal-key chains (`Groups`, `Stored`, `Keyed`): every branch of the counted operations, with the chains |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer) |
 | `docs/` | Design notes (`heap-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
 | `RBTree/` | Vendored, verbatim |
