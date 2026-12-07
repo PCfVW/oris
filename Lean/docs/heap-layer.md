@@ -1,7 +1,7 @@
 # Design note — the heap layer (`Oris/RB/Heap.lean` and `Oris/RB/Heap/`)
 
-*Status: agreed, 2026-11-14. Steps 1, 1b, 2, 3a, 3b, 3c, 3d and 4a are done (§5; 3a and 3b on
-2026-11-21, 3c on 2026-11-22, 3d on 2026-12-06, 4a on 2026-12-07); steps 4b and 4c are not yet
+*Status: agreed, 2026-11-14. Steps 1, 1b, 2, 3a, 3b, 3c, 3d, 4a and 4b are done (§5; 3a and 3b
+on 2026-11-21, 3c on 2026-11-22, 3d on 2026-12-06, 4a and 4b on 2026-12-07); step 4c is not yet
 written. Decisions taken are recorded in §7.*
 
 *Numbering.* "Step N" (with its parts 1b, 3a–3d and 4a–4c) is always a row of §5's plan; "§4,
@@ -144,6 +144,14 @@ node with no equal-key duplicates. Step 4a's theorem about its `Node` branch,
 `eraseCounted_refines_needs_notChained`), which step 4b derives from `Groups`; it reads no
 `parent` word for the branch choice, so it needs no `head ≠ null`.
 
+**Settled at step 4b.** `Tree` is unchanged. `head ≠ null` is a hypothesis of the one theorem
+whose branch choice can read the sentinel through a `parent` word, the `Promote` branch's
+(`eraseCounted_promote`; needed: `eraseCounted_promote_needs_headNotNull`): erasing the root,
+`is_attached` reads the root's `parent` word, which holds the sentinel. The `Link` branch reads
+a member's `parent` word, which `Groups` pins to null. `Groups` pins `prev` and `next` for every
+attached node, through its ring: for a node alone in its group, the ring is `[a, a]`, so
+`prev = next = a`, and `Groups.not_chained` gives the `Node` branch's `!chained h node`.
+
 ## 4. The theorems, in order
 
 Each theorem uses the ones before it. The steps of §5 that prove them are given in brackets.
@@ -245,7 +253,7 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
    `makeBlack_eq_self`, and `eraseFixupLoop_zero`; step 3c's `finish_left` and `_right` now come
    from `finish_left_located` and `_right_located`, which also name the located subtree that the
    finish leaves.
-6. [steps 4a ✅, 4b] **`insert_counted` and `erase_counted`, whole.** The descent loops perform
+6. [steps 4a ✅, 4b ✅] **`insert_counted` and `erase_counted`, whole.** The descent loops perform
    their zipper descents: `zoom` for `insert_counted`'s, `leftmost` for `erase_counted`'s descent
    to the in-order successor. The `Node` branches then perform `Oris.RB.insert` and `eraseAt` at
    the erased node's location (`erase_counted` is handed the node, where `Oris.RB.erase` first
@@ -283,6 +291,50 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
      (`unlink_from_chain`) and `Promote` (`switch_with`, then `unlink_from_chain`) branches leave
      the tree of keys unchanged and update `Groups`; every branch preserves `Groups`; and `Groups`
      gives the `Node` branch's `!chained h node`.
+
+     **As built** (`Oris/RB/Heap/Chains.lean` and `Footprint.lean`, 2026-12-07): the relation is
+     `Groups h head t g`, with `g a` the other members of attached node `a`'s group, in `next`
+     order. Each attached node heads a ring, `Linked h (a :: g a ++ [a])` (`next` along it, `prev`
+     back); the members are detached (a null `parent`), real addresses (neither the sentinel nor
+     null), listed once, outside the tree, and in one group only. `Stored t g x` says that the
+     multi-tree stores `x`: attached, or a member. One theorem per branch, each giving the new
+     tree, the new groups and the new stored set:
+     - `eraseCounted_link`: a member is unlinked, whatever the fuel; the tree is unchanged.
+     - `eraseCounted_promote`: an attached node whose group has members hands its position to
+       the first (`switch_with`) and is unlinked; the tree is the same but for that member in its
+       place, and the member heads the rest of the group. It takes `head ≠ null` (§3, "Settled
+       at step 4b").
+     - `eraseCounted_node`: an attached node alone in its group, so not chained; what
+       `eraseCounted_refines` says, and the other groups are kept.
+     - `insertCounted_groups`: a node the multi-tree does not store; in the `Chain` branch the
+       tree is unchanged and the node joins, last, the group of an attached node whose key
+       compares equal to its own; in the `Node` branch the tree holds the node and the old
+       tree's addresses, and the node is attached alone in its group. Its stored set gains the
+       node.
+
+     In every branch, the stored set loses exactly the erased node or gains exactly the inserted
+     one. The tree of keys: the `Link` branch leaves the tree itself unchanged; the `Promote`
+     branch puts a member in its attached node's place, with a key that compares equal, so the
+     tree of keys is unchanged up to `cmp`. That the members compare equal to their attached
+     node is a relation of its own, `Keyed cmp key t g`, kept apart from `Groups` so that the
+     chains' proofs need nothing of the order: `insertCounted_groups` records the comparison when
+     a node joins a group (`cmp (key node) (key a) = .eq`), each branch keeps the relation
+     (`Keyed.insert`, `Keyed.link`, `Keyed.subtree`, and `Keyed.promote`, for a transitive `cmp`,
+     `Std.TransCmp`), and `Keyed.promote` gives the promoted member's key comparing equal to the
+     erased node's.
+
+     Preserving the groups through the `Node` branches needed the fix-ups' footprints, which
+     steps 3b to 4a did not state: `Footprint head L h H` says that no `prev` or `next` changes and
+     no record outside the sentinel and `L` (`Heap/Footprint.lean`), and `LinksClosed head L h`,
+     that the child links of `L` and the sentinel, and the parents of `L`, stay among them, which
+     makes every write of a rotation at an address of `L` land in `L`. The fix-up and counted
+     theorems gained a `_frame` core that adds the footprint, the original statements following
+     from it unchanged (`insertFixupLoop_refines_frame`, `insertFixup_refines_frame`,
+     `eraseFixupLoop_refines_frame`, `eraseFixupHpha_refines_frame`, `eraseFixup_refines_frame`,
+     `eraseCounted_refines_frame`, `insertCounted_refines_frame`), and `Groups.of_footprint`
+     carries the groups across. Each hypothesis about the starting state is needed
+     (`eraseCounted_promote_needs_headNotNull`, `eraseCounted_node_needs_alone`,
+     `_needs_eraseAtClean`, `_needs_blackRoot`, `insertCounted_groups_needs_blackRoot`).
 7. [step 4c] **The transfer theorems.** `insert_spec` and `eraseAt_spec` restated for the heap
    operations (`eraseAt_spec`, not `erase_spec`: the pointer code has no lookup by key), so that
    "valid, ordered, the right elements, at most two or three rotations" becomes a statement about
@@ -302,7 +354,7 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
 | 3c ✅ | §4, theorem 4: `erase_fixup`, the hole invariant, `DelFixClean` (2026-11-22) | `erase_fixup` performs `delFix`; the second fuel theorem |
 | 3d ✅ | §4, theorem 5: the cached root (§6) (2026-12-06) | The two root readings agree on a black root |
 | 4a ✅ | §4, theorem 6: the descents and the `Node` branches (2026-12-07) | The descents perform `zoom` and `leftmost`, with their fuel theorems; the `Node` branches perform `Oris.RB.insert` and `eraseAt` |
-| 4b | §4, theorem 6: the chains, `Groups` | The `Link` and `Promote` branches leave the tree of keys unchanged; the `Chain`, `Link` and `Promote` branches update `Groups`; every branch preserves it |
+| 4b ✅ | §4, theorem 6: the chains, `Groups` (2026-12-07) | The `Link` and `Promote` branches leave the tree of keys unchanged (`Promote`: up to `cmp`, given `Keyed`); the `Chain`, `Link` and `Promote` branches update `Groups`; every branch preserves it |
 | 4c | §4, theorem 7: the transfer theorems | `insert_spec` and `eraseAt_spec` hold for the pointer code; the cross-check's comparison of the two root readings is retired (§7, decision 8); the frame lemmas still used by no proof are reconsidered (`Lean/docs/audits/2026-11-21-fresh-eyes/`) |
 
 At every step, the build, the audit, the kernel replay and the cross-check stay green
@@ -404,7 +456,8 @@ the others holding, gives inputs on which the two readings return different resu
    heap replay stays; its comparison of `erase_fixup`'s two root readings retires at step 4c
    (decision 8).
 3. **The chains' proofs go in `Heap.lean`** (decided 2026-11-14). Since the split of 2026-11-21
-   (decision 5), that means a part of `Oris/RB/Heap/`, as step 4 is written.
+   (decision 5), that means a part of `Oris/RB/Heap/`: step 4b's `Heap/Chains.lean`, with the
+   fix-ups' footprints in `Heap/Footprint.lean`.
 4. **The heap's `child` and `rotate` are `childAt` and `rotateAt`** (decided 2026-11-21).
    Named `child` and `rotate`, as first written, they shadowed the zipper's `Oris.RB.child` and
    `Oris.RB.rotate` inside `Oris.RB.Heap`, so a statement naming both levels had to qualify the
@@ -419,7 +472,7 @@ the others holding, gives inputs on which the two readings return different resu
    the overview that imports them. Every declaration kept its name and namespace. The facts about
    zippers alone (`Side.other`, `nodup_node`, `pathDepth`, `rootColour`) moved to `Fixup.lean`,
    generalised from addresses to any element type. Steps 3c, 3d and 4 add parts of their own
-   (`EraseFixup.lean`, `CachedRoot.lean`, `Counted.lean`).
+   (`EraseFixup.lean`, `CachedRoot.lean`, `Counted.lean`, `Footprint.lean`, `Chains.lean`).
 6. **Step 3d is an equality** (decided 2026-12-06). The cached-root theorem states that the two
    readings return the same heap and the same rotation count (§6), instead of proving step 3c's
    refinement again for the Rust's reading. An equality of whole heaps says more than two

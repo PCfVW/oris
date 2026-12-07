@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
-import Oris.RB.Heap.Structural
+import Oris.RB.Heap.Footprint
 
 /-!
 # Step 3b: `insert_fixup` performs `insFix`
@@ -9,7 +9,11 @@ The loop invariant is a located subtree (`Located h head cur p s t path`, `cur` 
 `RepPath`. One more hypothesis: the tree's root is black (`rootColour`). On a path whose top node
 is red and is `cur`'s parent, the Rust's loop would find a red parent with no grandparent and run
 its black-uncle branch at the sentinel, where `insFix` stops (Fixup.lean's "unreachable red-root
-shape"); the Rust's callers never reach it, the tree's root being black. -/
+shape"); the Rust's callers never reach it, the tree's root being black.
+
+For step 4b, the theorems' cores, `insertFixupLoop_refines_frame` and `insertFixup_refines_frame`,
+add the footprint (`Heap/Footprint.lean`): no chain link changes, and no record outside the
+sentinel and the tree's addresses. -/
 
 namespace Oris.RB
 
@@ -71,27 +75,30 @@ is black (`rootColour path ≠ some .red`, vacuous when `cur` is the root) and t
 the depth of the hole plus one, then the loop, started from `cur` and its parent `P` with `rot`
 rotations counted, returns a heap representing the whole tree `(insFix path t).1`, with
 `rot + (insFix path t).2` rotations: the zipper's result and rotation count, for every input of
-these shapes, valid red-black tree or not.
+these shapes, valid red-black tree or not. It also returns the loop's footprint (`Footprint`): no
+chain link changes, and no record outside the sentinel and the tree's addresses, which step 4b's
+theorems about the equal-key chains need (`insertFixupLoop_refines` drops it).
 
 The proof follows `insFix` case by case: the root and a black parent (the loop's exit), and for a
 red parent the eight combinations of `p`'s side, `cur`'s side and the uncle's colour. A red uncle
 recolours three nodes and climbs two levels (the induction hypothesis, with one unit of fuel less);
 a black uncle rotates once (`cur` outer) or twice (`cur` inner), and the next test ends the loop,
 `p` being black. -/
-theorem insertFixupLoop_refines (head : Addr) : ∀ (fuel : Nat) {h : Heap} {cur P : Addr}
+theorem insertFixupLoop_refines_frame (head : Addr) : ∀ (fuel : Nat) {h : Heap} {cur P : Addr}
     {S : Side} {t : RBNode Addr} {path : Path Addr} (rot : Nat),
     Located h head cur P S t path → cur ≠ head → rootColour path ≠ some .red →
     pathDepth path + 1 ≤ fuel →
     ∃ H, insertFixupLoop head fuel h cur P rot = some (H, rot + (insFix path t).2) ∧
-      Tree H head (insFix path t).1
+      Tree H head (insFix path t).1 ∧ Footprint head (path.fill t).toList h H
   | 0, _, _, _, _, _, _, _, _, _, _, hf => absurd hf (by omega)
   | fuel + 1, h, cur, P, S, t, path, rot, hl, hcur, hroot, hf => by
     have hhead := hl.2.head_red
     have exit : red h P = false → insFix path t = ((path.fill t).setBlack, 0) →
         ∃ H, insertFixupLoop head (fuel + 1) h cur P rot = some (H, rot + (insFix path t).2) ∧
-          Tree H head (insFix path t).1 := fun hp hz =>
+          Tree H head (insFix path t).1 ∧ Footprint head (path.fill t).toList h H := fun hp hz =>
       ⟨_, by rw [insertFixupLoop_exit hp, hz]; rfl,
-        by rw [hz]; exact (hl.2.fill hl.1).makeBlack_root⟩
+        by rw [hz]; exact (hl.2.fill hl.1).makeBlack_root,
+        Footprint.makeBlack ((hl.2.fill hl.1).linksClosed.child head (.inl rfl) .left)⟩
     have hcm : cur ∈ t.toList := hl.1.root_mem hcur
     match path, hl, hroot, hf with
     | .root, hl, _, _ =>
@@ -132,17 +139,20 @@ theorem insertFixupLoop_refines (head : Addr) : ∀ (fuel : Nat) {h : Heap} {cur
         have Lu1 := Lz1.down_right
         rw [Lu1.1.node_inv.eq] at Lu1
         have Lz3 := ((Lu1.paint .black).up_right).paint .red
-        obtain ⟨H, hH, hT⟩ := insertFixupLoop_refines head fuel rot Lz3 hzh hroot' (by omega)
+        obtain ⟨H, hH, hT, hF⟩ :=
+          insertFixupLoop_refines_frame head fuel rot Lz3 hzh hroot' (by omega)
         have hz : insFix (.left .red (.left c' gp z (.node .red ul uv ur)) y b) t =
             insFix gp (.node .red (.node .black t y b) z (.node .black ul uv ur)) := by
           simp only [insFix, red?, ite_true, RBNode.setBlack]
         rw [hz]
-        refine ⟨H, ?_, hT⟩
-        rw [insertFixupLoop_red_uncle hyr hyz hys
-          (by simpa only [red, childAt, Side.other, huv] using hcol)]
-        simp only [childAt, Side.other, huv]
-        simp only [setColour_parent] at hH
-        exact hH
+        refine ⟨H, ?_, hT, ?_⟩
+        · rw [insertFixupLoop_red_uncle hyr hyz hys
+            (by simpa only [red, childAt, Side.other, huv] using hcol)]
+          simp only [childAt, Side.other, huv]
+          simp only [setColour_parent] at hH
+          exact hH
+        · exact hF.setColours_trans (fun x hx => by simpa [Path.fill] using hx)
+            (.inr (by simp [Path.fill])) (.inr (by simp [Path.fill])) (.inr (by simp [Path.fill]))
       · -- Black uncle, `cur` outer: `make_black(p); make_red(pp); rotate(pp, o)`; then the loop
         -- exits, `p` being black.
         have hcol : (h (h z).right).red = false := by
@@ -158,12 +168,19 @@ theorem insertFixupLoop_refines (head : Addr) : ∀ (fuel : Nat) {h : Heap} {cur
             ((gp.fill (rotate .right (.node .red (.node .black t y b) z u))).setBlack, 1) := by
           rw [insFix, ite_eq_right hu]
         rw [hz]
-        refine ⟨_, ?_, hT⟩
-        have hy3 : red (rotateAt (makeRed (makeBlack h y) z) z Side.left.other) y = false := by
-          simp only [red, rotateAt_red, makeRed, makeBlack, setColour_red_ne _ _ _ hyz',
-            setColour_red_eq]
-        rw [insertFixupLoop_black_uncle_outer hyr hyz hys hcol hcy, insertFixupLoop_exit hy3]
-        rfl
+        refine ⟨_, ?_, hT, ?_⟩
+        · have hy3 : red (rotateAt (makeRed (makeBlack h y) z) z Side.left.other) y = false := by
+            simp only [red, rotateAt_red, makeRed, makeBlack, setColour_red_ne _ _ _ hyz',
+              setColour_red_eq]
+          rw [insertFixupLoop_black_uncle_outer hyr hyz hys hcol hcy, insertFixupLoop_exit hy3]
+          rfl
+        · have hC := (hl.2.fill hl.1).linksClosed
+          have hzL : z ∈ ((Path.left .red (.left c' gp z u) y b).fill t).toList := by
+            simp [Path.fill]
+          have hC₂ := (hC.makeBlack (a := y)).makeRed (a := z)
+          exact ((Footprint.makeBlack (.inr (by simp [Path.fill]))).trans
+            ((Footprint.makeRed (.inr hzL)).trans ((Footprint.rotateAt hC₂ hzL _).trans
+              (Footprint.makeBlack ((hC₂.rotateAt hzL _).child head (.inl rfl) .left)))))
     -- `p` is `pp`'s right child, `cur` is `p`'s right child (outer).
     | .right .red a y (.right c' u z gp), hl, hroot, hf =>
       obtain ⟨e₁, e₂⟩ := hl.2.right_inv; subst P S
@@ -189,17 +206,20 @@ theorem insertFixupLoop_refines (head : Addr) : ∀ (fuel : Nat) {h : Heap} {cur
         have Lu1 := Lz1.down_left
         rw [Lu1.1.node_inv.eq] at Lu1
         have Lz3 := ((Lu1.paint .black).up_left).paint .red
-        obtain ⟨H, hH, hT⟩ := insertFixupLoop_refines head fuel rot Lz3 hzh hroot' (by omega)
+        obtain ⟨H, hH, hT, hF⟩ :=
+          insertFixupLoop_refines_frame head fuel rot Lz3 hzh hroot' (by omega)
         have hz : insFix (.right .red a y (.right c' (.node .red ul uv ur) z gp)) t =
             insFix gp (.node .red (.node .black ul uv ur) z (.node .black a y t)) := by
           simp only [insFix, red?, ite_true, RBNode.setBlack]
         rw [hz]
-        refine ⟨H, ?_, hT⟩
-        rw [insertFixupLoop_red_uncle hyr hyz hys
-          (by simpa only [red, childAt, Side.other, huv] using hcol)]
-        simp only [childAt, Side.other, huv]
-        simp only [setColour_parent] at hH
-        exact hH
+        refine ⟨H, ?_, hT, ?_⟩
+        · rw [insertFixupLoop_red_uncle hyr hyz hys
+            (by simpa only [red, childAt, Side.other, huv] using hcol)]
+          simp only [childAt, Side.other, huv]
+          simp only [setColour_parent] at hH
+          exact hH
+        · exact hF.setColours_trans (fun x hx => by simpa [Path.fill] using hx)
+            (.inr (by simp [Path.fill])) (.inr (by simp [Path.fill])) (.inr (by simp [Path.fill]))
       · -- Black uncle, `cur` outer: `make_black(p); make_red(pp); rotate(pp, o)`; then the loop
         -- exits, `p` being black.
         have hcol : (h (h z).left).red = false := by
@@ -215,12 +235,19 @@ theorem insertFixupLoop_refines (head : Addr) : ∀ (fuel : Nat) {h : Heap} {cur
             ((gp.fill (rotate .left (.node .red u z (.node .black a y t)))).setBlack, 1) := by
           rw [insFix, ite_eq_right hu]
         rw [hz]
-        refine ⟨_, ?_, hT⟩
-        have hy3 : red (rotateAt (makeRed (makeBlack h y) z) z Side.right.other) y = false := by
-          simp only [red, rotateAt_red, makeRed, makeBlack, setColour_red_ne _ _ _ hyz',
-            setColour_red_eq]
-        rw [insertFixupLoop_black_uncle_outer hyr hyz hys hcol hcy, insertFixupLoop_exit hy3]
-        rfl
+        refine ⟨_, ?_, hT, ?_⟩
+        · have hy3 : red (rotateAt (makeRed (makeBlack h y) z) z Side.right.other) y = false := by
+            simp only [red, rotateAt_red, makeRed, makeBlack, setColour_red_ne _ _ _ hyz',
+              setColour_red_eq]
+          rw [insertFixupLoop_black_uncle_outer hyr hyz hys hcol hcy, insertFixupLoop_exit hy3]
+          rfl
+        · have hC := (hl.2.fill hl.1).linksClosed
+          have hzL : z ∈ ((Path.right .red a y (.right c' u z gp)).fill t).toList := by
+            simp [Path.fill]
+          have hC₂ := (hC.makeBlack (a := y)).makeRed (a := z)
+          exact ((Footprint.makeBlack (.inr (by simp [Path.fill]))).trans
+            ((Footprint.makeRed (.inr hzL)).trans ((Footprint.rotateAt hC₂ hzL _).trans
+              (Footprint.makeBlack ((hC₂.rotateAt hzL _).child head (.inl rfl) .left)))))
     -- `p` is `pp`'s left child, `cur` is `p`'s right child (inner): `rotate(p, Left)` first.
     | .right .red a y (.left c' gp z u), hl, hroot, hf =>
       obtain ⟨e₁, e₂⟩ := hl.2.right_inv; subst P S
@@ -245,17 +272,20 @@ theorem insertFixupLoop_refines (head : Addr) : ∀ (fuel : Nat) {h : Heap} {cur
         have Lu1 := Lz1.down_right
         rw [Lu1.1.node_inv.eq] at Lu1
         have Lz3 := ((Lu1.paint .black).up_right).paint .red
-        obtain ⟨H, hH, hT⟩ := insertFixupLoop_refines head fuel rot Lz3 hzh hroot' (by omega)
+        obtain ⟨H, hH, hT, hF⟩ :=
+          insertFixupLoop_refines_frame head fuel rot Lz3 hzh hroot' (by omega)
         have hz : insFix (.right .red a y (.left c' gp z (.node .red ul uv ur))) t =
             insFix gp (.node .red (.node .black a y t) z (.node .black ul uv ur)) := by
           simp only [insFix, red?, ite_true, RBNode.setBlack]
         rw [hz]
-        refine ⟨H, ?_, hT⟩
-        rw [insertFixupLoop_red_uncle hyr hyz hys
-          (by simpa only [red, childAt, Side.other, huv] using hcol)]
-        simp only [childAt, Side.other, huv]
-        simp only [setColour_parent] at hH
-        exact hH
+        refine ⟨H, ?_, hT, ?_⟩
+        · rw [insertFixupLoop_red_uncle hyr hyz hys
+            (by simpa only [red, childAt, Side.other, huv] using hcol)]
+          simp only [childAt, Side.other, huv]
+          simp only [setColour_parent] at hH
+          exact hH
+        · exact hF.setColours_trans (fun x hx => by simpa [Path.fill] using hx)
+            (.inr (by simp [Path.fill])) (.inr (by simp [Path.fill])) (.inr (by simp [Path.fill]))
       · -- Black uncle, `cur` inner: `cur = p; rotate(cur, s)`, then `make_black(p); make_red(pp);
         -- rotate(pp, o)` with `p` now the old `cur`; then the loop exits.
         have hcol : (h (h z).right).red = false := by
@@ -281,15 +311,27 @@ theorem insertFixupLoop_refines (head : Addr) : ∀ (fuel : Nat) {h : Heap} {cur
               ).setBlack, 2) := by
           rw [insFix, ite_eq_right hu]; rfl
         rw [hz]
-        refine ⟨_, ?_, hT⟩
-        have hyx' : parent (rotateAt h y .left) y = cur := hyx
-        have hx4 : red (rotateAt (makeRed (makeBlack (rotateAt h y .left) cur) z) z
-            Side.left.other) cur = false := by
-          simp only [red, rotateAt_red, makeRed, makeBlack, setColour_red_ne _ _ _ hxz,
-            setColour_red_eq]
-        rw [insertFixupLoop_black_uncle_inner hyr hyz hys hcol hyc.symm, hyx',
-          insertFixupLoop_exit hx4]
-        rfl
+        refine ⟨_, ?_, hT, ?_⟩
+        · have hyx' : parent (rotateAt h y .left) y = cur := hyx
+          have hx4 : red (rotateAt (makeRed (makeBlack (rotateAt h y .left) cur) z) z
+              Side.left.other) cur = false := by
+            simp only [red, rotateAt_red, makeRed, makeBlack, setColour_red_ne _ _ _ hxz,
+              setColour_red_eq]
+          rw [insertFixupLoop_black_uncle_inner hyr hyz hys hcol hyc.symm, hyx',
+            insertFixupLoop_exit hx4]
+          rfl
+        · have hC := (hl.2.fill hl.1).linksClosed
+          have hyL :
+              y ∈ ((Path.right .red a y (.left c' gp z u)).fill (.node ct tl cur tr)).toList := by
+            simp [Path.fill]
+          have hzL :
+              z ∈ ((Path.right .red a y (.left c' gp z u)).fill (.node ct tl cur tr)).toList := by
+            simp [Path.fill]
+          have hC₃ := ((hC.rotateAt hyL .left).makeBlack (a := cur)).makeRed (a := z)
+          exact (Footprint.rotateAt hC hyL .left).trans
+            ((Footprint.makeBlack (.inr (by simp [Path.fill]))).trans
+            ((Footprint.makeRed (.inr hzL)).trans ((Footprint.rotateAt hC₃ hzL _).trans
+              (Footprint.makeBlack ((hC₃.rotateAt hzL _).child head (.inl rfl) .left)))))
     -- `p` is `pp`'s right child, `cur` is `p`'s left child (inner): `rotate(p, Right)` first.
     | .left .red (.right c' u z gp) y b, hl, hroot, hf =>
       obtain ⟨e₁, e₂⟩ := hl.2.left_inv; subst P S
@@ -314,17 +356,20 @@ theorem insertFixupLoop_refines (head : Addr) : ∀ (fuel : Nat) {h : Heap} {cur
         have Lu1 := Lz1.down_left
         rw [Lu1.1.node_inv.eq] at Lu1
         have Lz3 := ((Lu1.paint .black).up_left).paint .red
-        obtain ⟨H, hH, hT⟩ := insertFixupLoop_refines head fuel rot Lz3 hzh hroot' (by omega)
+        obtain ⟨H, hH, hT, hF⟩ :=
+          insertFixupLoop_refines_frame head fuel rot Lz3 hzh hroot' (by omega)
         have hz : insFix (.left .red (.right c' (.node .red ul uv ur) z gp) y b) t =
             insFix gp (.node .red (.node .black ul uv ur) z (.node .black t y b)) := by
           simp only [insFix, red?, ite_true, RBNode.setBlack]
         rw [hz]
-        refine ⟨H, ?_, hT⟩
-        rw [insertFixupLoop_red_uncle hyr hyz hys
-          (by simpa only [red, childAt, Side.other, huv] using hcol)]
-        simp only [childAt, Side.other, huv]
-        simp only [setColour_parent] at hH
-        exact hH
+        refine ⟨H, ?_, hT, ?_⟩
+        · rw [insertFixupLoop_red_uncle hyr hyz hys
+            (by simpa only [red, childAt, Side.other, huv] using hcol)]
+          simp only [childAt, Side.other, huv]
+          simp only [setColour_parent] at hH
+          exact hH
+        · exact hF.setColours_trans (fun x hx => by simpa [Path.fill] using hx)
+            (.inr (by simp [Path.fill])) (.inr (by simp [Path.fill])) (.inr (by simp [Path.fill]))
       · -- Black uncle, `cur` inner: `cur = p; rotate(cur, s)`, then `make_black(p); make_red(pp);
         -- rotate(pp, o)` with `p` now the old `cur`; then the loop exits.
         have hcol : (h (h z).left).red = false := by
@@ -350,27 +395,60 @@ theorem insertFixupLoop_refines (head : Addr) : ∀ (fuel : Nat) {h : Heap} {cur
               ).setBlack, 2) := by
           rw [insFix, ite_eq_right hu]; rfl
         rw [hz]
-        refine ⟨_, ?_, hT⟩
-        have hyx' : parent (rotateAt h y .right) y = cur := hyx
-        have hx4 : red (rotateAt (makeRed (makeBlack (rotateAt h y .right) cur) z) z
-            Side.right.other) cur = false := by
-          simp only [red, rotateAt_red, makeRed, makeBlack, setColour_red_ne _ _ _ hxz,
-            setColour_red_eq]
-        rw [insertFixupLoop_black_uncle_inner hyr hyz hys hcol hyc.symm, hyx',
-          insertFixupLoop_exit hx4]
-        rfl
+        refine ⟨_, ?_, hT, ?_⟩
+        · have hyx' : parent (rotateAt h y .right) y = cur := hyx
+          have hx4 : red (rotateAt (makeRed (makeBlack (rotateAt h y .right) cur) z) z
+              Side.right.other) cur = false := by
+            simp only [red, rotateAt_red, makeRed, makeBlack, setColour_red_ne _ _ _ hxz,
+              setColour_red_eq]
+          rw [insertFixupLoop_black_uncle_inner hyr hyz hys hcol hyc.symm, hyx',
+            insertFixupLoop_exit hx4]
+          rfl
+        · have hC := (hl.2.fill hl.1).linksClosed
+          have hyL :
+              y ∈ ((Path.left .red (.right c' u z gp) y b).fill (.node ct tl cur tr)).toList := by
+            simp [Path.fill]
+          have hzL :
+              z ∈ ((Path.left .red (.right c' u z gp) y b).fill (.node ct tl cur tr)).toList := by
+            simp [Path.fill]
+          have hC₃ := ((hC.rotateAt hyL .right).makeBlack (a := cur)).makeRed (a := z)
+          exact (Footprint.rotateAt hC hyL .right).trans
+            ((Footprint.makeBlack (.inr (by simp [Path.fill]))).trans
+            ((Footprint.makeRed (.inr hzL)).trans ((Footprint.rotateAt hC₃ hzL _).trans
+              (Footprint.makeBlack ((hC₃.rotateAt hzL _).child head (.inl rfl) .left)))))
 
-/-- **The heap-level `insert_fixup` performs `insFix`**: `insertFixupLoop_refines` from the
-Rust's entry, `insert_fixup(node)` with `p = parent(node)` and no rotation counted yet. -/
+/-- **`insert_fixup`'s loop performs `insFix`**: `insertFixupLoop_refines_frame` without its
+footprint. -/
+theorem insertFixupLoop_refines (head : Addr) (fuel : Nat) {h : Heap} {cur P : Addr} {S : Side}
+    {t : RBNode Addr} {path : Path Addr} (rot : Nat) (hl : Located h head cur P S t path)
+    (hcur : cur ≠ head) (hroot : rootColour path ≠ some .red) (hf : pathDepth path + 1 ≤ fuel) :
+    ∃ H, insertFixupLoop head fuel h cur P rot = some (H, rot + (insFix path t).2) ∧
+      Tree H head (insFix path t).1 :=
+  let ⟨H, hH, hT, _⟩ := insertFixupLoop_refines_frame head fuel rot hl hcur hroot hf
+  ⟨H, hH, hT⟩
+
+/-- **The heap-level `insert_fixup` performs `insFix`, within its footprint**:
+`insertFixupLoop_refines_frame` from the Rust's entry, `insert_fixup(node)` with
+`p = parent(node)` and no rotation counted yet. -/
+theorem insertFixup_refines_frame {fuel : Nat} {h : Heap} {head node P : Addr} {S : Side}
+    {t : RBNode Addr} {path : Path Addr} (hl : Located h head node P S t path)
+    (hn : node ≠ head) (hroot : rootColour path ≠ some .red) (hf : pathDepth path + 1 ≤ fuel) :
+    ∃ H, insertFixup fuel h head node = some (H, (insFix path t).2) ∧
+      Tree H head (insFix path t).1 ∧ Footprint head (path.fill t).toList h H := by
+  have hP : parent h node = P := (hl.1.root_fields (hl.1.root_mem hn)).1
+  obtain ⟨H, hH, hT, hF⟩ := insertFixupLoop_refines_frame head fuel 0 hl hn hroot hf
+  refine ⟨H, ?_, hT, hF⟩
+  rw [insertFixup, hP, hH, Nat.zero_add]
+
+/-- **The heap-level `insert_fixup` performs `insFix`**: `insertFixup_refines_frame` without its
+footprint. -/
 theorem insertFixup_refines {fuel : Nat} {h : Heap} {head node P : Addr} {S : Side}
     {t : RBNode Addr} {path : Path Addr} (hl : Located h head node P S t path)
     (hn : node ≠ head) (hroot : rootColour path ≠ some .red) (hf : pathDepth path + 1 ≤ fuel) :
     ∃ H, insertFixup fuel h head node = some (H, (insFix path t).2) ∧
-      Tree H head (insFix path t).1 := by
-  have hP : parent h node = P := (hl.1.root_fields (hl.1.root_mem hn)).1
-  obtain ⟨H, hH, hT⟩ := insertFixupLoop_refines head fuel 0 hl hn hroot hf
-  refine ⟨H, ?_, hT⟩
-  rw [insertFixup, hP, hH, Nat.zero_add]
+      Tree H head (insFix path t).1 :=
+  let ⟨H, hH, hT, _⟩ := insertFixup_refines_frame hl hn hroot hf
+  ⟨H, hH, hT⟩
 
 /-- **The first fuel theorem**: fuel at least the depth of the tree `insert_fixup` starts from
 (`RBNode.depth`, the number of nodes on its longest branch: its height in edges plus one)

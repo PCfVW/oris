@@ -26,6 +26,11 @@ The proof works in three layers:
   `finish_left_located` and `_right_located`, which also name the located subtree it leaves,
   for step 3d);
 - `eraseFixupLoop_refines` follows `delFix` arm by arm, by induction on fuel.
+
+For step 4b, the devices' footprints (`Footprint.case1Heap`, `Footprint.finishHeap`;
+`Heap/Footprint.lean`) give the theorems' cores, `eraseFixupLoop_refines_frame` and
+`eraseFixupHpha_refines_frame`, which add the footprint: no chain link changes, and no record
+outside the sentinel and the tree's addresses.
 -/
 
 namespace Oris.RB
@@ -161,6 +166,73 @@ theorem eraseFixupLoop_case1_finish {head : Addr} {reread : Bool} {root₀ : Add
   by_cases h3 : red H (childAt H w s.other) = true
   · simp only [h3, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   · simp only [h3, Bool.not_false, ↓reduceIte, Nat.add_assoc]
+
+/-! ## The devices' footprints
+
+What the first case's writes and the finish's change, for step 4b (`Footprint`): rotations at `p`,
+and in the third case at `w`, both addresses of the tree, and colour writes through closed links. -/
+
+/-- The first case's writes keep the links closed. -/
+theorem LinksClosed.case1Heap {head : Addr} {L : List Addr} {h : Heap} {p w : Addr} {s : Side}
+    (hc : LinksClosed head L h) (hp : p ∈ L) : LinksClosed head L (case1Heap h p w s) :=
+  (hc.makeBlack.makeRed).rotateAt hp s
+
+/-- The first case's footprint: a colour write at `w` and at `p`, and a rotation at `p`. -/
+theorem Footprint.case1Heap {head : Addr} {L : List Addr} {h : Heap} {p w : Addr} {s : Side}
+    (hc : LinksClosed head L h) (hp : p ∈ L) (hw : w = head ∨ w ∈ L) :
+    Footprint head L h (case1Heap h p w s) :=
+  (Footprint.makeBlack hw).trans ((Footprint.makeRed (.inr hp)).trans
+    (Footprint.rotateAt (hc.makeBlack.makeRed) hp s))
+
+/-- The fourth case's writes, from any `w` reached through a closed link: its footprint, and its
+links stay closed. -/
+private theorem case4_footprint {head : Addr} {L : List Addr} {h : Heap} {p w : Addr} {s : Side}
+    (hc : LinksClosed head L h) (hp : p ∈ L) (hw : w = head ∨ w ∈ L) (b : Bool) :
+    Footprint head L h (rotateAt (makeBlack (makeBlack (setColour h w b) p)
+      (childAt (makeBlack (setColour h w b) p) w s.other)) p s) ∧
+    LinksClosed head L (rotateAt (makeBlack (makeBlack (setColour h w b) p)
+      (childAt (makeBlack (setColour h w b) p) w s.other)) p s) := by
+  have hc₁ : LinksClosed head L (makeBlack (setColour h w b) p) := hc.setColour.makeBlack
+  have hc₂ := hc₁.makeBlack (a := childAt (makeBlack (setColour h w b) p) w s.other)
+  exact ⟨(Footprint.setColour hw b).trans ((Footprint.makeBlack (.inr hp)).trans
+      ((Footprint.makeBlack (hc₁.child w hw s.other)).trans (Footprint.rotateAt hc₂ hp s))),
+    hc₂.rotateAt hp s⟩
+
+/-- The finish's footprint and closed links: the third case (a rotation at `w`, if the far child
+is black) and the fourth. -/
+private theorem finishHeap_footprint {head : Addr} {L : List Addr} {h : Heap} {p w : Addr}
+    {s : Side} (hc : LinksClosed head L h) (hp : p ∈ L) (hw : w ∈ L) :
+    Footprint head L h (finishHeap h p w s).1 ∧ LinksClosed head L (finishHeap h p w s).1 := by
+  cases hb : red h (childAt h w s.other) with
+  | false =>
+    have hm := hc.child w (.inr hw) s
+    have hc₃ := (hc.makeBlack (a := childAt h w s)).makeRed (a := w)
+    have f₃ : Footprint head L h (rotateAt (makeRed (makeBlack h (childAt h w s)) w) w s.other) :=
+      (Footprint.makeBlack hm).trans ((Footprint.makeRed (.inr hw)).trans
+        (Footprint.rotateAt hc₃ hw s.other))
+    have hc₄ := hc₃.rotateAt hw s.other
+    have hm' : childAt h w s = head ∨ childAt h w s ∈ L := hm
+    obtain ⟨f₄, c₄⟩ := case4_footprint (s := s) hc₄ hp hm'
+      (red (rotateAt (makeRed (makeBlack h (childAt h w s)) w) w s.other) p)
+    simp only [finishHeap, hb, Bool.not_false, ↓reduceIte]
+    exact ⟨f₃.trans f₄, c₄⟩
+  | true =>
+    obtain ⟨f₄, c₄⟩ := case4_footprint (s := s) hc hp (.inr hw) (red h p)
+    simp only [finishHeap, hb, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    exact ⟨f₄, c₄⟩
+
+/-- The finish's writes keep the links closed. -/
+theorem LinksClosed.finishHeap {head : Addr} {L : List Addr} {h : Heap} {p w : Addr} {s : Side}
+    (hc : LinksClosed head L h) (hp : p ∈ L) (hw : w ∈ L) :
+    LinksClosed head L (finishHeap h p w s).1 :=
+  (finishHeap_footprint hc hp hw).2
+
+/-- The finish's footprint: rotations at `p` and, in the third case, at `w`, and colour writes
+through closed links. -/
+theorem Footprint.finishHeap {head : Addr} {L : List Addr} {h : Heap} {p w : Addr} {s : Side}
+    (hc : LinksClosed head L h) (hp : p ∈ L) (hw : w ∈ L) :
+    Footprint head L h (finishHeap h p w s).1 :=
+  (finishHeap_footprint hc hp hw).1
 
 /-! ## The cases, on a located subtree
 
@@ -522,18 +594,20 @@ located subtree `x` at `path` (`x` empty when `cur` is the sentinel), the hole i
 departure from there (`DelFixClean`), and the fuel is at least the hole's depth plus one, then the
 loop, with `rot` rotations counted, returns a heap representing `(delFix path x).1`, with
 `rot + (delFix path x).2` rotations: the zipper's tree and count, for every input of these
-shapes, valid red-black tree or not.
+shapes, valid red-black tree or not. It also returns the loop's footprint (`Footprint`): no chain
+link changes, and no record outside the sentinel and the tree's addresses, which step 4b's
+theorems about the equal-key chains need (`eraseFixupLoop_refines` drops it).
 
 The proof follows `delFix`: a red `cur` or the root ends the loop; otherwise, for each side, a red
 sibling (the first case, then the second, which stops at once on the now-red `p`, or the finish)
 or a black one (the second case, climbing to `p`: the induction hypothesis, with one unit of fuel
 less, or the finish). -/
-theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Heap} {cur P : Addr}
-    {S : Side} {x : RBNode Addr} {path : Path Addr} (rot : Nat),
+theorem eraseFixupLoop_refines_frame (head root₀ : Addr) : ∀ (fuel : Nat) {h : Heap}
+    {cur P : Addr} {S : Side} {x : RBNode Addr} {path : Path Addr} (rot : Nat),
     Located h head cur P S x path → (cur = head → parent h cur = P ∧ parentSide h cur = S) →
     DelFixClean path x → pathDepth path + 1 ≤ fuel →
     ∃ H, eraseFixupLoop head true root₀ fuel h cur rot = some (H, rot + (delFix path x).2) ∧
-      Tree H head (delFix path x).1
+      Tree H head (delFix path x).1 ∧ Footprint head (path.fill x).toList h H
   | 0, _, _, _, _, _, _, _, _, _, _, hf => absurd hf (by omega)
   | fuel + 1, h, cur, P, S, x, path, rot, hl, hhole, hc, hf => by
     -- The hole invariant: for a real `cur`, `Rep` gives its slot; for the sentinel, the scratch.
@@ -542,6 +616,7 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
       · exact hhole hch
       · exact hl.1.root_fields (hl.1.root_mem hch)
     have hhead := hl.2.head_red
+    have hC := (hl.2.fill hl.1).linksClosed
     have hrx : red h cur = red? x := hl.1.red_eq hhead
     -- A red `cur` ends the loop: `make_black(cur)`.
     by_cases hr : red? x = true
@@ -549,7 +624,8 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
         match x, hr with
         | .node .red xl xv xr, _ => exact ⟨xl, xv, xr, rfl⟩
       rw [delFix_red hr]
-      refine ⟨_, by rw [eraseFixupLoop_exit (.inl (hrx.trans hr))]; rfl, ?_⟩
+      refine ⟨_, by rw [eraseFixupLoop_exit (.inl (hrx.trans hr))]; rfl, ?_,
+        Footprint.makeBlack hl.mem_fill⟩
       have e := hl.1.node_inv.eq
       subst e
       have L := hl.paint .black
@@ -563,7 +639,7 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
       obtain ⟨e₁, e₂⟩ : P = head ∧ S = .left := by cases hl.2; exact ⟨rfl, rfl⟩
       subst e₁ e₂
       have hcr : cur = (h P).left := (hl.eq_root_iff).2 rfl
-      refine ⟨_, by rw [eraseFixupLoop_exit (.inr hcr)]; rfl, ?_⟩
+      refine ⟨_, by rw [eraseFixupLoop_exit (.inr hcr)]; rfl, ?_, Footprint.makeBlack hl.mem_fill⟩
       have hT : Tree h P x := tree_iff_located.2 (hcr ▸ hl)
       have := hT.makeBlack_root
       rw [show childAt h P .left = cur from hcr.symm] at this
@@ -573,12 +649,15 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
       subst e₁ e₂
       have hne : cur ≠ rootOf head true root₀ h := fun e => nomatch (hl.eq_root_iff).1 e
       have Lp := hl.up_left
+      have hPL : P ∈ ((Path.left pc pp P w).fill x).toList := by simp [Path.fill]
       simp only [pathDepth] at hf
       cases w with
       | nil => simp [DelFixClean, hr'] at hc
       | node cw wl wv wr =>
         have Lw := Lp.down_right
         have hwv : (h P).right = wv := Lw.1.node_inv.eq
+        have hwvL : wv ∈ ((Path.left pc pp P (.node cw wl wv wr)).fill x).toList := by
+          simp [Path.fill]
         have hcw : red h (childAt h P Side.left.other) = red? (RBNode.node cw wl wv wr) := by
           show red h (h P).right = _; exact Lw.1.red_eq hhead
         cases cw with
@@ -593,6 +672,8 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
           have hw' : childAt h P Side.left.other = wv := hwv
           have L1d := L1.down_right
           have hav : case1Sibling h P wv .left = av := hsib.trans L1d.1.node_inv.eq
+          have havL : av ∈ ((Path.left pc pp P (.node .red (.node cl al av bl) wv wr)).fill
+              x).toList := by simp [Path.fill]
           obtain ⟨-, -, -, -, -, -, hal, hbl⟩ := L1d.1.node_inv
           have hral : red (case1Heap h P wv .left)
               (childAt (case1Heap h P wv .left) av .left) = red? al := hal.red_eq L1.2.head_red
@@ -608,7 +689,9 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
               hw', hav, delFix_left_red_none hr' hs, delFix_red rfl]
             have L2 := case2_left L1
             have hred : red (makeRed (case1Heap h P wv .left) av) P = true := L2.1.node_inv.red
-            refine ⟨_, by rw [eraseFixupLoop_exit (.inl hred)], ?_⟩
+            refine ⟨_, by rw [eraseFixupLoop_exit (.inl hred)], ?_,
+              (Footprint.case1Heap hC hPL (.inr hwvL)).trans ((Footprint.makeRed (.inr havL)).trans
+                (Footprint.makeBlack (.inr hPL)))⟩
             have L3 := L2.paint .black
             exact L3.2.fill L3.1
           | some r =>
@@ -617,7 +700,10 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
               (by rw [hw', hav]; rw [hral, hrbl]; exact stage2L_some hs),
               hw', hav, delFix_left_red_some hr' hs]
             obtain ⟨hT, hk⟩ := finish_left L1 hs
-            refine ⟨_, ?_, hT⟩
+            have hC₁ := hC.case1Heap (w := wv) (s := .left) hPL
+            refine ⟨_, ?_, hT, (Footprint.case1Heap hC hPL (.inr hwvL)).trans
+              ((Footprint.finishHeap hC₁ hPL havL).trans
+                (Footprint.makeBlack ((hC₁.finishHeap hPL havL).child head (.inl rfl) .left)))⟩
             rw [eraseFixupLoop_exit (.inr rfl), hk, Nat.add_assoc, Nat.add_comm 1]
             rfl
         | black =>
@@ -635,15 +721,18 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
             have hcl : DelFixClean pp (.node pc x P (.node .red wl wv wr)) := by
               simp only [DelFixClean, hr', Bool.false_eq_true, false_or] at hc
               exact hc.2 hs
-            exact eraseFixupLoop_refines head root₀ fuel rot (case2_left Lp)
-              (fun e => absurd e Lp.1.node_inv.ne_head) hcl (by omega)
+            obtain ⟨H, hH, hT, hF⟩ := eraseFixupLoop_refines_frame head root₀ fuel rot
+              (case2_left Lp) (fun e => absurd e Lp.1.node_inv.ne_head) hcl (by omega)
+            exact ⟨H, hH, hT, (Footprint.makeRed (.inr hwvL)).trans
+              (hF.mono fun z hz => by simpa [Path.fill] using hz)⟩
           | some r =>
             obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
             rw [eraseFixupLoop_finish hb hne hP hS hw
               (by rw [hw']; rw [hrwl, hrwr]; exact stage2L_some hs),
               hw', delFix_left_black_some hr' hs]
             obtain ⟨hT, hk⟩ := finish_left Lp hs
-            refine ⟨_, ?_, hT⟩
+            refine ⟨_, ?_, hT, (Footprint.finishHeap hC hPL hwvL).trans
+              (Footprint.makeBlack ((hC.finishHeap hPL hwvL).child head (.inl rfl) .left))⟩
             rw [eraseFixupLoop_exit (.inr rfl), hk]
             rfl
     | right pc w y pp =>
@@ -651,12 +740,15 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
       subst e₁ e₂
       have hne : cur ≠ rootOf head true root₀ h := fun e => nomatch (hl.eq_root_iff).1 e
       have Lp := hl.up_right
+      have hPL : P ∈ ((Path.right pc w P pp).fill x).toList := by simp [Path.fill]
       simp only [pathDepth] at hf
       cases w with
       | nil => simp [DelFixClean, hr'] at hc
       | node cw wl wv wr =>
         have Lw := Lp.down_left
         have hwv : (h P).left = wv := Lw.1.node_inv.eq
+        have hwvL : wv ∈ ((Path.right pc (.node cw wl wv wr) P pp).fill x).toList := by
+          simp [Path.fill]
         have hcw : red h (childAt h P Side.right.other) = red? (RBNode.node cw wl wv wr) := by
           show red h (h P).left = _; exact Lw.1.red_eq hhead
         cases cw with
@@ -671,6 +763,8 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
           have hw' : childAt h P Side.right.other = wv := hwv
           have L1d := L1.down_left
           have hav : case1Sibling h P wv .right = av := hsib.trans L1d.1.node_inv.eq
+          have havL : av ∈ ((Path.right pc (.node .red wl wv (.node cl al av bl)) P pp).fill
+              x).toList := by simp [Path.fill]
           obtain ⟨-, -, -, -, -, -, hal, hbl⟩ := L1d.1.node_inv
           have hral : red (case1Heap h P wv .right)
               (childAt (case1Heap h P wv .right) av .left) = red? al := hal.red_eq L1.2.head_red
@@ -686,7 +780,9 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
               hw', hav, delFix_right_red_none hr' hs, delFix_red rfl]
             have L2 := case2_right L1
             have hred : red (makeRed (case1Heap h P wv .right) av) P = true := L2.1.node_inv.red
-            refine ⟨_, by rw [eraseFixupLoop_exit (.inl hred)], ?_⟩
+            refine ⟨_, by rw [eraseFixupLoop_exit (.inl hred)], ?_,
+              (Footprint.case1Heap hC hPL (.inr hwvL)).trans ((Footprint.makeRed (.inr havL)).trans
+                (Footprint.makeBlack (.inr hPL)))⟩
             have L3 := L2.paint .black
             exact L3.2.fill L3.1
           | some r =>
@@ -695,7 +791,10 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
               (by rw [hw', hav]; rw [hral, hrbl]; exact stage2R_some hs),
               hw', hav, delFix_right_red_some hr' hs]
             obtain ⟨hT, hk⟩ := finish_right L1 hs
-            refine ⟨_, ?_, hT⟩
+            have hC₁ := hC.case1Heap (w := wv) (s := .right) hPL
+            refine ⟨_, ?_, hT, (Footprint.case1Heap hC hPL (.inr hwvL)).trans
+              ((Footprint.finishHeap hC₁ hPL havL).trans
+                (Footprint.makeBlack ((hC₁.finishHeap hPL havL).child head (.inl rfl) .left)))⟩
             rw [eraseFixupLoop_exit (.inr rfl), hk, Nat.add_assoc, Nat.add_comm 1]
             rfl
         | black =>
@@ -713,28 +812,55 @@ theorem eraseFixupLoop_refines (head root₀ : Addr) : ∀ (fuel : Nat) {h : Hea
             have hcl : DelFixClean pp (.node pc (.node .red wl wv wr) P x) := by
               simp only [DelFixClean, hr', Bool.false_eq_true, false_or] at hc
               exact hc.2 hs
-            exact eraseFixupLoop_refines head root₀ fuel rot (case2_right Lp)
-              (fun e => absurd e Lp.1.node_inv.ne_head) hcl (by omega)
+            obtain ⟨H, hH, hT, hF⟩ := eraseFixupLoop_refines_frame head root₀ fuel rot
+              (case2_right Lp) (fun e => absurd e Lp.1.node_inv.ne_head) hcl (by omega)
+            exact ⟨H, hH, hT, (Footprint.makeRed (.inr hwvL)).trans
+              (hF.mono fun z hz => by simpa [Path.fill] using hz)⟩
           | some r =>
             obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
             rw [eraseFixupLoop_finish hb hne hP hS hw
               (by rw [hw']; rw [hrwl, hrwr]; exact stage2R_some hs),
               hw', delFix_right_black_some hr' hs]
             obtain ⟨hT, hk⟩ := finish_right Lp hs
-            refine ⟨_, ?_, hT⟩
+            refine ⟨_, ?_, hT, (Footprint.finishHeap hC hPL hwvL).trans
+              (Footprint.makeBlack ((hC.finishHeap hPL hwvL).child head (.inl rfl) .left))⟩
             rw [eraseFixupLoop_exit (.inr rfl), hk]
             rfl
 
-/-- **The heap-level `erase_fixup`, HPHA's reading, performs `delFix`**: `eraseFixupLoop_refines`
-from the entry, `erase_fixup(node)` with no rotation counted yet. -/
+/-- **`erase_fixup`'s loop, HPHA's reading, performs `delFix`**: `eraseFixupLoop_refines_frame`
+without its footprint. -/
+theorem eraseFixupLoop_refines (head root₀ : Addr) (fuel : Nat) {h : Heap} {cur P : Addr}
+    {S : Side} {x : RBNode Addr} {path : Path Addr} (rot : Nat) (hl : Located h head cur P S x path)
+    (hhole : cur = head → parent h cur = P ∧ parentSide h cur = S) (hc : DelFixClean path x)
+    (hf : pathDepth path + 1 ≤ fuel) :
+    ∃ H, eraseFixupLoop head true root₀ fuel h cur rot = some (H, rot + (delFix path x).2) ∧
+      Tree H head (delFix path x).1 :=
+  let ⟨H, hH, hT, _⟩ := eraseFixupLoop_refines_frame head root₀ fuel rot hl hhole hc hf
+  ⟨H, hH, hT⟩
+
+/-- **The heap-level `erase_fixup`, HPHA's reading, performs `delFix`, within its footprint**:
+`eraseFixupLoop_refines_frame` from the entry, `erase_fixup(node)` with no rotation counted
+yet. -/
+theorem eraseFixupHpha_refines_frame {fuel : Nat} {h : Heap} {head cur P : Addr} {S : Side}
+    {x : RBNode Addr} {path : Path Addr} (hl : Located h head cur P S x path)
+    (hhole : cur = head → parent h cur = P ∧ parentSide h cur = S) (hc : DelFixClean path x)
+    (hf : pathDepth path + 1 ≤ fuel) :
+    ∃ H, eraseFixupHpha fuel h head cur = some (H, (delFix path x).2) ∧
+      Tree H head (delFix path x).1 ∧ Footprint head (path.fill x).toList h H := by
+  obtain ⟨H, hH, hT, hF⟩ :=
+    eraseFixupLoop_refines_frame head (childAt h head .left) fuel 0 hl hhole hc hf
+  exact ⟨H, by rw [eraseFixupHpha, eraseFixupWith, hH, Nat.zero_add], hT, hF⟩
+
+/-- **The heap-level `erase_fixup`, HPHA's reading, performs `delFix`**:
+`eraseFixupHpha_refines_frame` without its footprint. -/
 theorem eraseFixupHpha_refines {fuel : Nat} {h : Heap} {head cur P : Addr} {S : Side}
     {x : RBNode Addr} {path : Path Addr} (hl : Located h head cur P S x path)
     (hhole : cur = head → parent h cur = P ∧ parentSide h cur = S) (hc : DelFixClean path x)
     (hf : pathDepth path + 1 ≤ fuel) :
     ∃ H, eraseFixupHpha fuel h head cur = some (H, (delFix path x).2) ∧
-      Tree H head (delFix path x).1 := by
-  obtain ⟨H, hH, hT⟩ := eraseFixupLoop_refines head (childAt h head .left) fuel 0 hl hhole hc hf
-  exact ⟨H, by rw [eraseFixupHpha, eraseFixupWith, hH, Nat.zero_add], hT⟩
+      Tree H head (delFix path x).1 :=
+  let ⟨H, hH, hT, _⟩ := eraseFixupHpha_refines_frame hl hhole hc hf
+  ⟨H, hH, hT⟩
 
 /-- **The second fuel theorem**: fuel at least the depth of the tree `erase_fixup` starts from,
 plus one, suffices (the hole may be empty, so its depth can equal the tree's). -/

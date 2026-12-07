@@ -10,7 +10,8 @@ for the fourth case's `cur = root`; `Cpp/hpha.cpp`'s re-reads `mHead.child(LEFT)
 model has both: `eraseFixup` and `eraseFixupHpha` (`Heap/Model.lean`). `eraseFixup_cached_eq`
 proves that they return the same heap, every field of every address, and the same rotation count,
 on every input step 3c's theorem takes, in a tree with a black root. So what step 3c proves about
-HPHA's reading holds for the Rust's: `eraseFixup_refines` and `eraseFixup_refines_depth`.
+HPHA's reading holds for the Rust's: `eraseFixup_refines` and `eraseFixup_refines_depth`, and,
+for step 4b, `eraseFixup_refines_frame`, which adds the footprint (`Heap/Footprint.lean`).
 
 **Why the readings agree.** The step lemmas of `Heap/EraseFixup.lean` are stated for either
 reading, so both loops take the same branch at every iteration while the root read on entry is
@@ -364,6 +365,18 @@ theorem eraseFixup_cached_eq {fuel : Nat} {h : Heap} {head cur P : Addr} {S : Si
     (hroot : rootColour path ≠ some .red) :
     eraseFixup fuel h head cur = eraseFixupHpha fuel h head cur :=
   eraseFixupLoop_cached_eq head (childAt h head .left) fuel 0 hl hhole hc hroot rfl
+
+/-- **The heap-level `erase_fixup`, the Rust's reading, performs `delFix`, within its
+footprint**: step 3c's `eraseFixupHpha_refines_frame`, through `eraseFixup_cached_eq`, for a tree
+with a black root. -/
+theorem eraseFixup_refines_frame {fuel : Nat} {h : Heap} {head cur P : Addr} {S : Side}
+    {x : RBNode Addr} {path : Path Addr} (hl : Located h head cur P S x path)
+    (hhole : cur = head → parent h cur = P ∧ parentSide h cur = S) (hc : DelFixClean path x)
+    (hroot : rootColour path ≠ some .red) (hf : pathDepth path + 1 ≤ fuel) :
+    ∃ H, eraseFixup fuel h head cur = some (H, (delFix path x).2) ∧
+      Tree H head (delFix path x).1 ∧ Footprint head (path.fill x).toList h H := by
+  rw [eraseFixup_cached_eq hl hhole hc hroot]
+  exact eraseFixupHpha_refines_frame hl hhole hc hf
 
 /-- **The heap-level `erase_fixup`, the Rust's reading, performs `delFix`**: step 3c's
 `eraseFixupHpha_refines`, through `eraseFixup_cached_eq`, for a tree with a black root. -/

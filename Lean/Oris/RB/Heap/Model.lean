@@ -38,7 +38,8 @@ in the other modules of `Oris/RB/Heap/` (overview: `Oris/RB/Heap.lean`).
   `successorDescent_refines`); for the counted operations, which share their fuel between their
   loops, the tree's depth plus one for `insert_counted` on a tree with a black root
   (`insertCounted_refines`), and its depth for `erase_counted`'s `Node` branch, given a black
-  root and `EraseAtClean` (`eraseCounted_refines`). Each loop's doc repeats this.
+  root and `EraseAtClean` (`eraseCounted_refines`); its `Link` and `Promote` branches run no loop,
+  so any fuel (`eraseCounted_link`, `eraseCounted_promote`). Each loop's doc repeats this.
 - `erase_fixup`'s root comes in two readings: `eraseFixup` reads it once on entry, as the Rust
   does, and `eraseFixupHpha` re-reads it, as `Cpp/hpha.cpp` does (reading it before testing
   `cur`'s colour, where HPHA's `&&` short-circuits: a read, so no field changes). They return

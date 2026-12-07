@@ -1203,6 +1203,46 @@ def eraseAt (path : Path α) : RBNode α → RBNode α × Nat
       | black => delFix p' mr
     | nil => (path.fill nil, 0)
 
+/-- **`eraseAt`'s tree holds the elements around the erased one**, in order, the erased one left
+out: on any tree, valid or not (`eraseAt_spec` adds order and balance on a valid one). -/
+theorem eraseAt_toList (path : Path α) (c : RBColor) (l : RBNode α) (x : α) (r : RBNode α) :
+    (eraseAt path (node c l x r)).1.toList = path.withList (l.toList ++ r.toList) := by
+  -- The three shapes `eraseAt` tells apart, by cases on the children (not `split`, which
+  -- would bind the shapes' fields under generated names).
+  cases r with
+  | nil => cases c <;> simp [eraseAt, delFix_toList]
+  | node cr rl rv rr =>
+    cases l with
+    | nil => cases c <;> simp [eraseAt, delFix_toList]
+    | node cl ll lv lr =>
+    simp only [eraseAt]
+    obtain ⟨cm, m, mr, hlm⟩ := leftmost_node (c := cr) (l := rl) (v := rv) (r := rr) .root
+    rw [hlm]
+    simp only
+    have hlm' := leftmost_fst (node cr rl rv rr) (.right c (node cl ll lv lr) m path) .root
+    rw [hlm] at hlm'
+    have hf := leftmost_fill (node cr rl rv rr) (.right c (node cl ll lv lr) m path)
+    rw [hlm'] at hf
+    have hL := leftmost_listL (node cr rl rv rr) (.right c (node cl ll lv lr) m path)
+    have hft := congrArg RBNode.toList hf
+    simp only [Path.fill_toList, Path.withList, RBNode.toList_node, RBNode.toList_nil,
+      List.nil_append, Path.fill, hL, Path.listL] at hft
+    have key : (m :: (mr.toList ++
+        (leftmost (node cr rl rv rr) (.right c (node cl ll lv lr) m path)).2.listR)) =
+        (node cr rl rv rr).toList ++ path.listR := by
+      simp only [List.append_assoc, List.cons_append] at hft
+      simpa using hft
+    split
+    · simp only [Path.fill_toList, Path.withList, hL, Path.listL]
+      simp only [List.append_assoc, List.cons_append, List.nil_append,
+        RBNode.toList_node] at key ⊢
+      rw [key]
+    · rw [delFix_toList]
+      simp only [Path.fill_toList, Path.withList, hL, Path.listL]
+      simp only [List.append_assoc, List.cons_append, List.nil_append,
+        RBNode.toList_node] at key ⊢
+      rw [key]
+
 /-- **Oris's erase is correct.** On an ordered, valid red-black tree with a black root, erasing the
 element the descent finds (`zoom` returns its subtree `node c l x r` and the path to it) removes
 exactly that element, keeps every other element in order, and leaves a valid red-black tree with
@@ -1221,42 +1261,7 @@ theorem eraseAt_spec {t : RBNode α} {n : Nat} {c : RBColor} {l r : RBNode α}
     rw [hfill, Path.fill_toList]; simp
   obtain ⟨c', h', hnode, hpath⟩ := hb.zoom (path := .root) .root hz
   -- The list claim, from which order follows: the result's list is `t`'s with `x` removed.
-  have hlist : (eraseAt path (node c l x r)).1.toList = path.withList (l.toList ++ r.toList) := by
-    -- The three shapes `eraseAt` tells apart, by cases on the children (not `split`, which
-    -- would bind the shapes' fields under generated names).
-    cases r with
-    | nil => cases c <;> simp [eraseAt, delFix_toList]
-    | node cr rl rv rr =>
-      cases l with
-      | nil => cases c <;> simp [eraseAt, delFix_toList]
-      | node cl ll lv lr =>
-      simp only [eraseAt]
-      obtain ⟨cm, m, mr, hlm⟩ := leftmost_node (c := cr) (l := rl) (v := rv) (r := rr) .root
-      rw [hlm]
-      simp only
-      have hlm' := leftmost_fst (node cr rl rv rr) (.right c (node cl ll lv lr) m path) .root
-      rw [hlm] at hlm'
-      have hf := leftmost_fill (node cr rl rv rr) (.right c (node cl ll lv lr) m path)
-      rw [hlm'] at hf
-      have hL := leftmost_listL (node cr rl rv rr) (.right c (node cl ll lv lr) m path)
-      have hft := congrArg RBNode.toList hf
-      simp only [Path.fill_toList, Path.withList, RBNode.toList_node, RBNode.toList_nil,
-        List.nil_append, Path.fill, hL, Path.listL] at hft
-      have key : (m :: (mr.toList ++
-          (leftmost (node cr rl rv rr) (.right c (node cl ll lv lr) m path)).2.listR)) =
-          (node cr rl rv rr).toList ++ path.listR := by
-        simp only [List.append_assoc, List.cons_append] at hft
-        simpa using hft
-      split
-      · simp only [Path.fill_toList, Path.withList, hL, Path.listL]
-        simp only [List.append_assoc, List.cons_append, List.nil_append,
-          RBNode.toList_node] at key ⊢
-        rw [key]
-      · rw [delFix_toList]
-        simp only [Path.fill_toList, Path.withList, hL, Path.listL]
-        simp only [List.append_assoc, List.cons_append, List.nil_append,
-          RBNode.toList_node] at key ⊢
-        rw [key]
+  have hlist := eraseAt_toList path c l x r
   refine ⟨htl, hlist, ?_, ?_, ?_⟩
   · -- Order: a sublist of a sorted list is sorted.
     rw [ordered_iff, hlist]

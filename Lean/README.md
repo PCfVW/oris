@@ -39,7 +39,7 @@ CI runs all four (`../.github/workflows/lean-ci.yml`).
 | `RBTree/`, `RBTree.lean` | A verified functional red-black tree library, vendored verbatim (`RBTree/NOTICE.md`) |
 | `Oris/Arith.lean` | Size arithmetic: `round_up`, `normalize_size`, `MAX_ALLOCATION`, `Tree::grow`, `alloc_aligned`'s guard, the bucket size classes |
 | `Oris/RB/Fixup.lean` | `rbtree.rs`'s `insert_fixup`, `insert_counted`, `erase_fixup` and `erase_counted` (its `Node` branch), on zippers |
-| `Oris/RB/Heap.lean`, `Oris/RB/Heap/` | The same functions as pointer code on a model heap, one write per Rust write (`Heap/Model.lean`); the abstraction relation to zippers (`Heap/Rep.lean`), and refinement proofs for `rotate`, `attach_to`, `substitute_with`, `switch_with` (`Heap/Structural.lean`), `insert_fixup` (`Heap/InsertFixup.lean`) and `erase_fixup` (`Heap/EraseFixup.lean`), the agreement of `erase_fixup`'s two root readings (`Heap/CachedRoot.lean`), and the counted operations' descents and `Node` branches (`Heap/Counted.lean`); `Heap.lean` gives the overview (the rest is planned in `docs/heap-layer.md`) |
+| `Oris/RB/Heap.lean`, `Oris/RB/Heap/` | The same functions as pointer code on a model heap, one write per Rust write (`Heap/Model.lean`); the abstraction relation to zippers (`Heap/Rep.lean`), and refinement proofs for `rotate`, `attach_to`, `substitute_with`, `switch_with` (`Heap/Structural.lean`), `insert_fixup` (`Heap/InsertFixup.lean`) and `erase_fixup` (`Heap/EraseFixup.lean`), the agreement of `erase_fixup`'s two root readings (`Heap/CachedRoot.lean`), the counted operations' descents and `Node` branches (`Heap/Counted.lean`), what the tree's pointer code leaves alone (`Heap/Footprint.lean`), and the equal-key chains, every branch of the counted operations (`Heap/Chains.lean`); `Heap.lean` gives the overview (the rest is planned in `docs/heap-layer.md`) |
 | `Oris.lean` | Imports every proof module (what the kernel replay checks) |
 | `Tools/Audit.lean` | `lake exe audit`: the axiom audit, the import and namespace checks, and the lint, run outside the build |
 | `Tools/XCheck.lean` | `lake exe xcheck`: replays `rbtree.rs`'s cross-check trace through both models |
@@ -147,6 +147,24 @@ and nothing more unless stated:
   the starting state is needed: `insertCounted_refines_needs_blackRoot`,
   `eraseCounted_refines_needs_blackRoot`, `_needs_notChained` and `_needs_eraseAtClean` exhibit
   heaps on which the conclusion fails without it.
+- `Groups`, `Stored`: the equal-key chains. Each attached node heads a ring, along `next` and
+  back along `prev`, through the other members of its group, which are not attached, are real
+  addresses, and belong to one group; the multi-tree stores the attached nodes and the members.
+  One theorem per branch of the counted operations gives the new tree, groups and stored set:
+  `eraseCounted_link` (a member is unlinked; the tree is unchanged), `eraseCounted_promote` (an
+  attached node with members hands its position to the first; needs `head ≠ null`),
+  `eraseCounted_node` (an attached node alone in its group, so not chained: `eraseCounted_refines`,
+  the other groups kept) and `insertCounted_groups` (in the `Chain` branch, the node joins, last,
+  the group of an attached node whose key compares equal; in the `Node` branch, it is attached
+  alone).
+  The erased node leaves the stored set, the inserted one joins it, and nothing else changes.
+  `Keyed`: the members compare equal to their attached node, which every branch keeps; so the
+  member `Promote` puts in place compares equal to the erased node. The groups survive the `Node`
+  branches because the fix-ups write no chain link and no record outside the tree and the
+  sentinel (`Footprint`; the `_frame` cores of the fix-up and counted theorems). Each
+  hypothesis about the starting state is needed: `eraseCounted_promote_needs_headNotNull`,
+  `eraseCounted_node_needs_alone`, `_needs_eraseAtClean`, `_needs_blackRoot`, and
+  `insertCounted_groups_needs_blackRoot`.
 
 **The model agrees with the Rust code.** `rbtree.rs`'s ignored test
 `print_lean_model_cross_check_trace` runs 20,000 inserts and erases and prints, after each, the
@@ -182,14 +200,11 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
 ## What is not (yet) proven, and the trust base
 
 - **The rest of the pointer layer.** Six pointer functions are proven (above), `erase_fixup` in
-  both readings of its root, and so are the counted operations' descents, `insert_counted`, and
-  `erase_counted`'s `Node` branch (step 4a). Still open, in the design note's order: the
-  duplicate-key chains (step 4b) and the transfer theorems (step 4c). Until then, the hypotheses
-  step 4a's theorems take (the black root, `EraseAtClean`, `!chained`) rest on the cross-check,
-  and so does the chains' part of the correspondence.
-- **The `Link` and `Promote` branches** of `erase_counted`, and what the `Chain` branch of
-  `insert_counted` does to the chains (its tree of keys is step 4a's), change the equal-key chains,
-  not the tree of keys: they belong to the heap layer, where a tree node carries its chain.
+  both readings of its root, and so are the counted operations, every branch, with the equal-key
+  chains (steps 4a and 4b). Still open: the transfer theorems (step 4c). Until then, the
+  hypotheses about the tree that steps 4a and 4b take (the black root, `EraseAtClean`) rest on
+  the cross-check. `eraseCounted_promote`'s `head ≠ null` says that the sentinel is a real
+  address, as the Rust's is: it lives inside the tree object (`rbtree.rs`, "Sentinel design").
 - **Memory management** (`tree.rs`'s invariants): after the tree.
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.
