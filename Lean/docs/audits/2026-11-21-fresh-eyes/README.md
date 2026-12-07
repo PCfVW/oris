@@ -60,6 +60,10 @@ The `line` numbers refer to commit `1a990a9`.
   `switchWith_frame`) are still used by no proof. They are kept for step 4, where
   `switchWith_frame` is a candidate for `Promote` (step 4b), and reconsidered once more when
   step 4 is done (`../../heap-layer.md`, §5, step 4c).
+  *Reconsidered at step 4c* (2026-12-07): `switchWith_frame` is used by step 4b
+  (`eraseCounted_promote`, `Footprint.switchWith`). The other three are still used by no proof;
+  they stay, as statements: the design note's §4, theorem 1, cites them as the record-level
+  account of a rotation, and step 4b's `Footprint.rotateAt` carries what later proofs need.
 
 ## Follow-up
 

@@ -9,13 +9,14 @@ import Oris.RB.Heap.CachedRoot
 import Oris.RB.Heap.Counted
 import Oris.RB.Heap.Footprint
 import Oris.RB.Heap.Chains
+import Oris.RB.Heap.Spec
 
 /-!
 # `rbtree.rs`'s pointer code, on a model heap
 
-Steps 1 to 4b of the heap layer, as numbered in the plan of `Lean/docs/heap-layer.md`
-(§5, whose steps 3a–3d prove §4's theorems 2–5 and steps 4a and 4b theorem 6; theorem 1 is
-`rotateAt_refines`, in step 2).
+Steps 1 to 4c of the heap layer, every step of the plan of `Lean/docs/heap-layer.md` (§5, whose
+steps 3a–3d prove §4's theorems 2–5, steps 4a and 4b theorem 6, and step 4c theorem 7; theorem 1
+is `rotateAt_refines`, in step 2).
 
 - **Step 1, the definitions** (`Heap/Model.lean`). Every function there transcribes one function
   of `Rust/src/rbtree.rs`, **one heap update per Rust write, in the Rust's order**, with every
@@ -67,8 +68,20 @@ Steps 1 to 4b of the heap layer, as numbered in the plan of `Lean/docs/heap-laye
   `eraseFixup_refines_frame`, `eraseCounted_refines_frame`, ...). Each hypothesis about the starting
   state is needed (`eraseCounted_promote_needs_headNotNull`, `eraseCounted_node_needs_alone`,
   `_needs_eraseAtClean`, `_needs_blackRoot`, `insertCounted_groups_needs_blackRoot`).
-
-Step 4c, the transfer theorems, remains.
+- **Step 4c, the transfer theorems.** `insertCounted_spec` and `eraseCounted_spec` restate
+  `insert_spec` and `eraseAt_spec` (at a node's location, `eraseAt_spec_fill`) for the pointer
+  code: on a heap representing an ordered, valid red-black tree with a black root,
+  `insert_counted`, and `erase_counted`'s `Node` branch at a node that is not chained, return a
+  heap representing an ordered, valid tree with a black root, holding the right elements, after
+  at most two or three rotations. `eraseCounted_promote_spec` does the same for the `Promote`
+  branch, given groups that keep the keys (no rotation, the same black height); the `Link`
+  branch leaves the tree as it is (`eraseCounted_link`). `Fixup.lean`'s `red?_of_balanced` and
+  `eraseAtClean_of_balanced` derive the black root and `EraseAtClean` from validity. Each
+  hypothesis about the starting state is needed (`insertCounted_spec_needs_ordered`,
+  `_needs_balanced`, `eraseCounted_spec_needs_ordered`, `_needs_balanced`, `_needs_notChained`,
+  `eraseCounted_promote_spec_needs_keyed`, `_needs_headNotNull`, `_needs_ordered`,
+  `_needs_balanced`). The model's `erase_counted` calls `erase_fixup` as the Rust does; the
+  cross-check no longer runs HPHA's reading beside it (the note's §7, decision 8).
 
 ## The files
 
@@ -90,6 +103,7 @@ Every declaration lives in the namespace `Oris.RB.Heap`, whichever file defines 
   their zipper operations.
 - `Heap/Footprint.lean`: what the tree's pointer code leaves alone (`Footprint`, `LinksClosed`).
 - `Heap/Chains.lean`: the equal-key chains, every branch of the counted operations.
+- `Heap/Spec.lean`: the transfer theorems.
 
 The type `Heap` lives at `Oris.RB.Heap.Heap`, so `Heap.modify` is `Oris.RB.Heap.Heap.modify`.
 -/

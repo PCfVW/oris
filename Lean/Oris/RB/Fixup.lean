@@ -14,9 +14,9 @@ and proves them correct against the vendored library's red-black invariants.
 
 What this file establishes is about the *algorithm* `rbtree.rs` runs. That the pointer code
 implements this algorithm is the next layer (`Oris/RB/Heap.lean` and `Oris/RB/Heap/`: the
-definitions, and the refinement theorems proven so far); this file's definitions are written so
-that each case can be checked against the Rust line by line, and each case's doc quotes the Rust
-statements it performs.
+definitions and the refinement theorems, listed in `Heap.lean`'s overview); this file's
+definitions are written so that each case can be checked against the Rust line by line, and each
+case's doc quotes the Rust statements it performs.
 
 ## Fidelity rules followed below
 
@@ -63,7 +63,8 @@ statements it performs.
     the inputs its theorem about this loop covers: in a tree with a black root, the two readings
     return the same heap and the same rotation count (`Oris/RB/Heap/CachedRoot.lean`,
     `eraseFixup_cached_eq`), so what it proves about HPHA's reading holds for the Rust's
-    (`eraseFixup_refines`).
+    (`eraseFixup_refines`). At `erase_counted`'s call, the Rust's reading is proven correct
+    from any ordered, valid tree (`Oris/RB/Heap/Spec.lean`, `eraseCounted_spec`).
 -/
 
 open RBTree RBTree.RBNode RBTree.RBColor
@@ -105,6 +106,11 @@ def red? : RBNode α → Bool
 @[simp] theorem red?_nil : red? (nil : RBNode α) = false := rfl
 @[simp] theorem red?_red {a : RBNode α} : red? (node red a x b) = true := rfl
 @[simp] theorem red?_black {a : RBNode α} : red? (node black a x b) = false := rfl
+
+/-- A valid tree with a black root (`Balanced black n`) is not red at its root: the black-root
+hypothesis of the heap layer's step 4a theorems, from validity. -/
+theorem red?_of_balanced {t : RBNode α} {n : Nat} (hb : t.Balanced black n) : red? t = false := by
+  cases hb <;> rfl
 
 /-! ## `insert_fixup` -/
 
@@ -1243,26 +1249,44 @@ theorem eraseAt_toList (path : Path α) (c : RBColor) (l : RBNode α) (x : α) (
         RBNode.toList_node] at key ⊢
       rw [key]
 
-/-- **Oris's erase is correct.** On an ordered, valid red-black tree with a black root, erasing the
-element the descent finds (`zoom` returns its subtree `node c l x r` and the path to it) removes
-exactly that element, keeps every other element in order, and leaves a valid red-black tree with
-a black root, after at most three rotations. -/
-theorem eraseAt_spec {t : RBNode α} {n : Nat} {c : RBColor} {l r : RBNode α}
+/-- **A filled path's balance, taken apart**: if `path.fill t` is a `c₀, n₀` tree, the hole holds
+a `c, n` tree and the path is a `c₀, n₀` tree with a `c, n` hole, for some `c` and `n` (the
+converse of the library's `Path.Balanced.fill`). -/
+theorem balanced_of_fill {c₀ : RBColor} {n₀ : Nat} :
+    ∀ {path : Path α} {t : RBNode α}, (path.fill t).Balanced c₀ n₀ →
+      ∃ c n, t.Balanced c n ∧ path.Balanced c₀ n₀ c n
+  | .root, _, hb => ⟨_, _, hb, .root⟩
+  | .left _ pp _ _, _, hb => by
+    obtain ⟨_, _, hn, hp⟩ := balanced_of_fill (path := pp) hb
+    cases hn with
+    | red ha hb' => exact ⟨_, _, ha, .redL hb' hp⟩
+    | black ha hb' => exact ⟨_, _, ha, .blackL hb' hp⟩
+  | .right _ _ _ pp, _, hb => by
+    obtain ⟨_, _, hn, hp⟩ := balanced_of_fill (path := pp) hb
+    cases hn with
+    | red ha hb' => exact ⟨_, _, hb', .redR ha hp⟩
+    | black ha hb' => exact ⟨_, _, hb', .blackR ha hp⟩
+
+/-- **Oris's erase is correct, at a node's location.** On an ordered, valid red-black tree with a
+black root, `path.fill (node c l x r)`, erasing the element `x` at `path` removes exactly that
+element, keeps every other element in order, and leaves a valid red-black tree with a black root,
+after at most three rotations. The heap layer's `erase_counted` is handed the node, not its key,
+so its transfer theorem (`Heap/Spec.lean`) starts from here; `eraseAt_spec` finds the node by
+key. -/
+theorem eraseAt_spec_fill {cmp : α → α → Ordering} {n : Nat} {c : RBColor} {l r : RBNode α}
     {x : α} {path : Path α}
-    (ho : t.Ordered cmp) (hb : t.Balanced black n) (hz : zoom cut t = (node c l x r, path)) :
-    t.toList = path.withList (l.toList ++ x :: r.toList) ∧
+    (ho : (path.fill (node c l x r)).Ordered cmp)
+    (hb : (path.fill (node c l x r)).Balanced black n) :
     (eraseAt path (node c l x r)).1.toList = path.withList (l.toList ++ r.toList) ∧
     (eraseAt path (node c l x r)).1.Ordered cmp ∧
     (∃ m, (eraseAt path (node c l x r)).1.Balanced black m) ∧
     (eraseAt path (node c l x r)).2 ≤ 3 := by
-  have hfill : t = path.fill (node c l x r) := by
-    have := Path.zoom_fill (path := .root) hz; simpa [Path.fill] using this
-  have htl : t.toList = path.withList (l.toList ++ x :: r.toList) := by
-    rw [hfill, Path.fill_toList]; simp
-  obtain ⟨c', h', hnode, hpath⟩ := hb.zoom (path := .root) .root hz
+  have htl : (path.fill (node c l x r)).toList = path.withList (l.toList ++ x :: r.toList) := by
+    rw [Path.fill_toList]; simp
+  obtain ⟨c', h', hnode, hpath⟩ := balanced_of_fill hb
   -- The list claim, from which order follows: the result's list is `t`'s with `x` removed.
   have hlist := eraseAt_toList path c l x r
-  refine ⟨htl, hlist, ?_, ?_, ?_⟩
+  refine ⟨hlist, ?_, ?_, ?_⟩
   · -- Order: a sublist of a sorted list is sorted.
     rw [ordered_iff, hlist]
     have hs := ordered_iff.1 ho
@@ -1331,6 +1355,75 @@ theorem eraseAt_spec {t : RBNode α} {n : Nat} {c : RBColor} {l r : RBNode α}
         · exact delFix_rotations _ _
       · simp
 
+/-- **Oris's erase is correct.** On an ordered, valid red-black tree with a black root, erasing the
+element the descent finds (`zoom` returns its subtree `node c l x r` and the path to it) removes
+exactly that element, keeps every other element in order, and leaves a valid red-black tree with
+a black root, after at most three rotations. -/
+theorem eraseAt_spec {t : RBNode α} {n : Nat} {c : RBColor} {l r : RBNode α}
+    {x : α} {path : Path α}
+    (ho : t.Ordered cmp) (hb : t.Balanced black n) (hz : zoom cut t = (node c l x r, path)) :
+    t.toList = path.withList (l.toList ++ x :: r.toList) ∧
+    (eraseAt path (node c l x r)).1.toList = path.withList (l.toList ++ r.toList) ∧
+    (eraseAt path (node c l x r)).1.Ordered cmp ∧
+    (∃ m, (eraseAt path (node c l x r)).1.Balanced black m) ∧
+    (eraseAt path (node c l x r)).2 ≤ 3 := by
+  have hfill : t = path.fill (node c l x r) := by
+    have := Path.zoom_fill (path := .root) hz; simpa [Path.fill] using this
+  subst hfill
+  refine ⟨?_, eraseAt_spec_fill ho hb⟩
+  rw [Path.fill_toList]; simp
+
+/-- **Two elements out of order make no ordered tree**: for a transitive comparison, a tree whose
+list starts `a, b` with `b` below `a` (`cmp b a = .lt`) is not ordered. The refutation step of the
+`_needs_ordered` theorems. -/
+theorem not_ordered_of_toList {cmp : α → α → Ordering} [inst : Std.TransCmp cmp]
+    {t : RBNode α} {a b : α} {rest : List α} (hl : t.toList = a :: b :: rest)
+    (hab : cmp b a = .lt) : ¬ t.Ordered cmp := fun ho => by
+  rw [ordered_iff, hl] at ho
+  have e := cmpLT_iff.1 (List.rel_of_pairwise_cons ho (List.mem_cons_self ..))
+  rw [Std.OrientedCmp.eq_swap (cmp := cmp), hab] at e
+  cases e
+
+/-- **`eraseAt_spec_fill` needs the tree ordered**: erasing the red leaf 4 of the valid, unordered
+tree `((· 3R ·) 2B (· 4R ·))` leaves 3 before 2, so the result is not ordered. -/
+theorem eraseAt_spec_fill_needs_ordered :
+    ∃ (n : Nat) (c : RBColor) (l r : RBNode Nat) (x : Nat) (path : Path Nat),
+      ¬ (path.fill (node c l x r)).Ordered compare ∧
+      (path.fill (node c l x r)).Balanced black n ∧
+      ¬ ((eraseAt path (node c l x r)).1.toList = path.withList (l.toList ++ r.toList) ∧
+        (eraseAt path (node c l x r)).1.Ordered compare ∧
+        (∃ m, (eraseAt path (node c l x r)).1.Balanced black m) ∧
+        (eraseAt path (node c l x r)).2 ≤ 3) := by
+  refine ⟨1, red, nil, nil, 4, .right black (node red nil 3 nil) 2 .root, ?_,
+    .black (.red .nil .nil) (.red .nil .nil), ?_⟩
+  · exact not_ordered_of_toList (a := 3) (b := 2) (rest := [4]) (by decide) (by decide)
+  · rintro ⟨-, hord, -, -⟩
+    exact not_ordered_of_toList (a := 3) (b := 2) (rest := []) (by decide) (by decide) hord
+
+/-- **`eraseAt_spec_fill` needs the tree valid**: erasing the red leaf 3 of the ordered tree
+`((· 1B ·) 2B (· 3R ·))`, whose root's subtrees differ in black height, leaves
+`((· 1B ·) 2B ·)`, no more valid. -/
+theorem eraseAt_spec_fill_needs_balanced :
+    ∃ (c : RBColor) (l r : RBNode Nat) (x : Nat) (path : Path Nat),
+      (path.fill (node c l x r)).Ordered compare ∧
+      (∀ n, ¬ (path.fill (node c l x r)).Balanced black n) ∧
+      ¬ ((eraseAt path (node c l x r)).1.toList = path.withList (l.toList ++ r.toList) ∧
+        (eraseAt path (node c l x r)).1.Ordered compare ∧
+        (∃ m, (eraseAt path (node c l x r)).1.Balanced black m) ∧
+        (eraseAt path (node c l x r)).2 ≤ 3) := by
+  refine ⟨red, nil, nil, 3, .right black (node black nil 1 nil) 2 .root, ?_, ?_, ?_⟩
+  · rw [ordered_iff]
+    decide
+  · intro _ hb
+    cases hb with
+    | black hl hr =>
+      cases hl with
+      | black hll hlr => cases hll; cases hlr; cases hr with | red hrl _ => cases hrl
+  · rintro ⟨-, -, ⟨_, hb⟩, -⟩
+    change (node black (node black nil 1 nil) 2 nil).Balanced black _ at hb
+    cases hb with
+    | black hl hr => cases hr; cases hl
+
 /-- True when `eraseAt` never reaches `delFix`'s departure (a `nil` sibling; `DelFixClean`):
 wherever it calls `delFix`, from the hole that a black spliced node leaves, `DelFixClean` holds
 there. By the same cases as `eraseAt`; true where it calls no `delFix`. The heap layer's theorem
@@ -1346,6 +1439,44 @@ def EraseAtClean (path : Path α) : RBNode α → Prop
       cm = black →
         DelFixClean (leftmost (node cr rl rv rr) (.right c (node cl ll lv lr) m path)).2 mr
     | nil => True
+
+/-- **On a valid tree, `eraseAt` never reaches `delFix`'s departure**: `EraseAtClean` holds at
+any node of a valid red-black tree with a black root (ordered or not), from
+`delFixClean_of_balanced` at the hole each of `eraseAt`'s cases hands `delFix`. -/
+theorem eraseAtClean_of_balanced {n : Nat} {c : RBColor} {l r : RBNode α} {x : α}
+    {path : Path α} (hb : (path.fill (node c l x r)).Balanced black n) :
+    EraseAtClean path (node c l x r) := by
+  obtain ⟨c', h', hnode, hpath⟩ := balanced_of_fill hb
+  cases r with
+  | nil =>
+    simp only [EraseAtClean]
+    rintro rfl
+    cases hnode with
+    | black hl hr => cases hr; exact delFixClean_of_balanced hpath (.balanced hl)
+  | node cr rl rv rr =>
+    cases l with
+    | nil =>
+      simp only [EraseAtClean]
+      rintro rfl
+      cases hnode with
+      | black hl hr => cases hl; exact delFixClean_of_balanced hpath (.balanced hr)
+    | node cl ll lv lr =>
+      simp only [EraseAtClean]
+      obtain ⟨cm, m, mr, hlm⟩ := leftmost_node (c := cr) (l := rl) (v := rv) (r := rr) .root
+      rw [hlm]
+      simp only
+      rintro rfl
+      have hlm' := leftmost_fst (node cr rl rv rr) (.right c (node cl ll lv lr) m path) .root
+      rw [hlm] at hlm'
+      obtain ⟨cR, hR, hRt, hRp⟩ : ∃ cR hR, (node cr rl rv rr).Balanced cR hR ∧
+          (Path.right c (node cl ll lv lr) m path).Balanced black n cR hR := by
+        cases hnode with
+        | red hl hr => exact ⟨_, _, hr, .redR hl hpath⟩
+        | black hl hr => exact ⟨_, _, hr, .blackR hl hpath⟩
+      obtain ⟨c'', n'', hmin, hp'⟩ := leftmost_balanced hRt hRp
+      rw [hlm'] at hmin
+      cases hmin with
+      | black hl hr => cases hl; exact delFixClean_of_balanced hp' (.balanced hr)
 
 /-- `IntrusiveMultiRbTree::erase_counted`, on the tree of keys, for an element with no equal-key
 duplicates (`Node`). The Rust is handed the node itself; here it is found by key (`zoom`, the same
@@ -1600,6 +1731,27 @@ theorem fill_graft (q p : Path α) (u : RBNode α) : (graft q p).fill u = p.fill
   | root => simp only [graft, Path.fill]
   | left c q y b ih => exact ih (node c u y b)
   | right c b y q ih => exact ih (node c b y u)
+
+/-- Grafting onto the root changes nothing. -/
+theorem graft_root (q : Path α) : graft q .root = q := by
+  induction q with
+  | root => rfl
+  | left c q y b ih => simp only [graft, ih]
+  | right c b y q ih => simp only [graft, ih]
+
+/-- **Every element has a location**: an element of a tree is the root of one of its subtrees,
+`node c l x r`, at some path. -/
+theorem exists_fill_of_mem {x : α} :
+    ∀ {t : RBNode α}, x ∈ t.toList → ∃ c l r, ∃ path : Path α, t = path.fill (node c l x r)
+  | nil, hx => absurd hx (by simp)
+  | node c a y b, hx => by
+    simp only [toList_node, List.mem_append, List.mem_cons] at hx
+    rcases hx with ha | rfl | hb
+    · obtain ⟨c', l', r', p, rfl⟩ := exists_fill_of_mem ha
+      exact ⟨c', l', r', graft p (.left c .root y b), by rw [fill_graft]; rfl⟩
+    · exact ⟨c, a, b, .root, rfl⟩
+    · obtain ⟨c', l', r', p, rfl⟩ := exists_fill_of_mem hb
+      exact ⟨c', l', r', graft p (.right c a y .root), by rw [fill_graft]; rfl⟩
 
 /-- Grafting is associative: `leftmost_snd_graft`'s induction grafts one step at a time. -/
 theorem graft_assoc (q r p : Path α) : graft (graft q r) p = graft q (graft r p) := by

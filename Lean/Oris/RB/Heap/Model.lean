@@ -39,7 +39,9 @@ in the other modules of `Oris/RB/Heap/` (overview: `Oris/RB/Heap.lean`).
   loops, the tree's depth plus one for `insert_counted` on a tree with a black root
   (`insertCounted_refines`), and its depth for `erase_counted`'s `Node` branch, given a black
   root and `EraseAtClean` (`eraseCounted_refines`); its `Link` and `Promote` branches run no loop,
-  so any fuel (`eraseCounted_link`, `eraseCounted_promote`). Each loop's doc repeats this.
+  so any fuel (`eraseCounted_link`, `eraseCounted_promote`). From an ordered, valid tree, the same
+  bounds suffice with no further hypothesis (`insertCounted_spec`, `eraseCounted_spec`). Each
+  loop's doc repeats this.
 - `erase_fixup`'s root comes in two readings: `eraseFixup` reads it once on entry, as the Rust
   does, and `eraseFixupHpha` re-reads it, as `Cpp/hpha.cpp` does (reading it before testing
   `cur`'s colour, where HPHA's `&&` short-circuits: a read, so no field changes). They return
@@ -426,17 +428,16 @@ def successorDescent (h : Heap) (head : Addr) : Nat → Addr → Addr → Option
     if replLeft != head then successorDescent h head fuel replLeft (childAt h replLeft .left)
     else some repl
 
-/-- `rbtree.rs` `IntrusiveMultiRbTree::erase_counted`, with `erase_fixup`'s root read as `reread`
-chooses (see `eraseFixupLoop`). A chained, non-attached node is unlinked (`Link`); a chained,
+/-- `rbtree.rs` `IntrusiveMultiRbTree::erase_counted`, calling `erase_fixup` as the Rust does (its
+root read once: `eraseFixup`). A chained, non-attached node is unlinked (`Link`); a chained,
 attached one hands its tree position to its chain successor (`Promote`); otherwise the node, or its
 in-order successor if it has two children, is spliced out, the successor takes the node's place, and
 the tree is rebalanced if the spliced node was black (`Node`). The fuel is this file's one departure
 from the Rust (see the module doc): `none` when it runs out, which fuel at least the tree's depth
 rules out in the `Node` branch, given a located node, a black root and `EraseAtClean`
-(`eraseCounted_refines`, for the Rust's reading). Not modelled: `head_ptr`'s lazy-initialization
-test, and the `debug_assert!`s on `repl != head` and `is_attached(repl)`. -/
-def eraseCountedWith (reread : Bool) (fuel : Nat) (h : Heap) (head node : Addr) :
-    Option (Heap × EraseKind × Nat) :=
+(`eraseCounted_refines`). Not modelled: `head_ptr`'s lazy-initialization test, and the
+`debug_assert!`s on `repl != head` and `is_attached(repl)`. -/
+def eraseCounted (fuel : Nat) (h : Heap) (head node : Addr) : Option (Heap × EraseKind × Nat) :=
   if chained h node then
     if !isAttached h node then some (unlinkFromChain h node, .link, 0)
     else
@@ -460,18 +461,8 @@ def eraseCountedWith (reread : Bool) (fuel : Nat) (h : Heap) (head node : Addr) 
       let h := if repl != node then switchWith h repl node else h
       if replRed then some (h, .node, 0)
       else
-        (eraseFixupWith reread fuel h head replChild).map fun (h, rotations) =>
+        (eraseFixup fuel h head replChild).map fun (h, rotations) =>
           (h, .node, rotations)
-
-/-- `rbtree.rs` `IntrusiveMultiRbTree::erase_counted`, reading `erase_fixup`'s root once, as the
-Rust does. -/
-def eraseCounted (fuel : Nat) (h : Heap) (head node : Addr) : Option (Heap × EraseKind × Nat) :=
-  eraseCountedWith false fuel h head node
-
-/-- `erase_counted` with `Cpp/hpha.cpp`'s reading of `erase_fixup`'s root. -/
-def eraseCountedHpha (fuel : Nat) (h : Heap) (head node : Addr) :
-    Option (Heap × EraseKind × Nat) :=
-  eraseCountedWith true fuel h head node
 
 end Heap
 

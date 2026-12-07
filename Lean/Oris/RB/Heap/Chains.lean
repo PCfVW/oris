@@ -425,7 +425,7 @@ theorem eraseCounted_link {fuel : Nat} {h : Heap} {head : Addr} {t : RBNode Addr
     · rw [hxy]
       exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ hn'))
     · exact List.mem_cons_self ..
-  refine ⟨by simp [eraseCounted, eraseCountedWith, hch, hatt], ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+  refine ⟨by simp [eraseCounted, hch, hatt], ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
   · obtain ⟨e₁, e₂, -, -, e₃⟩ := unlinkFromChain_links h m head
     exact hT.frame_links (fun y _ => unlinkFromChain_links h m y) e₁ e₂ e₃
   · intro c hc
@@ -611,7 +611,7 @@ theorem eraseCounted_promote {fuel : Nat} {h : Heap} {head node P : Addr} {S : S
       rw [hprev, ite_eq_right (fun (e : y = m) => hmms (e ▸ hy'))]
     · rw [hnext, ite_eq_left rfl]
     · rw [hprev, ite_eq_left rfl]
-  refine ⟨by simp [eraseCounted, eraseCountedWith, hch, hatt, neighbour, hnm], hT₂,
+  refine ⟨by simp [eraseCounted, hch, hatt, neighbour, hnm], hT₂,
     ⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
   · -- ring
     intro b hb
@@ -1060,10 +1060,7 @@ theorem eraseCounted_promote_needs_headNotNull : ∃ (fuel : Nat) (h : Heap) (he
   · decide
   · decide
   · rintro ⟨e, -⟩
-    have e₁ := congrArg (Option.map fun r => r.2.1) e
-    have hc : (eraseCounted 1 cexHeapNullHead 0 2).map (fun r => r.2.1) = some .link := by
-      decide
-    rw [hc] at e₁
+    have e₁ := eq_of_map_eq_some (f := fun r => r.2.1) (v := .link) e (by decide)
     simp at e₁
 
 
@@ -1103,10 +1100,7 @@ theorem eraseCounted_node_needs_alone : ∃ (fuel : Nat) (h : Heap) (head node P
   · decide
   · simp only [EraseAtClean, DelFixClean, imp_self]
   · rintro ⟨H, e, -⟩
-    have e₁ := congrArg (Option.map fun r => r.2.1) e
-    have hc : (eraseCounted 1 cexHeapGroup 1 2).map (fun r => r.2.1) = some .promote := by
-      decide
-    rw [hc] at e₁
+    have e₁ := eq_of_map_eq_some (f := fun r => r.2.1) (v := .promote) e (by decide)
     simp at e₁
 
 /-- The heap of `eraseCounted_node_needs_eraseAtClean`: the unbalanced tree `((· 3B ·) 2B ·)`
@@ -1138,12 +1132,9 @@ theorem eraseCounted_node_needs_eraseAtClean : ∃ (fuel : Nat) (h : Heap) (head
       (.root (by decide) (by decide) (by decide))
   · simp [EraseAtClean, DelFixClean, red?]
   · rintro ⟨H, e, hT, -⟩
-    have e₁ := congrArg (Option.map fun r => (r.1 1).red) e
-    have hc : (eraseCounted 3 cexHeapGroupsUnclean 1 3).map (fun r => (r.1 1).red) =
-        some true := by decide
-    rw [hc] at e₁
-    have hr : (H 1).red = true := by simpa using e₁.symm
-    have := hT.2.2
+    have hr : (H 1).red = true :=
+      eq_of_map_eq_some (f := fun r => (r.1 1).red) e (by decide)
+    obtain ⟨-, -, this⟩ := hT
     rw [hr] at this
     cases this
 
@@ -1199,12 +1190,10 @@ theorem eraseCounted_node_needs_blackRoot : ∃ (fuel : Nat) (h : Heap) (head no
     simp only [cexPathGroupsRedRoot, DelFixClean, red?_black, Bool.false_eq_true, ne_eq,
       reduceCtorEq, not_false_eq_true, hs, true_and, false_or, false_implies]
   · rintro ⟨H, e, hT, -⟩
-    have e₁ := congrArg (Option.map fun r => (r.1 (r.1 1).left).red) e
-    have hc : (eraseCounted 4 cexHeapGroupsRedRoot 1 6).map (fun r => (r.1 (r.1 1).left).red) =
-        some true := by decide
-    rw [hc] at e₁
-    have hroot : red H (H 1).left = true := by simpa [red] using e₁.symm
-    rw [Rep.red_eq hT.1 hT.2.2] at hroot
+    have hroot : red H (H 1).left = true :=
+      eq_of_map_eq_some (f := fun r => (r.1 (r.1 1).left).red) e (by decide)
+    obtain ⟨hrep, -, hblack⟩ := hT
+    rw [Rep.red_eq hrep hblack] at hroot
     simp only [eraseAt, cexPathGroupsRedRoot, delFix_left_black_some rfl hs, hr₀] at hroot
     cases hroot
 
@@ -1244,12 +1233,9 @@ theorem insertCounted_groups_needs_blackRoot :
     · exact absurd hs (by decide)
     · exact List.not_mem_nil hs
   · rintro ⟨H, _, e, hT, -⟩
-    have e₁ := congrArg (Option.map fun r => (r.1 1).left) e
-    have hc : (insertCounted compare id 3 cexHeapGroupsInsRedRoot 1 3).map
-        (fun r => (r.1 1).left) = some 1 := by decide
-    rw [hc] at e₁
-    have hl : (H 1).left = 1 := by simpa using e₁.symm
-    have hr := hT.1
+    have hl : (H 1).left = 1 :=
+      eq_of_map_eq_some (f := fun r => (r.1 1).left) e (by decide)
+    obtain ⟨hr, -, -⟩ := hT
     rw [hl] at hr
     have hm : 3 ∈ (insert (fun a b => compare (id a) (id b)) (.node .red .nil 2 .nil) 3).1.toList :=
       by decide

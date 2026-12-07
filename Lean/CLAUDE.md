@@ -35,9 +35,8 @@ Run from `Lean/`, in bash (on Windows, Git Bash; elan installs the pinned toolch
      | grep '^XC' | lake exe xcheck
    ```
 
-   It must report `20000 operations compared, 0 mismatches (zipper model 0, heap model 0)` and
-   `0 of 9935 erases differ` for `erase_fixup`'s two root readings, list a non-zero count for
-   every coverage item, and exit 0 (about 15 seconds after building).
+   It must report `20000 operations compared, 0 mismatches (zipper model 0, heap model 0)`, list
+   a non-zero count for every coverage item, and exit 0 (about 15 seconds after building).
 5. Update `../CHANGELOG.md` — a bullet under `[Unreleased]` for any new or changed theorem a
    reader would cite.
 
