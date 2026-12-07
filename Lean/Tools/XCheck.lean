@@ -23,9 +23,7 @@ same operations, from an empty tree, through two models, and compares every line
   on a heap where null is `0`, the sentinel is at address `1` and the node of id `i` at `i + 2`: it
   must reproduce the whole line, so also every node's tagged `parent` word (pointer and side bit)
   and its equal-key chain in both directions, and the sentinel's `parent` word and colour, right
-  child link and neighbour links. On every erase it also runs `eraseCountedHpha`, which re-reads
-  `erase_fixup`'s root as HPHA does, and requires the same rotation count and the same heap, every
-  field of every address the erase could reach, as the Rust's reading.
+  child link and neighbour links.
 
 The run fails (exit 1) on any mismatch, on a line it cannot parse or replay, on a missing,
 misplaced or inconsistent `XC-END` line (so a truncated trace fails), and when the trace does not
@@ -133,9 +131,6 @@ def headInfo (h : Heap) : String :=
     | .right => "R"
   s!"{ref n.parent} {side}{if n.red then "R" else "B"} {ref n.right} {ref n.prev} {ref n.next}"
 
-/-- Two heaps agree on every field of the given addresses. -/
-def sameOn (h₁ h₂ : Heap) (as : Array Addr) : Bool := as.all fun a => h₁ a == h₂ a
-
 /-- The replay's state. -/
 structure State where
   /-- The zipper model's tree of keys. -/
@@ -156,8 +151,6 @@ structure Outcome where
   zipper : String
   /-- The heap model's whole line. -/
   heap : String
-  /-- Whether `erase_fixup`'s two root readings gave the same rotations and the same heap. -/
-  rootsAgree : Bool
   /-- Whether a fix-up rotated at the root: a `Node` erase of a node other than the root that
   changed the root's address (erasing the root itself changes it through `substitute_with` or
   `switch_with`, with or without a rotation, so it does not count). -/
@@ -196,14 +189,13 @@ def replay (s : State) (op : String) (id : Nat) (key : Int) (kind : String) : Op
       pure (t', s!"{rot} {eraseLetter k} {shape t'}")
   -- The heap model.
   let reach := s.live.push headAddr |>.push a
-  let (h', letter, rot, rootsAgree) ←
+  let (h', letter, rot) ←
     if isInsert then
       let (h', k, rot) ← insertCounted compare keyOf fuel h headAddr a
-      pure (h', insertLetter k, rot, true)
+      pure (h', insertLetter k, rot)
     else
-      let (h₁, k, r₁) ← eraseCounted fuel h headAddr a
-      let (h₂, _, r₂) ← eraseCountedHpha fuel h headAddr a
-      pure (h₁, eraseLetter k, r₁, r₁ == r₂ && sameOn h₁ h₂ reach)
+      let (h', k, rot) ← eraseCounted fuel h headAddr a
+      pure (h', eraseLetter k, rot)
   let heap := s!"XC {op} {id} {key} {rot} {letter} {tree h' (fun x => toString (keyOf x))} | \
     {tree h' (heapNode h')} | {headInfo h'}"
   let rootRotated := !isInsert && letter == "N" && a != rootBefore &&
@@ -213,7 +205,7 @@ def replay (s : State) (op : String) (id : Nat) (key : Int) (kind : String) : Op
   let table := updates.foldl (fun tb (x, r) => tb.set! x r) table0
   let live := if isInsert then s.live.push a else s.live.filter (· != a)
   let counts := s.counts.insert key (if isInsert then count + 1 else count - 1)
-  return { state := { t := t', counts, table, keys, live }, zipper, heap, rootsAgree, rootRotated }
+  return { state := { t := t', counts, table, keys, live }, zipper, heap, rootRotated }
 
 end Oris.XCheck
 
@@ -226,7 +218,6 @@ def main : IO UInt32 := do
   let mut zipperBad := 0
   let mut heapBad := 0
   let mut erases := 0
-  let mut rootDiffer := 0
   let mut endLine : Option (Nat × Nat) := none
   let mut afterEnd := false
   -- Coverage: kinds, rotation counts, emptied trees, root changes.
@@ -263,23 +254,20 @@ def main : IO UInt32 := do
       s := o.state
       let rustZipper := " ".intercalate (ws.drop 4)
       if op == "E" then erases := erases + 1
-      if !o.rootsAgree then rootDiffer := rootDiffer + 1
       let zipperOk := o.zipper == rustZipper
       let heapOk := o.heap == line
       if !zipperOk then zipperBad := zipperBad + 1
       if !heapOk then heapBad := heapBad + 1
-      if !zipperOk || !heapOk || !o.rootsAgree then
+      if !zipperOk || !heapOk then
         bad := bad + 1
         report bad
           s!"MISMATCH at line {lines}:\n rust:   {line}\n zipper: {o.zipper}\n heap:   {o.heap}"
-        if !o.rootsAgree then report bad " erase_fixup's two root readings disagree"
       seen := note seen s!"{op}{kind}"
       seen := note seen s!"{op} rot {(ws[4]?).getD "?"}"
       if op == "E" && s.live.isEmpty then seen := note seen "emptied"
       if o.rootRotated then seen := note seen "root rotated"
   IO.println s!"{lines} operations compared, {bad} mismatches \
     (zipper model {zipperBad}, heap model {heapBad})"
-  IO.println s!"erase_fixup's root, read once or re-read: {rootDiffer} of {erases} erases differ"
   let required := ["IN", "IC", "EN", "EL", "EP", "I rot 0", "I rot 1", "I rot 2", "E rot 0",
     "E rot 1", "E rot 2", "E rot 3", "emptied", "root rotated"]
   IO.println s!"coverage: {", ".intercalate (required.map fun k => s!"{k} {seen.getD k 0}")}"

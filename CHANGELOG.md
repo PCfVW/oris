@@ -12,6 +12,27 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the transfer theorems** (step 4c, the last step of the heap layer,
+  `Lean/docs/heap-layer.md` §4 theorem 7; `Lean/Oris/RB/Heap/Spec.lean`). `insertCounted_spec`
+  and `eraseCounted_spec`: `insert_spec` and `eraseAt_spec` for `rbtree.rs`'s pointer code. On a
+  heap representing an ordered, valid red-black tree with a black root, `insert_counted` leaves
+  the tree unchanged with no rotation (`Chain`) or returns a heap representing an ordered, valid
+  tree with a black root holding the library `RBNode.insert`'s elements in order, after at most
+  two rotations (`Node`); `erase_counted`'s `Node` branch, at a located node that is not chained,
+  returns one holding the old elements but the node, in order, after at most three rotations.
+  `eraseCounted_promote_spec`: its `Promote` branch, given groups that keep the keys, returns
+  one with the member in the node's place, ordered and valid with the same black height, with no
+  rotation; with `eraseCounted_link` (the tree unchanged), every branch keeps the tree ordered and
+  valid, under each theorem's hypotheses, and `Tree.located_of_mem` locates any attached node, as
+  the erase theorems take it. Each hypothesis about the starting state is needed: `insertCounted_spec_needs_ordered`,
+  `_needs_balanced`, `eraseCounted_spec_needs_ordered`, `_needs_balanced`, `_needs_notChained`,
+  `eraseCounted_promote_spec_needs_keyed`, `_needs_headNotNull`, `_needs_ordered` and
+  `_needs_balanced`. New in `Fixup.lean`: `eraseAt_spec_fill` (`eraseAt_spec` at a node's
+  location, from which `eraseAt_spec` now follows; `eraseAt_spec_fill_needs_ordered`,
+  `_needs_balanced`), `balanced_of_fill` (the converse of the library's `Path.Balanced.fill`),
+  `eraseAtClean_of_balanced`, `red?_of_balanced`, `exists_fill_of_mem`, `graft_root` and
+  `not_ordered_of_toList`; in `Counted.lean`, `eq_of_map_eq_some`, the refutation step of the
+  `_needs_` theorems that read the computed heap, now shared by them.
 - **Lean: the equal-key chains** (step 4b of the heap layer, `Lean/docs/heap-layer.md` §4
   theorem 6; `Lean/Oris/RB/Heap/Chains.lean` and `Footprint.lean`). `Groups h head t g`: each
   attached node heads a ring, on `next` and back on `prev`, through the other members of its
@@ -89,6 +110,12 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Changed
 
+- **Lean: the cross-check no longer compares `erase_fixup`'s two root readings** (the heap
+  layer's decision 8). `eraseCounted_spec` covers `erase_counted`'s call to `erase_fixup` from an
+  ordered, valid tree, so the model's `eraseCounted` calls `eraseFixup` as the Rust calls `erase_fixup`;
+  `eraseCountedHpha` is gone and `eraseCountedWith`, without its `reread` parameter, is
+  `eraseCounted` (`eraseFixupHpha`, which steps 3c and 3d are about, stays), and `lake exe
+  xcheck` no longer prints the line `erase_fixup's root, read once or re-read: … erases differ`.
 - **Lean: conventions for finishing a step, and for hypotheses and evidence**
   (`Lean/CONVENTIONS.md`). A step of a design note's plan is finished in its own pull request with
   every place that records what is proven (§ *Finishing a step*, a checklist). A headline

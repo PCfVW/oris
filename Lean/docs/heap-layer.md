@@ -1,8 +1,8 @@
 # Design note — the heap layer (`Oris/RB/Heap.lean` and `Oris/RB/Heap/`)
 
-*Status: agreed, 2026-11-14. Steps 1, 1b, 2, 3a, 3b, 3c, 3d, 4a and 4b are done (§5; 3a and 3b
-on 2026-11-21, 3c on 2026-11-22, 3d on 2026-12-06, 4a and 4b on 2026-12-07); step 4c is not yet
-written. Decisions taken are recorded in §7.*
+*Status: agreed, 2026-11-14. Every step is done (§5; 1, 1b and 2 by 2026-11-15, 3a and 3b on
+2026-11-21, 3c on 2026-11-22, 3d on 2026-12-06, 4a, 4b and 4c on 2026-12-07). Decisions taken are
+recorded in §7.*
 
 *Numbering.* "Step N" (with its parts 1b, 3a–3d and 4a–4c) is always a row of §5's plan; "§4,
 theorem N" is an item of §4's list of theorems. Step 3a is theorem 2, 3b theorem 3, 3c theorem 4,
@@ -11,8 +11,10 @@ theorem N" is an item of §4's list of theorems. Step 3a is theorem 2, 3b theore
 `Oris/RB/Fixup.lean` proves `rbtree.rs`'s red-black algorithm correct **on zippers**: a node
 together with its chain of parents is a `(subtree, path)` pair, and the fix-ups are functions on
 that pair. What it does not prove is that the Rust's pointer code performs those zipper steps.
-Today that correspondence rests on the transcription being reviewable and on the 20,000-operation
-cross-check. The heap layer replaces both with a theorem.
+Before this layer, that correspondence rested on the transcription being reviewable and on the
+20,000-operation cross-check. The heap layer proves it, against a model heap on which the Rust's
+pointer code runs write by write (`Heap/Model.lean`); that model's own faithfulness to the Rust
+is what review and the cross-check now check (step 1b).
 
 It also settles the one open question the first stage left: the ports' `erase_fixup` reads the
 root once, where HPHA re-reads it (`ROADMAP.md`, § Machine-checked proofs). Step 3d settled it:
@@ -217,7 +219,7 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
    nil-sibling departure, and proves it from the invariant of `delFix_balanced_aux` (reusing
    `hpha_sibling_not_sentinel_*` and `hpha_sibling_after_case1_not_sentinel_*`). The heap theorem
    takes `DelFixClean path x` as a hypothesis, which keeps black heights out of the heap layer, and
-   step 4c's transfer theorems supply it from `Path.Balanced`.
+   step 4c's transfer theorems supply it from `Path.Balanced` (`eraseAtClean_of_balanced`).
 
    **As built** (`Oris/RB/Heap/EraseFixup.lean`, 2026-11-22): `eraseFixupLoop_refines` and
    `eraseFixupHpha_refines`, for HPHA's reading (the root re-read: the zipper's "path empty"
@@ -253,7 +255,7 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
    `makeBlack_eq_self`, and `eraseFixupLoop_zero`; step 3c's `finish_left` and `_right` now come
    from `finish_left_located` and `_right_located`, which also name the located subtree that the
    finish leaves.
-6. [steps 4a ✅, 4b ✅] **`insert_counted` and `erase_counted`, whole.** The descent loops perform
+6. ✅ [steps 4a, 4b] **`insert_counted` and `erase_counted`, whole.** The descent loops perform
    their zipper descents: `zoom` for `insert_counted`'s, `leftmost` for `erase_counted`'s descent
    to the in-order successor. The `Node` branches then perform `Oris.RB.insert` and `eraseAt` at
    the erased node's location (`erase_counted` is handed the node, where `Oris.RB.erase` first
@@ -335,11 +337,38 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
      carries the groups across. Each hypothesis about the starting state is needed
      (`eraseCounted_promote_needs_headNotNull`, `eraseCounted_node_needs_alone`,
      `_needs_eraseAtClean`, `_needs_blackRoot`, `insertCounted_groups_needs_blackRoot`).
-7. [step 4c] **The transfer theorems.** `insert_spec` and `eraseAt_spec` restated for the heap
+7. ✅ [step 4c] **The transfer theorems.** `insert_spec` and `eraseAt_spec` restated for the heap
    operations (`eraseAt_spec`, not `erase_spec`: the pointer code has no lookup by key), so that
    "valid, ordered, the right elements, at most two or three rotations" becomes a statement about
    `rbtree.rs`'s pointer code itself. They derive step 4a's hypotheses (the black root, and
    `EraseAtClean` through `delFixClean_of_balanced`) from a valid tree.
+
+   **As built** (`Oris/RB/Heap/Spec.lean`, 2026-12-07): `insertCounted_spec` (on a heap representing
+   an ordered, valid tree with a black root: in the `Chain` branch the tree is unchanged, with no
+   rotation, and holds an element whose key compares equal to the node's; in the `Node` branch it
+   holds the library's `RBNode.insert`'s elements, in order, ordered and valid, after at most two
+   rotations) and `eraseCounted_spec` (the `Node` branch at a located node that is not chained: the
+   tree holds the old one's elements but the node, in order, ordered and valid, after at most three
+   rotations). `erase_counted` is handed the node, so the zipper specification it rests on is stated
+   at a node's location: `eraseAt_spec_fill`, from which `eraseAt_spec` now follows (it needs the
+   tree ordered and valid: `eraseAt_spec_fill_needs_ordered`, `_needs_balanced`); its proof uses
+   `balanced_of_fill`, the converse of the library's `Path.Balanced.fill`. The derived hypotheses
+   are `red?_of_balanced` (the black root) and `eraseAtClean_of_balanced` (`EraseAtClean`), in
+   `Fixup.lean`, which discharge step 4b's theorems' hypotheses too. The fresh-eyes review of the
+   step found that nothing carried order and validity across a `Promote`, so the next call could not
+   use the transfer theorems: `eraseCounted_promote_spec` closes it (given groups that keep the
+   keys, the member's tree is ordered and valid with the same black height, with no rotation). With
+   `eraseCounted_link` (the tree unchanged), every branch keeps the tree ordered and valid, under
+   each theorem's hypotheses. The second review found that the erase theorems take a located node
+   while the operations return a tree: `Tree.located_of_mem` locates any attached node (through
+   `exists_fill_of_mem` and `Located.down_graft`). Each hypothesis about the starting state is
+   needed (`insertCounted_spec_needs_ordered`, `_needs_balanced`; `eraseCounted_spec_needs_ordered`,
+   `_needs_balanced`, `_needs_notChained`; `eraseCounted_promote_spec_needs_keyed`,
+   `_needs_headNotNull`, `_needs_ordered`, `_needs_balanced`). The cross-check's comparison of the
+   two root readings is retired (§7, decision 8). Of the frame lemmas used by no proof after step 3c
+   (`Lean/docs/audits/2026-11-21-fresh-eyes/`), `switchWith_frame` is now used
+   (`eraseCounted_promote`, `Footprint.switchWith`); the other three stay, as the record-level
+   statements theorem 1's "As built" cites.
 
 ## 5. Plan and checkpoints
 
@@ -347,7 +376,7 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
 |---|---|---|
 | 0 | This note, agreed | Decisions in §2 accepted or changed |
 | 1 ✅ | `Heap.lean`: `NodeRec`, the primitives, executable transcriptions of `rotate`, `attach_to`, `substitute_with`, `switch_with`, both fix-ups (in two variants: cached root and re-read root), and both counted operations | Each definition's doc names its Rust function, and its writes follow the Rust's order |
-| 1b ✅ | Extend `lake exe xcheck` to replay the trace through the heap model too, comparing with the Rust's shapes and with the zipper model, and running both root variants. Time the replay | 20,000 operations, 0 mismatches, before any proof is attempted. This also tests the cached-root expectation at heap level, for free |
+| 1b ✅ | Extend `lake exe xcheck` to replay the trace through the heap model too, comparing with the Rust's shapes and with the zipper model, and running both root variants (the root-variant comparison retired at step 4c). Time the replay | 20,000 operations, 0 mismatches, before any proof is attempted. This also tests the cached-root expectation at heap level, for free |
 | 2 ✅ | `Repr`, `ReprPath`, `Repr.nodup`, the frame lemma, `rotateAt_refines` (as built: `Rep`, `RepPath`, `Rep.nodup`, `Rep.frame`, `RepPath.retarget`, `rotateAt_refines_left` and `_right`; §3, §4) | The first refinement theorem; if the encoding is clumsy, it shows here, cheaply |
 | 3a ✅ | §4, theorem 2: `attach_to`, `substitute_with`, `switch_with` (2026-11-21) | Each performs its zipper step |
 | 3b ✅ | §4, theorem 3: `insert_fixup` (2026-11-21) | `insert_fixup` performs `insFix`; the first fuel theorem |
@@ -355,7 +384,7 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
 | 3d ✅ | §4, theorem 5: the cached root (§6) (2026-12-06) | The two root readings agree on a black root |
 | 4a ✅ | §4, theorem 6: the descents and the `Node` branches (2026-12-07) | The descents perform `zoom` and `leftmost`, with their fuel theorems; the `Node` branches perform `Oris.RB.insert` and `eraseAt` |
 | 4b ✅ | §4, theorem 6: the chains, `Groups` (2026-12-07) | The `Link` and `Promote` branches leave the tree of keys unchanged (`Promote`: up to `cmp`, given `Keyed`); the `Chain`, `Link` and `Promote` branches update `Groups`; every branch preserves it |
-| 4c | §4, theorem 7: the transfer theorems | `insert_spec` and `eraseAt_spec` hold for the pointer code; the cross-check's comparison of the two root readings is retired (§7, decision 8); the frame lemmas still used by no proof are reconsidered (`Lean/docs/audits/2026-11-21-fresh-eyes/`) |
+| 4c ✅ | §4, theorem 7: the transfer theorems (2026-12-07) | `insert_spec` and `eraseAt_spec` hold for the pointer code; the cross-check's comparison of the two root readings is retired (§7, decision 8); the frame lemmas still used by no proof are reconsidered (`Lean/docs/audits/2026-11-21-fresh-eyes/`) |
 
 At every step, the build, the audit, the kernel replay and the cross-check stay green
 (`../CLAUDE.md`).
@@ -431,7 +460,7 @@ the others holding, gives inputs on which the two readings return different resu
 - **`DelFixClean`**: 816 of the other 34,884 inputs differ. A smallest one: the tree
   `((· 2R ·) 3B ((· 4B ·) 5B ·))`, the hole left of 4, whose sibling is empty; node 2 ends red in
   the Rust's reading, black in HPHA's, with three rotations in each. On a valid tree `DelFixClean`
-  holds (`delFixClean_of_balanced`), so step 4c supplies it.
+  holds (`delFixClean_of_balanced`), so step 4c supplies it (`eraseAtClean_of_balanced`).
 - **The hole invariant**: 3,525 of 133,837 wrong scratch values differ. A smallest one: the tree
   `(· 2B (· 3B (· 4R ·)))`, the hole left of 2, with the scratch naming the sentinel's right side;
   node 4 ends red in the Rust's reading, black in HPHA's, with two rotations in each.
@@ -453,7 +482,7 @@ the others holding, gives inputs on which the two readings return different resu
    the audit of 2026-11-15 it copies only the addresses an operation can reach (the live nodes,
    the sentinel and the operation's node), and the whole replay, with the richer trace (equal
    keys, drains to empty, every node's `parent` word and chain), takes about 15 seconds. The
-   heap replay stays; its comparison of `erase_fixup`'s two root readings retires at step 4c
+   heap replay stays; its comparison of `erase_fixup`'s two root readings retired at step 4c
    (decision 8).
 3. **The chains' proofs go in `Heap.lean`** (decided 2026-11-14). Since the split of 2026-11-21
    (decision 5), that means a part of `Oris/RB/Heap/`: step 4b's `Heap/Chains.lean`, with the
@@ -486,20 +515,23 @@ the others holding, gives inputs on which the two readings return different resu
    `!chained h node`, a hypothesis in 4a that 4b derives from `Groups`, and the transfer theorems
    need both.
 8. **The cross-check's comparison of the two root readings retires at step 4c** (decided
-   2026-12-06). On every erase, `xcheck` runs `eraseCountedHpha` beside `eraseCounted` and requires
-   the same heap and rotation count (step 1b). Step 3d proves that equality, but under hypotheses
-   (a located subtree, the hole invariant, `DelFixClean`, a black root) that nothing proves at
-   `erase_counted`'s call to `erase_fixup` until step 4c derives them from a valid tree; until
-   then, the comparison is what checks that call. (Since step 4a, `eraseCounted_refines` takes
-   neither the located subtree nor the hole invariant as a hypothesis, its proof establishing both
-   at the call; `DelFixClean`, as `EraseAtClean`, and the black root remain its hypotheses until
-   step 4c.) Step 4c removes it: `eraseCountedHpha`, which
-   only `xcheck` uses, and `eraseCountedWith`'s `reread` parameter go, so that `eraseCounted` calls
-   `eraseFixup` as the Rust calls `erase_fixup`; `eraseFixupHpha`, which steps 3c and 3d are
-   about, stays; and `Lean/CLAUDE.md`'s expected output, the README's account of the cross-check
-   and `Tools/XCheck.lean`'s doc change with it. The run still checks the two readings against
-   each other in one way: the zipper model, which re-reads the root as HPHA does, is compared with
-   the Rust, which reads it once, on every operation (the tree of keys and the rotation count).
+   2026-12-06). On every erase, `xcheck` ran `eraseCountedHpha` beside `eraseCounted` and required
+   the same heap and rotation count (step 1b). Step 3d proves that equality, but under hypotheses (a
+   located subtree, the hole invariant, `DelFixClean`, a black root) that nothing proves at
+   `erase_counted`'s call to `erase_fixup` until step 4c derives them from a valid tree; until then,
+   the comparison was what checked that call. (Since step 4a, `eraseCounted_refines` takes neither
+   the located subtree nor the hole invariant as a hypothesis, its proof establishing both at the
+   call; `DelFixClean`, as `EraseAtClean`, and the black root remain its hypotheses, which step 4c's
+   `eraseCounted_spec` derives from validity.) Step 4c removes it: `eraseCountedHpha`, which only
+   `xcheck` used, and `eraseCountedWith`'s `reread` parameter go, so that `eraseCounted` calls
+   `eraseFixup` as the Rust calls `erase_fixup`; `eraseFixupHpha`, which steps 3c and 3d are about,
+   stays; and `Lean/CLAUDE.md`'s expected output, the README's account of the cross-check and
+   `Tools/XCheck.lean`'s doc change with it. The run still checks the two readings against each
+   other in one way: the zipper model, which re-reads the root as HPHA does, is compared with the
+   Rust, which reads it once, on every operation (the tree of keys and the rotation count). **Done
+   at step 4c** (2026-12-07): `eraseCounted_spec` derives `EraseAtClean` and the black root from
+   validity (`eraseAtClean_of_balanced`, `red?_of_balanced`), and the comparison, `eraseCountedHpha`
+   and `eraseCountedWith` are gone.
 
 ## 8. What stays outside the heap layer
 

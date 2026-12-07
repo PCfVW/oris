@@ -14,3 +14,4 @@ import Oris.RB.Heap.CachedRoot
 import Oris.RB.Heap.Counted
 import Oris.RB.Heap.Footprint
 import Oris.RB.Heap.Chains
+import Oris.RB.Heap.Spec

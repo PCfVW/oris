@@ -46,7 +46,9 @@ word alone: `switchWith_apply`).
 **Each hypothesis is needed**: the black root (`insertCounted_refines_needs_blackRoot`,
 `eraseCounted_refines_needs_blackRoot`), `!chained` (`eraseCounted_refines_needs_notChained`)
 and `EraseAtClean` (`eraseCounted_refines_needs_eraseAtClean`), each by a concrete heap checked
-by the kernel. Step 4c will derive the black root and `EraseAtClean` from a valid tree; step 4b
+by the kernel. Step 4c derives the black root and `EraseAtClean` from a valid tree
+(`Fixup.lean`'s `red?_of_balanced` and `eraseAtClean_of_balanced`, which `Heap/Spec.lean`'s
+transfer theorems use); step 4b
 derives `!chained` from the chains' relation (`Groups.not_chained`, in `eraseCounted_node`).
 -/
 
@@ -278,17 +280,16 @@ theorem eraseCounted_splice_left {fuel : Nat} {h : Heap} {head node P : Addr} {S
   | red =>
     have hred : (h node).red = true := V.red
     refine ⟨substituteWith h node (h node).left, ?_, ?_, f₁⟩
-    · simp [eraseCounted, eraseCountedWith, hch, hR, hred, red, childAt, eraseAt]
+    · simp [eraseCounted, hch, hR, hred, red, childAt, eraseAt]
     · simp only [eraseAt]
       exact hl1.2.fill hl1.1
   | black =>
     have hred : (h node).red = false := V.red
     obtain ⟨H, hH, hT, hF⟩ :=
       eraseFixup_refines_frame hl1 (fun _ => ⟨hpar, hside⟩) (hclean rfl) hroot hf
-    simp only [eraseFixup] at hH
     refine ⟨H, ?_, ?_, f₁.trans (hF.mono fun x hx => fill_toList_subset (fun y hy => by
       rw [RBNode.toList_node]; exact List.mem_append_left _ hy) hx)⟩
-    · simp [eraseCounted, eraseCountedWith, hch, hR, hred, red, childAt, hH, eraseAt]
+    · simp [eraseCounted, hch, hR, hred, red, childAt, hH, eraseAt]
     · simp only [eraseAt]
       exact hT
 
@@ -319,18 +320,17 @@ theorem eraseCounted_splice_right {fuel : Nat} {h : Heap} {head node P : Addr} {
   | red =>
     have hred : (h node).red = true := V.red
     refine ⟨substituteWith h node (h node).right, ?_, ?_, f₁⟩
-    · simp [eraseCounted, eraseCountedWith, hch, hL, hR, hrv, hred, red, childAt, eraseAt]
+    · simp [eraseCounted, hch, hL, hR, hrv, hred, red, childAt, eraseAt]
     · simp only [eraseAt]
       exact hl1.2.fill hl1.1
   | black =>
     have hred : (h node).red = false := V.red
     obtain ⟨H, hH, hT, hF⟩ :=
       eraseFixup_refines_frame hl1 (fun _ => ⟨hpar, hside⟩) (hclean rfl) hroot hf
-    simp only [eraseFixup] at hH
     refine ⟨H, ?_, ?_, f₁.trans (hF.mono fun x hx => fill_toList_subset (fun y hy => by
       rw [RBNode.toList_node]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hy)) hx)⟩
     · rw [hR] at hH
-      simp [eraseCounted, eraseCountedWith, hch, hL, hR, hrv, hred, red, childAt, hH, eraseAt]
+      simp [eraseCounted, hch, hL, hR, hrv, hred, red, childAt, hH, eraseAt]
     · simp only [eraseAt]
       exact hT
 
@@ -516,17 +516,16 @@ theorem eraseCounted_successor {fuel : Nat} {h : Heap} {head node P : Addr} {S :
     have hred : (h m).red = true := hmred
     refine ⟨switchWith (substituteWith h m (h m).right) m node, ?_, ?_, f₂⟩
     · simp only [childAt] at hsd
-      simp [eraseCounted, eraseCountedWith, hch, childAt, hR, hL, hrv, hlv, hsd, red, hred, hmn,
+      simp [eraseCounted, hch, childAt, hR, hL, hrv, hlv, hsd, red, hred, hmn,
         eraseAt, hlm0]
     · simp only [eraseAt, hlm0, hpm]
       exact hl2'.2.fill hl2'.1
   | black =>
     have hred : (h m).red = false := hmred
     obtain ⟨H, hH, hT, hF⟩ := eraseFixup_refines_frame hl2' hhole (hclean rfl) hrc hdepth
-    simp only [eraseFixup] at hH
     refine ⟨H, ?_, ?_, f₂.trans (hF.mono hsub)⟩
     · simp only [childAt] at hsd
-      simp [eraseCounted, eraseCountedWith, hch, childAt, hR, hL, hrv, hlv, hsd, red, hred, hmn,
+      simp [eraseCounted, hch, childAt, hR, hL, hrv, hlv, hsd, red, hred, hmn,
         hH, eraseAt, hlm0, hpm]
     · simp only [eraseAt, hlm0, hpm]
       exact hT
@@ -587,6 +586,14 @@ every other hypothesis, and on which the conclusion fails. Each is checked by th
 (`decide` on the concrete heap), with the sentinel at 1. The other hypotheses say what the input
 is (a tree, a located node, a fresh node) or bound the fuel. -/
 
+/-- **A computed reading refutes a claimed result**: if `x = some y`, and `x.map f` computes to
+`some v`, then `f y = v`. The refutation step of the `_needs_` theorems: `f` reads one word of
+the result (a kind, a colour, a link), and the kernel computes it on the counterexample heap. -/
+theorem eq_of_map_eq_some {β γ : Type} {x : Option β} {y : β} {f : β → γ} {v : γ}
+    (e : x = some y) (hc : x.map f = some v) : f y = v := by
+  rw [e] at hc
+  exact Option.some.inj hc
+
 /-- The heap of `insertCounted_refines_needs_blackRoot`: the tree `(· 2R ·)`, a red root. -/
 private def cexHeapInsRedRoot : Heap := fun a =>
   if a = 1 then { left := 2, right := 1, parent := 1 }
@@ -608,12 +615,9 @@ theorem insertCounted_refines_needs_blackRoot :
     by decide, by decide, by decide, by decide, by decide, ?_⟩
   · exact .node (by decide) (by decide) (by decide) (by decide) (by decide) .nil .nil
   · rintro ⟨H, e, hT⟩
-    have e₁ := congrArg (Option.map fun r => (r.1 1).left) e
-    have hc : (insertCounted compare id 3 cexHeapInsRedRoot 1 3).map (fun r => (r.1 1).left) =
-        some 1 := by decide
-    rw [hc] at e₁
-    have hl : (H 1).left = 1 := by simpa using e₁.symm
-    have hr := hT.1
+    have hl : (H 1).left = 1 :=
+      eq_of_map_eq_some (f := fun r => (r.1 1).left) e (by decide)
+    obtain ⟨hr, -, -⟩ := hT
     rw [hl] at hr
     have hm : 3 ∈ (insert (fun a b => compare (id a) (id b)) (.node .red .nil 2 .nil) 3).1.toList :=
       by decide
@@ -643,10 +647,7 @@ theorem eraseCounted_refines_needs_notChained : ∃ (fuel : Nat) (h : Heap) (hea
   · exact .root (by decide) (by decide) (by decide)
   · simp only [EraseAtClean, DelFixClean, imp_self]
   · rintro ⟨H, e, -⟩
-    have e₁ := congrArg (Option.map fun r => r.2.1) e
-    have hc : (eraseCounted 1 cexHeapChained 1 2).map (fun r => r.2.1) = some .promote := by
-      decide
-    rw [hc] at e₁
+    have e₁ := eq_of_map_eq_some (f := fun r => r.2.1) (v := .promote) e (by decide)
     simp at e₁
 
 /-- The heap of `eraseCounted_refines_needs_eraseAtClean`: the unbalanced tree `((· 3B ·) 2B ·)`. -/
@@ -673,12 +674,9 @@ theorem eraseCounted_refines_needs_eraseAtClean : ∃ (fuel : Nat) (h : Heap) (h
       (.root (by decide) (by decide) (by decide))
   · simp [EraseAtClean, DelFixClean, red?]
   · rintro ⟨H, e, hT⟩
-    have e₁ := congrArg (Option.map fun r => (r.1 1).red) e
-    have hc : (eraseCounted 3 cexHeapUnclean 1 3).map (fun r => (r.1 1).red) = some true := by
-      decide
-    rw [hc] at e₁
-    have hr : (H 1).red = true := by simpa using e₁.symm
-    have := hT.2.2
+    have hr : (H 1).red = true :=
+      eq_of_map_eq_some (f := fun r => (r.1 1).red) e (by decide)
+    obtain ⟨-, -, this⟩ := hT
     rw [hr] at this
     cases this
 
@@ -732,12 +730,10 @@ theorem eraseCounted_refines_needs_blackRoot : ∃ (fuel : Nat) (h : Heap) (head
     simp only [cexPathEraseRedRoot, DelFixClean, red?_black, Bool.false_eq_true, ne_eq,
       reduceCtorEq, not_false_eq_true, hs, true_and, false_or, false_implies]
   · rintro ⟨H, e, hT⟩
-    have e₁ := congrArg (Option.map fun r => (r.1 (r.1 1).left).red) e
-    have hc : (eraseCounted 4 cexHeapEraseRedRoot 1 6).map (fun r => (r.1 (r.1 1).left).red) =
-        some true := by decide
-    rw [hc] at e₁
-    have hroot : red H (H 1).left = true := by simpa [red] using e₁.symm
-    rw [Rep.red_eq hT.1 hT.2.2] at hroot
+    have hroot : red H (H 1).left = true :=
+      eq_of_map_eq_some (f := fun r => (r.1 (r.1 1).left).red) e (by decide)
+    obtain ⟨hrep, -, hblack⟩ := hT
+    rw [Rep.red_eq hrep hblack] at hroot
     simp only [eraseAt, cexPathEraseRedRoot, delFix_left_black_some rfl hs, hr₀] at hroot
     cases hroot
 
