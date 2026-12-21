@@ -12,6 +12,25 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **ERRATA E11, open: an aligned realloc that moves between buckets loses its alignment**
+  (`docs/errata/E11-aligned-bucket-realloc.md`). `realloc_aligned(p, size, alignment)`, for a
+  small size and an alignment from 16 to 256, moves a block that outgrows its slot to the bucket
+  of the size alone, not of the size rounded up to the alignment, and can return a pointer only
+  8-byte aligned (`realloc_aligned(p, 24, 16)` after `alloc_aligned(16, 16)`). Inherited from
+  the 2007 reference, reproduced on it and on both ports; a size that is a multiple of its
+  alignment is not affected in a normal build, so typed Rust allocations (`Vec<T>`, `Box<T>`) are
+  safe there; under the debug allocator, whose guard enters the bucket choice, alignments of 32 or
+  more are affected even then. The fix changes two operations of the trace corpus, so it waits on
+  a decision about the oracle.
+- **Lean: the aligned bucket path** (`Lean/Oris/Arith.lean`). `alignedBucket_spec`,
+  `bucketSlot_aligned` and `alignedBucket_slots_aligned`: every slot `alloc_aligned`'s bucket
+  hands out is aligned, for every small size and alignment, which is also the arithmetic of
+  E11's fix; `plainBucket_misaligned`: E11's defect, every odd slot of the 24-byte bucket at 8
+  modulo 16.
+- **Errata CI** (`.github/workflows/errata-ci.yml`): a comment in `Rust/` or `Zig/` that calls
+  something an HPHA quirk, bug or deviation must cite its erratum, and every erratum cited must
+  be in the register. The six such comments now cite E1, E5 and E11.
+
 - **Lean: the transfer theorems** (step 4c, the last step of the heap layer,
   `Lean/docs/heap-layer.md` §4 theorem 7; `Lean/Oris/RB/Heap/Spec.lean`). `insertCounted_spec`
   and `eraseCounted_spec`: `insert_spec` and `eraseAt_spec` for `rbtree.rs`'s pointer code. On a
@@ -110,6 +129,10 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Changed
 
+- **The errata register moved** from `Cpp/ERRATA.md` to `docs/errata/README.md`, with a new
+  section E (open defects), uniform fields for new entries (status, how it was found, a
+  reproducer, the code comments and Lean theorems that cite it) and one write-up file per entry
+  that needs more than a page. Every reference to it now points there.
 - **Lean: the cross-check no longer compares `erase_fixup`'s two root readings** (the heap
   layer's decision 8). `eraseCounted_spec` covers `erase_counted`'s call to `erase_fixup` from an
   ordered, valid tree, so the model's `eraseCounted` calls `eraseFixup` as the Rust calls `erase_fixup`;
@@ -834,7 +857,7 @@ requires; findings are numbered as in
 
 ### Added
 
-- **[`Cpp/ERRATA.md`](Cpp/ERRATA.md)** — a register of defects found in the HPHA
+- **[`Cpp/ERRATA.md`](docs/errata/README.md)** — a register of defects found in the HPHA
   reference, split by what the ports actually do about each: fixed (E1–E5), deliberately
   preserved (E6–E7), unreachable through the ports' surface (E8), and already fixed by
   the author in a later revision (E9). Every entry carries a **Trace-visible** verdict —

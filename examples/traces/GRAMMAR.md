@@ -120,7 +120,7 @@ A trace that is syntactically valid can still describe a call sequence with no d
 a double free, say, or one of the inputs on which the 2007 reference is itself broken. A
 conformant **reader rejects** a trace that breaks any rule below, before replaying any of it, so a
 replayer never executes undefined behaviour and the C++ oracle never meets an input that
-[`Cpp/ERRATA.md`](../../Cpp/ERRATA.md) records as broken upstream.
+[`docs/errata/README.md`](../../docs/errata/README.md) records as broken upstream.
 
 | # | Rule | Why |
 |---|---|---|
@@ -360,5 +360,5 @@ C++ oracle.
 ## References
 
 - ISO/IEC 14977:1996 — *Information technology — Syntactic metalanguage — Extended BNF.*
-- [`Cpp/ERRATA.md`](../../Cpp/ERRATA.md) — the reference's known defects, entries E1–E10, each with
-  its trace-visibility verdict.
+- [`docs/errata/README.md`](../../docs/errata/README.md) — the reference's known defects,
+  entries E1–E11, each with its trace-visibility verdict.
