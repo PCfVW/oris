@@ -1,9 +1,10 @@
 # E11: an aligned realloc that moves between buckets loses its alignment
 
-**Status:** open. Found 2026-12-21, while writing the design note for the Lean proofs'
-memory-management tier, by checking which callers reach `Tree::realloc_aligned` and what each
-assumes. The 2007 reference and both ports have the bug; the fix is planned, and depends on a
-decision about the trace oracle (see [The fix](#the-fix)).
+**Status:** fixed, in [Unreleased] (v0.4.0). Found 2026-12-21, while writing the design note
+for the Lean proofs' memory-management tier, by checking which callers reach
+`Tree::realloc_aligned` and what each assumes. The 2007 reference has the bug, and both ports
+reproduced it up to v0.3.2. They now move through the aligned bucket, and the trace oracle
+carries the same fix as a patch of its own (see [The fix](#the-fix)).
 
 Register entry:
 [E11](README.md#e11--an-aligned-realloc-that-moves-between-buckets-loses-its-alignment).
@@ -98,17 +99,17 @@ if (is_small_allocation(size) && alignment <= MAX_SMALL_ALLOCATION) {
 is gone. The aligned allocation, `alloc(size_t, size_t)`, picks its bucket by
 `bucket_spacing_function(round_up(size + MEMORY_GUARD_SIZE, alignment))` instead.
 
-Both ports port this branch faithfully:
+Up to v0.3.2, both ports ported this branch faithfully:
 
-- `orisnik`: `Orisnik::realloc_aligned` ([`Rust/src/orisnik.rs`](../../Rust/src/orisnik.rs)) calls
-  `bucket_realloc`, which calls `Buckets::realloc` (`bucket.rs`), which moves with
+- `orisnik`: `Orisnik::realloc_aligned` ([`Rust/src/orisnik.rs`](../../Rust/src/orisnik.rs))
+  called `bucket_realloc`, which called `Buckets::realloc` (`bucket.rs`), which moved with
   `Buckets::alloc`;
 - `orisnitsa`: `Orisnitsa.reallocAligned` ([`Zig/src/orisnitsa.zig`](../../Zig/src/orisnitsa.zig))
-  calls `bucketRealloc`, likewise.
+  called `bucketRealloc`, likewise.
 
-Both carry a comment at that call that cites this entry.
+## Who was affected
 
-## Who is affected
+Every user of HPHA's aligned realloc, and of Oris up to v0.3.2, on the inputs below.
 
 A move happens only when the block grows past its slot. The result is misaligned only when the
 new bucket's element size is not a multiple of `alignment`, and then only in some slots. So:
@@ -141,13 +142,13 @@ old and the new size were multiples of the alignment.
 Move through the aligned bucket: when the request no longer fits the slot, allocate from
 `bucket_spacing_function(round_up(size + guard, alignment))`, as `alloc_aligned` does
 (`bucket_alloc_aligned` / `bucketAllocAligned`), copy, and free. When it still fits, stay in
-place, as today. The current slot is aligned, since the branch checked.
+place, as before. The current slot is aligned, since the branch checked.
 
-The fix is **trace-visible**, so it cannot ship as a port-only change. The trace corpus
+The fix is **trace-visible**, so it could not ship as a port-only change. The trace corpus
 (`examples/traces/`) contains four bucket-to-bucket aligned moves, all with a size that is not a
 multiple of the alignment. For two of them the fix picks a different bucket:
 
-| Record | Operation | Bucket today | Bucket with the fix |
+| Record | Operation | Bucket before the fix | Bucket with the fix |
 |---|---|---|---|
 | `synthetic-mixed.record` | `#2689 realloc_aligned h272 157 64` | 19 (160 bytes) | 23 (192 bytes) |
 | `synthetic-realloc.record` | `#976 realloc_aligned h159 177 16` | 22 (184 bytes) | 23 (192 bytes) |
@@ -156,16 +157,22 @@ Both happened to land on an aligned slot; none of the corpus's 311 aligned reall
 alignment above 8 returned a misaligned pointer, which is why the trace gate never saw the bug.
 With the fix, these two operations, and every transition after them, change.
 
-Two ways forward, to decide before the fix PR:
+Two ways forward were weighed:
 
-1. **Patch the oracle.** Apply the same fix in `Cpp/oracle/letopis.patch` (the reference files
-   themselves are never modified), regenerate every record from the patched oracle, and record
-   the departure here and in `Cpp/NOTICE.md`. The trace gate then checks the fixed behaviour.
+1. **Patch the oracle.** Apply the same fix to the oracle's scratch copy of HPHA (the reference
+   files themselves are never modified), regenerate every record from the patched oracle, and
+   record the departure here and in `Cpp/NOTICE.md`. The trace gate then checks the fixed
+   behaviour.
 2. **Constrain the grammar.** Add a semantic constraint to
    [`examples/traces/GRAMMAR.md`](../../examples/traces/GRAMMAR.md) §1.3 that refuses a
    bucket-branch `realloc_aligned` whose size is not a multiple of its alignment, as C4 to C8
    do for E1 to E7, and regenerate the corpus without it. The trace gate then never exercises
    the branch where the ports and the reference differ.
+
+Option 1 was chosen: HPHA's behaviour on this branch is defined, only wrong, so excluding it
+would leave the one branch the fix changes outside the gate. The fix is
+[`Cpp/oracle/errata/E11.patch`](../../Cpp/oracle/errata/E11.patch), applied after
+`letopis.patch`; [Plan](#plan) has the details.
 
 Under [`ROADMAP.md`](../../ROADMAP.md#fidelity-fixes-are-patches)'s versioning policy, the fix
 changes the bucket of requests that already returned a correct, aligned pointer (the two corpus

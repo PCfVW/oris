@@ -72,8 +72,9 @@ CI runs all four (`../.github/workflows/lean-ci.yml`).
   bucket `alloc_aligned` picks, `round_up(size + guard, alignment)`, holds the request and has an
   element size that is a multiple of the alignment, so every slot of every page-aligned page of
   it is aligned (`alignedBucket_spec`, `bucketSlot_aligned`, `alignedBucket_slots_aligned`);
-  the bucket that `realloc_aligned`'s bucket branch moves to, chosen by the size alone, need not
-  be: for a 24-byte request every odd slot is at 8 modulo 16 (`plainBucket_misaligned`).
+  `realloc_aligned`'s bucket branch moves through that same bucket. The bucket HPHA's version of
+  that branch moves to, chosen by the size alone, need not be: for a 24-byte request every odd
+  slot is at 8 modulo 16 (`plainBucket_misaligned`).
 
 **The red-black tree insert** (`Oris/RB/Fixup.lean`):
 

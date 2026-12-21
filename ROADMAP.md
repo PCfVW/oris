@@ -113,6 +113,7 @@ The stages, in order (each builds on the one before):
 - **Per-language documentation polish:** "Why this crate?" differentiator sections, instrumentation examples, absolute GitHub URLs verified for external rendering on crates.io and in the `orisnitsa` release tarball (Zig has no central package registry; a Zig project fetches the tarball by URL)
 - **README polish across all surfaces** (top-level, per-port, crates.io, the GitHub Release)
 - **The top-level README reorganized** on the model of [hypomnesis](https://github.com/mi-for-the-rust-of-us/hypomnesis)'s: a table of contents under the badges; a **"New to Oris?"** box that sends each common question (use it as a global allocator, catch an overrun, check a port against HPHA, see how it compares) to its section or guide; a documentation table; and the three closing sections **Used by**, **License** and **Development** — the last absorbing today's "Coding conventions" section, with how Oris is developed
+- **ERRATA E11 fixed** ([`docs/errata/E11-aligned-bucket-realloc.md`](docs/errata/E11-aligned-bucket-realloc.md)): an aligned `realloc` that moves a small block between buckets keeps its alignment. A deliberate departure from HPHA that changes requests which already worked, so it takes this minor version rather than a patch ([above](#fidelity-fixes-are-patches)); the trace oracle carries the same fix as `Cpp/oracle/errata/E11.patch`
 
 ### v0.5.0 — Faithful performance
 

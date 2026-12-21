@@ -178,14 +178,21 @@ They do, without touching `../hpha.h`/`../hpha.cpp`:
   `../../examples/traces/EVENTS.md` lists. Every hook only *reports*: it reads a
   pointer or a size the surrounding code already has, so the patched allocator makes
   the same decisions as the original.
+- **`errata/E<n>.patch`**, applied after it in numeric order, are the exceptions: each makes
+  the reference do what the ports do where `../../docs/errata/README.md`'s entry `E<n>`
+  records a fix to a defined but wrong behaviour, so that the trace gate checks the fixed
+  behaviour on all three implementations rather than leaving the branch out of the corpus.
+  Each is written against the result of the patches before it. Today there is one,
+  `E11.patch` (an aligned `realloc` that moves a bucket block keeps its alignment).
 - **`letopis_hooks.h`** declares what those calls need; **`trace_replay.cpp`** defines
   it, and holds the trace parser, the semantic constraints, the address normalization
   and the record writer — ports of `Rust/src/letopis/` and `Zig/src/letopis_*.zig`,
   with the same error messages.
 - **`build_trace_oracle.ps1`** copies the two reference files to a scratch directory
   outside the repository (normalizing their line endings to the committed LF), applies
-  the patch there with `git apply --check` first, and builds. If HPHA's sources ever
-  changed, the patch would stop applying and the build would say so.
+  `letopis.patch` and then each errata patch there, each with `git apply --check` first
+  and with `core.autocrlf` off so that every intermediate file stays LF, and builds. If
+  HPHA's sources ever changed, a patch would stop applying and the build would say so.
 
 ### Build and run (Windows, MSVC)
 
