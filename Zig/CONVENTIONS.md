@@ -499,8 +499,8 @@ shims. Contracts to keep:
   verifies only later, inside `free`). It changes no bucket/tree/record state, so it costs no
   cross-port parity. The wiring test pins it (`checks = 1, adds = 1, removes = 1`). `debugRemove` verifies, poisons
   at the *recorded* size, retires the record, then decrements the counters; `debugReplace` with a
-  null new pointer is a no-op (`Cpp/ERRATA.md` E9); a record-store OOM in `debugAdd` frees the block
-  and returns null, as a value.
+  null new pointer is a no-op (`docs/errata/README.md` E9); a record-store OOM in `debugAdd` frees
+  the block and returns null, as a value.
 - **Failure is a panic with a pure `verify`.** Detection is `verify(ptr, ?orig_size)`, returning
   `error{UnknownPointer, SizeMismatch, GuardOverrun}!*Record`; the reaction is
   `spomen_failure.fail` (`std.debug.panic`, `noreturn`). Zig tests cannot catch a panic, so tests

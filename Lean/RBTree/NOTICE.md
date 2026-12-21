@@ -43,7 +43,7 @@ checks every declaration defined in its modules, private and auxiliary ones incl
 their names (standard axioms only, no `sorry`).
 
 Any future change to a file here must be recorded in this section, file by file, with its
-reason, as `../../Cpp/ERRATA.md` does for the HPHA reference.
+reason, as `../../docs/errata/README.md` does for the HPHA reference.
 
 ## Why vendored
 

@@ -540,7 +540,7 @@ pub fn Orisnitsa(comptime config: Config) type {
         /// `orig_size` is compared raw, as HPHA's `debug_record_map::remove` compares
         /// it: with the guard, every record holds the size asked for, on both paths
         /// (`clampSmallAllocation` raises nothing when the guard already fills the
-        /// smallest class; `Cpp/ERRATA.md` E10's correction note).
+        /// smallest class; `docs/errata/README.md` E10's correction note).
         ///
         /// The block at `ptr` must still be live if a record exists for it (the
         /// callers' contract: `ptr` is a live allocation this instance produced).
@@ -623,7 +623,7 @@ pub fn Orisnitsa(comptime config: Config) type {
         /// Retargets `ptr`'s record to `new_ptr` after a successful realloc, writing
         /// a fresh guard ramp at the new block. `new_ptr == null` (the realloc
         /// failed) is a no-op: the original block and its record are untouched —
-        /// `Cpp/ERRATA.md`'s E9 correction, and HPHA's own `if (!newPtr) return;`
+        /// `docs/errata/README.md`'s E9 correction, and HPHA's own `if (!newPtr) return;`
         /// guard. Ports `debug_replace`.
         fn debugReplace(self: *Self, first_address: usize, ptr: [*]u8, new_ptr: ?[*]u8, size: usize, source: Source) void {
             const np = new_ptr orelse return;
@@ -1053,8 +1053,11 @@ pub fn Orisnitsa(comptime config: Config) type {
                     // makes every slot in that bucket's pages a multiple of
                     // `alignment` from a `PAGE_SIZE`-aligned base, hence itself
                     // `alignment`-aligned) — this call does not re-establish that
-                    // guarantee if it must move to a larger bucket, an inherited
-                    // HPHA quirk, not a new one.
+                    // guarantee if it must move to a larger bucket: an HPHA bug,
+                    // inherited, `docs/errata/README.md` E11 (open; the fix is to
+                    // move through `bucketAllocAligned`'s `roundUp(size + guard,
+                    // alignment)` bucket, see the write-up
+                    // `docs/errata/E11-aligned-bucket-realloc.md`).
                     const new_ptr = self.bucketRealloc(p, sz);
                     if (config.debug) self.debugReplace(first_address, p, new_ptr, sz, .buckets);
                     return new_ptr;
@@ -1065,22 +1068,22 @@ pub fn Orisnitsa(comptime config: Config) type {
                 // the recovered page header is live.
                 const page = bucket.ptrGetPage(p);
                 const elem_size = page.elemSize();
-                // Deliberate deviation from HPHA: the upstream C++ copies
-                // `elem_size` bytes unconditionally here. That is sound in *its*
-                // only reachable case (`size` too big for any bucket, so `size >
-                // elem_size` always), but this branch can also be reached with
-                // `size` small and merely `alignment > MAX_SMALL_ALLOCATION` — and
-                // then `elem_size` (up to `MAX_SMALL_ALLOCATION`) can exceed `size`,
-                // while `tree.allocAligned` only guarantees `new_ptr` has room for
-                // `size` bytes. Copying the full `elem_size` in that case would
-                // overflow `new_ptr`'s real capacity, a genuine heap corruption bug
-                // in the 2007 original, not a behaviour this port preserves —
+                // Deliberate deviation from HPHA (`docs/errata/README.md` E5): the
+                // upstream C++ copies `elem_size` bytes unconditionally here. That is
+                // sound in *its* only reachable case (`size` too big for any bucket,
+                // so `size > elem_size` always), but this branch can also be reached
+                // with `size` small and merely `alignment > MAX_SMALL_ALLOCATION` —
+                // and then `elem_size` (up to `MAX_SMALL_ALLOCATION`) can exceed
+                // `size`, while `tree.allocAligned` only guarantees `new_ptr` has
+                // room for `size` bytes. Copying the full `elem_size` in that case
+                // would overflow `new_ptr`'s real capacity, a genuine heap corruption
+                // bug in the 2007 original, not a behaviour this port preserves —
                 // capping at `size` is a correctness fix, not a cross-port deviation
                 // the invariant cares about (it only changes what stale bytes beyond
                 // the caller's own requested `size` end up copied, never any
                 // tree/bucket state transition). The payload length is `elem_size -
-                // memoryGuardSize(config)` (HPHA's own `memcpy` length, see the
-                // plain `realloc` crossover above), capped at `sz` as described.
+                // memoryGuardSize(config)` (HPHA's own `memcpy` length, see the plain
+                // `realloc` crossover above), capped at `sz` as described.
                 // SAFETY: `new_ptr` was just allocated with room for at least `sz`
                 // bytes; `p` is valid for `elem_size` bytes (its slot's own size),
                 // and `copy_len <= @min(elem_size, sz)` stays within both; freshly,
@@ -2037,7 +2040,7 @@ test "realloc rekeys the record across every path" {
 }
 
 test "a failed realloc leaves the original allocation and record intact" {
-    // `Cpp/ERRATA.md` E9: the replace hook only ever runs on success.
+    // `docs/errata/README.md` E9: the replace hook only ever runs on success.
     var orisnitsa: Orisnitsa(debug_config) = .init();
     var failed = false;
     defer finishDebug(&orisnitsa, &failed);

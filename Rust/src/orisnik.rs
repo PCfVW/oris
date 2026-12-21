@@ -678,7 +678,10 @@ impl Orisnik {
                 // every slot in that bucket's pages a multiple of `alignment` from
                 // a `PAGE_SIZE`-aligned base, hence itself `alignment`-aligned) —
                 // this call does not re-establish that guarantee if it must move to
-                // a larger bucket, an inherited HPHA quirk, not a new one.
+                // a larger bucket: an HPHA bug, inherited, `docs/errata/README.md` E11
+                // (open; the fix is to move through `bucket_alloc_aligned`'s
+                // `round_up(inflate(size), alignment)` bucket, see the write-up
+                // `docs/errata/E11-aligned-bucket-realloc.md`).
                 // SAFETY: `ptr` is a live bucket-path allocation.
                 let new_ptr = unsafe { self.bucket_realloc(ptr, size) };
                 self.debug_replace(ptr, new_ptr, size, DebugSource::Buckets);
@@ -701,7 +704,8 @@ impl Orisnik {
             // port preserves — capping at `size` is a correctness fix, not a
             // cross-port deviation the invariant cares about (it only changes what
             // stale bytes beyond the caller's own requested `size` end up copied,
-            // never any tree/bucket state transition).
+            // never any tree/bucket state transition). Recorded as
+            // `docs/errata/README.md` E5.
             // The payload length is `elem_size - MEMORY_GUARD_SIZE` (HPHA's own
             // `memcpy` length, see the plain `realloc` crossover above), capped at
             // `size` as described.
@@ -838,7 +842,7 @@ impl Orisnik {
     /// combined with the routing rule above, a sized free is only ever correct for a block
     /// that was never reallocated — one more reason to prefer [`Orisnik::free`]. The record
     /// holds the size asked for, sizes below the minimum allocation included, as in HPHA
-    /// (`Cpp/ERRATA.md` E10's correction note).
+    /// (`docs/errata/README.md` E10's correction note).
     ///
     /// # Safety
     /// `ptr`, if `Some`, must be a still-live allocation this instance produced with

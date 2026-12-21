@@ -68,7 +68,7 @@ pub(crate) const fn is_small_allocation(size: usize) -> bool {
 /// Without `debug-allocator` (a guard of 0) this is `max(size, MIN_ALLOCATION)`. With it (a
 /// guard of 16, already more than `MIN_ALLOCATION`) it never raises anything: the guard alone
 /// fills the smallest class, so the debug record keeps the caller's size and the guard bytes
-/// start right after it, as in HPHA (`Cpp/ERRATA.md` E10's correction note).
+/// start right after it, as in HPHA (`docs/errata/README.md` E10's correction note).
 ///
 /// Two departures in form, none in value on any size HPHA's own `+` does not wrap:
 /// `saturating_add`, as in [`is_small_allocation`], because `realloc` clamps *before* it

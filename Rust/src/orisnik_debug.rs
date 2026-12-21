@@ -139,7 +139,7 @@ impl Orisnik {
     ///
     /// `orig_size` is compared raw, as HPHA's `debug_record_map::remove` compares it: with the
     /// guard, every record holds the size asked for, on both paths (`alloc(5)` records 5;
-    /// `Cpp/ERRATA.md` E10's correction note).
+    /// `docs/errata/README.md` E10's correction note).
     ///
     /// The block at `ptr` must still be live if a record exists for it (the callers'
     /// contract: `ptr` is a live allocation this instance produced).
@@ -255,7 +255,7 @@ impl Orisnik {
 
     /// Retargets `ptr`'s record to `new_ptr` after a successful realloc, writing a fresh
     /// guard ramp at the new block. `new_ptr == None` (the realloc failed) is a no-op:
-    /// the original block and its record are untouched — `Cpp/ERRATA.md`'s E9 correction,
+    /// the original block and its record are untouched — `docs/errata/README.md`'s E9 correction,
     /// and HPHA's own `if (!newPtr) return;` guard. Ports `debug_replace`.
     pub(super) fn debug_replace(
         &self,
@@ -732,7 +732,7 @@ mod tests {
 
     #[test]
     fn a_failed_realloc_leaves_the_original_allocation_and_record_intact() {
-        // `Cpp/ERRATA.md` E9: the replace hook only ever runs on success.
+        // `docs/errata/README.md` E9: the replace hook only ever runs on success.
         let orisnik = Orisnik::new();
         let ptr = alloc(&orisnik, 24);
         // The bucket -> tree crossover needs a fresh arena; refuse the OS.
@@ -957,7 +957,7 @@ mod tests {
         let bucket_aligned = orisnik.alloc_aligned(3, 16).expect("alloc");
         assert_eq!(recorded_size(&orisnik, bucket_aligned), 3);
         free_sized_aligned(&orisnik, bucket_aligned, 3, 16);
-        // Plain bucket path (`Cpp/ERRATA.md` E10's case) and plain tree path.
+        // Plain bucket path (`docs/errata/README.md` E10's case) and plain tree path.
         let plain_small = alloc(&orisnik, 1);
         free_sized(&orisnik, plain_small, 1);
         let plain_large = alloc(&orisnik, 3000);
