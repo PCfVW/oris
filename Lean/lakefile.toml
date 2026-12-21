@@ -27,4 +27,4 @@ supportInterpreter = true
 [[require]]
 name = "batteries"
 git = "https://github.com/leanprover-community/batteries"
-rev = "v4.36.0-rc2"
+rev = "v4.37.0"

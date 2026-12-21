@@ -33,8 +33,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # elan, pinned by version and checksum; it fetches the toolchain pinned in Lean/lean-toolchain.
-  ELAN_URL: https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz
-  ELAN_SHA256: 42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63
+  ELAN_URL: https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+  ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
 
 jobs:
   proofs:

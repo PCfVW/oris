@@ -110,6 +110,12 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Changed
 
+- **Lean: toolchain `v4.37.0`** (was `v4.36.0-rc2`), with Batteries pinned to its tag of the same
+  name and elan `4.5.0` in `lean-ci.yml` (was `4.2.4`). The vendored `Lean/RBTree/` was taken
+  again from upstream's `v4.37.0` commit, which changes one import that Batteries `v4.37.0`
+  deprecates (`Lean/RBTree/NOTICE.md`); every proof builds unchanged. `lake exe audit` also
+  recognises an equation lemma Lean generated about a foreign constant that is private to its
+  own module, as Lean `v4.37.0` makes `RBTree.RBNode.depth`'s matcher.
 - **Lean: the cross-check no longer compares `erase_fixup`'s two root readings** (the heap
   layer's decision 8). `eraseCounted_spec` covers `erase_counted`'s call to `erase_fixup` from an
   ordered, valid tree, so the model's `eraseCounted` calls `eraseFixup` as the Rust calls `erase_fixup`;
