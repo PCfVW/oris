@@ -430,8 +430,11 @@ pub fn Orisnitsa(comptime config: Config) type {
         ///
         /// `ptr` must be a still-live bucket-path allocation this instance produced, and
         /// `alignment`-aligned; `size` is the caller's already-clamped target, with
-        /// `isSmallAllocation(config, size)`, and `alignment` a power of two at most
-        /// `MAX_SMALL_ALLOCATION`.
+        /// `isSmallAllocation(config, size)`, and `alignment` is at most
+        /// `MAX_SMALL_ALLOCATION`. `alignment` should be a power of two, as `reallocAligned`'s
+        /// assert and HPHA's require; otherwise the result is not aligned to it, but
+        /// `roundUp` still returns at least the inflated size, so the copy stays in bounds,
+        /// and an index past the last bucket fails `allocDirect`'s bounds check.
         fn bucketReallocAligned(self: *Self, ptr: [*]u8, size: usize, alignment: usize) ?[*]u8 {
             const inflated = guard.inflate(config, size) orelse size;
             // `inflated <= MAX_SMALL_ALLOCATION`, a multiple of `alignment`, so rounding

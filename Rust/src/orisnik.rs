@@ -458,11 +458,14 @@ impl Orisnik {
     /// `alignment`-aligned. HPHA moves to the bucket of `size + MEMORY_GUARD_SIZE` alone,
     /// which can return a misaligned pointer (`docs/errata/README.md` E11).
     ///
+    /// `alignment` should be a power of two, as `realloc_aligned`'s `debug_assert!` and
+    /// HPHA's own assert require; otherwise the result is not aligned to it, but memory
+    /// stays safe (see the body).
+    ///
     /// # Safety
     /// `ptr` must be a still-live bucket-path allocation this instance produced, and
     /// `alignment`-aligned; `size` is the caller's already-clamped target, with
-    /// `is_small_allocation(size)`, and `alignment` a power of two at most
-    /// `MAX_SMALL_ALLOCATION`.
+    /// `is_small_allocation(size)`, and `alignment` is at most `MAX_SMALL_ALLOCATION`.
     #[must_use]
     unsafe fn bucket_realloc_aligned(
         &self,
@@ -472,13 +475,16 @@ impl Orisnik {
     ) -> Option<NonNull<u8>> {
         // `unwrap_or` is unreachable-fallback here for the reason `bucket_alloc` gives.
         let inflated = crate::guard::inflate(size).unwrap_or(size);
-        // `inflated <= MAX_SMALL_ALLOCATION`, a multiple of `alignment`, so rounding up
-        // to `alignment` stays at most `MAX_SMALL_ALLOCATION`: the index names one of
-        // the buckets, whose element size is at least `inflated` and a multiple of
-        // `alignment` (`Oris.Arith.alignedBucket_spec`).
+        // For a power-of-two `alignment`: `inflated <= MAX_SMALL_ALLOCATION`, a multiple
+        // of `alignment`, so rounding up to `alignment` stays at most
+        // `MAX_SMALL_ALLOCATION`. The index names one of the buckets, whose element size
+        // is at least `inflated` and a multiple of `alignment`
+        // (`Oris.Arith.alignedBucket_spec`).
         let bi = bucket::bucket_spacing_function(round_up(inflated, alignment));
-        // SAFETY: forwarded from this function's own contract; bucket `bi` holds
-        // `inflated` bytes per slot (above).
+        // SAFETY: forwarded from this function's own contract. For any `alignment`,
+        // `round_up`'s `(x + (a - 1)) & !(a - 1)` clears at most the `a - 1` it added, so
+        // it is at least `inflated`: bucket `bi`, if it is one, holds `inflated` bytes per
+        // slot, and a larger index panics in `Buckets::alloc_direct` before any copy.
         unsafe { self.buckets.realloc_direct(ptr, inflated, bi) }
     }
 
@@ -707,10 +713,8 @@ impl Orisnik {
                 // through the bucket `alloc_aligned` would pick, every slot of which
                 // is aligned; in place, the slot is aligned already (checked above).
                 // SAFETY: `ptr` is a live, `alignment`-aligned bucket-path allocation
-                // (checked above); `size` is clamped and small, and `alignment` is a
-                // power of two (this function's contract, `is_hpha_alignment`, and above
-                // `DEFAULT_ALIGNMENT`) at most
-                // `MAX_SMALL_ALLOCATION`.
+                // (checked above); `size` is clamped and small, and `alignment` is at most
+                // `MAX_SMALL_ALLOCATION` (both checked just above).
                 let new_ptr = unsafe { self.bucket_realloc_aligned(ptr, size, alignment) };
                 self.debug_replace(ptr, new_ptr, size, DebugSource::Buckets);
                 return new_ptr;
@@ -1325,7 +1329,8 @@ mod tests {
             0,
             "E11: the move lost the alignment"
         );
-        // SAFETY: the first 16 bytes must have been preserved across the move.
+        // SAFETY: `moved` is a live allocation of at least 24 bytes, whose first 16 were
+        // written to `ptr` and copied by the move.
         let preserved = unsafe { core::slice::from_raw_parts(moved.as_ptr(), 16) };
         assert!(preserved.iter().all(|&b| b == 0xA5));
         // SAFETY: `moved` is a live allocation `orisnik` produced, not used again.
@@ -1367,7 +1372,8 @@ mod tests {
                         "realloc_aligned({old_size} -> {new_size}, {alignment})"
                     );
                     let kept = old_size.min(new_size);
-                    // SAFETY: the first `kept` bytes are live and were preserved.
+                    // SAFETY: `moved` is a live allocation of at least `new_size >= kept`
+                    // bytes, whose first `kept` were written to `ptr` and kept or copied.
                     let preserved = unsafe { core::slice::from_raw_parts(moved.as_ptr(), kept) };
                     assert!(preserved.iter().all(|&b| b == 0x3C));
                     // SAFETY: `moved` is a live allocation `orisnik` produced, not used again.

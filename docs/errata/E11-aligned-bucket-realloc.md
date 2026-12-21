@@ -21,6 +21,9 @@ Nothing reports it.
 
 ## The smallest reproducer
 
+These reproducers show the defect on the unpatched 2007 source and on Oris up to v0.3.2; on the
+fixed ports their assertions fail, because the result is aligned.
+
 Rust, through the allocator's own API:
 
 ```rust
@@ -153,9 +156,9 @@ multiple of the alignment. For two of them the fix picks a different bucket:
 | `synthetic-mixed.record` | `#2689 realloc_aligned h272 157 64` | 19 (160 bytes) | 23 (192 bytes) |
 | `synthetic-realloc.record` | `#976 realloc_aligned h159 177 16` | 22 (184 bytes) | 23 (192 bytes) |
 
-Both happened to land on an aligned slot; none of the corpus's 311 aligned reallocs with an
-alignment above 8 returned a misaligned pointer, which is why the trace gate never saw the bug.
-With the fix, these two operations, and every transition after them, change.
+Both happened to land on an aligned slot; before the fix, none of the corpus's 311 aligned reallocs
+with an alignment above 8 returned a misaligned pointer, which is why the trace gate never saw the
+bug. With the fix, these two operations, and every transition after them, change.
 
 Two ways forward were weighed:
 
@@ -196,11 +199,11 @@ rest of `Lean/`:
   has element size 24, or 40 under the debug allocator's 16-byte guard, and every odd slot of
   every page of it is at 8 modulo 16, so misaligned for every alignment of 16 or more.
 
-What the theorems do not cover is the pointer code: that `Buckets::realloc` really allocates from
-the bucket the arithmetic names, or that slots are really laid out at `base + j * elem_size`.
-They are statements about the size and layout arithmetic, which is where the bug is; tying them
-to the bucket pages' pointer code is the job of the memory-management tier, which is still to be
-written.
+What the theorems do not cover is the pointer code: that `Buckets::realloc_direct` really allocates
+from the bucket the arithmetic names (through `Buckets::alloc_direct`), or that slots are really
+laid out at `base + j * elem_size`. They are statements about the size and layout arithmetic, which
+is where the bug is; tying them to the bucket pages' pointer code is the job of the
+memory-management tier, which is still to be written.
 
 The theorems did not find this bug. Lean's role here is narrower: it states precisely which
 inputs go wrong, and proves that the bucket the fix moves to is aligned in every slot for every
@@ -208,9 +211,10 @@ size and alignment, not just for the ones a probe tried.
 
 ## Plan
 
-**Status:** Planned (2026-12-21). Decision: option 1 of [The fix](#the-fix). Both ports are
-fixed, and the oracle carries the same fix as a separate patch, so the trace gate checks the
-fixed behaviour on all three. The fix ships in the next minor release, v0.4.0.
+**Status:** Done (2026-12-21); see [As implemented](#as-implemented). Decision: option 1
+of [The fix](#the-fix). Both ports are fixed, and the oracle carries the same fix as a separate
+patch, so the trace gate checks the fixed behaviour on all three. The fix ships in the next
+minor release, v0.4.0.
 
 **Design.** In all three implementations the bucket branch of `realloc_aligned` becomes: if the
 inflated size `x = clamp_small_allocation(size) + guard` fits the current slot, return `ptr`,
@@ -257,3 +261,29 @@ index names one of the 32 buckets (`Oris.Arith.alignedBucket_spec`).
 **Not in this change:** the version bump (at release time); the comparison tools in
 `Cpp/oracle/` other than `trace_replay.cpp`, which use HPHA unpatched and produce no records;
 the corpus traces themselves, which do not change.
+
+## As implemented
+
+The plan held, commit for commit. What it did not spell out, and what was found on the way:
+
+- **`Buckets::alloc` became test-only** in `orisnik`. Once `Buckets::realloc` reaches its bucket
+  through `realloc_direct` and `alloc_direct`, nothing else calls it, as in HPHA, where
+  `bucket_alloc` serves `bucket_realloc` alone. It stays as the tests' entry point;
+  `orisnitsa`, which compiles lazily, keeps it unconditionally.
+- **The build script applies patches with `core.autocrlf` off.** With it on, which is the Git
+  default on Windows, `git apply` writes CRLF even outside a repository, and the next patch's
+  LF context no longer matches.
+- **Memory safety does not depend on the alignment being a power of two.** `round_up`'s mask
+  clears at most the `alignment - 1` it added, so the rounded size is never below the inflated
+  size; a rounded size past 256 gives an index past the last bucket, which panics rather than
+  reading out of bounds. The contracts of `bucket_realloc_aligned` and `realloc_direct` say so,
+  rather than requiring a power of two.
+- **Records:** regenerated from the patched oracle, only `synthetic-mixed.record` and
+  `synthetic-realloc.record` changed, first at `#2689` and `#976`. Both ports reproduce every
+  record, and the new trace's.
+- **Tests that fail without the fix:** with the call swapped back to the plain `bucket_realloc`,
+  all three new tests fail in each port, and the new trace replayed on HPHA without `E11.patch`
+  puts each of its four moves 8 bytes past a multiple of the alignment.
+- **Review:** a fresh-eyes review found the trace counts stale after the new trace (13
+  handwritten, 20 in all), and ten wording points in comments and these documents. All were
+  applied.

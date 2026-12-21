@@ -35,7 +35,7 @@ until it stops catching anything.
 In practice no entry needs an exception: the trace grammar's semantic constraints
 ([`examples/traces/GRAMMAR.md`](../../examples/traces/GRAMMAR.md) §1.3) refuse every input on
 which this source is undefined — E1/E2 (C4), E3 (C6), E4 (C7), E5 (C8), E7 (C5) — so on any
-trace a replayer accepts, the oracle and the ports must agree exactly, and the corpus's 19
+trace a replayer accepts, the oracle and the ports must agree exactly, and the corpus's 20
 traces do. E11 is the exception the other way: HPHA's behaviour there is defined, only wrong,
 so the corpus keeps the branch, and the oracle carries the ports' fix as a patch of its own
 (`Cpp/oracle/errata/`), so that the gate checks the fixed behaviour.

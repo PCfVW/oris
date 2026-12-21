@@ -492,9 +492,7 @@ pub fn Buckets(comptime config: Config) type {
         }
 
         /// Allocates `size` bytes on the bucket path, computing the bucket index from
-        /// `size` directly (used when a prior guard-byte/alignment adjustment already
-        /// produced the final target size — see `realloc`'s HPHA counterpart). Ports
-        /// `allocator::bucket_alloc`.
+        /// `size` directly. Ports `allocator::bucket_alloc`.
         ///
         /// Used by tests only: HPHA calls `bucket_alloc` from `bucket_realloc` alone, and
         /// `realloc` reaches the same bucket through `reallocDirect`, which `allocDirect`
@@ -545,13 +543,14 @@ pub fn Buckets(comptime config: Config) type {
         /// `realloc` with the bucket to move to chosen by the caller: in place if the
         /// current slot's element size can already accommodate `size`, otherwise a new
         /// slot from bucket `bi`, a copy, and the old slot freed.
-        /// `Orisnitsa.reallocAligned` passes the bucket of `roundUp(size, alignment)`, so
-        /// that a move keeps the alignment (`docs/errata/README.md` E11: HPHA's
+        /// `Orisnitsa.bucketReallocAligned` passes the bucket of `roundUp(size,
+        /// alignment)`, so that a move keeps the alignment (`docs/errata/README.md` E11: HPHA's
         /// `bucket_realloc` takes the bucket of `size` alone, which `realloc` keeps
         /// doing).
         ///
-        /// `ptr` must be a still-live bucket-path allocation this instance produced, and
-        /// `bi < NUM_BUCKETS` must name a bucket whose element size is at least `size`.
+        /// `ptr` must be a still-live bucket-path allocation this instance produced, and `bi`,
+        /// if below `NUM_BUCKETS`, must name a bucket whose element size is at least `size`
+        /// (an index past the last bucket fails `allocDirect`'s bounds check before any copy).
         pub fn reallocDirect(self: *Self, ptr: [*]u8, size: usize, bi: usize) ?[*]u8 {
             std.debug.assert(bi < NUM_BUCKETS and size <= bucketSpacingFunctionInverse(bi));
             const page = ptrGetPage(ptr);

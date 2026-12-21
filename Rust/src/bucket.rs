@@ -643,9 +643,7 @@ impl Buckets {
     }
 
     /// Allocates `size` bytes on the bucket path, computing the bucket index from
-    /// `size` directly (used when a prior guard-byte/alignment adjustment already
-    /// produced the final target size — see `bucket_realloc`'s HPHA counterpart).
-    /// Ports `allocator::bucket_alloc`.
+    /// `size` directly. Ports `allocator::bucket_alloc`.
     ///
     /// Test-only: HPHA calls `bucket_alloc` from `bucket_realloc` alone, and
     /// [`Buckets::realloc`] reaches the same bucket through [`Buckets::realloc_direct`],
@@ -713,15 +711,16 @@ impl Buckets {
     }
 
     /// [`Buckets::realloc`] with the bucket to move to chosen by the caller: in place if
-    /// the current slot's element size can already accommodate `size`, otherwise a new
-    /// slot from bucket `bi`, a copy, and the old slot freed. `Orisnik::realloc_aligned`
-    /// passes the bucket of `round_up(size, alignment)`, so that a move keeps the
-    /// alignment (`docs/errata/README.md` E11: HPHA's `bucket_realloc` takes the bucket of
-    /// `size` alone, which `realloc` keeps doing).
+    /// the current slot's element size can already accommodate `size`, otherwise a new slot
+    /// from bucket `bi`, a copy, and the old slot freed. `Orisnik::bucket_realloc_aligned`
+    /// passes the bucket of `round_up(size, alignment)`, so that a move keeps the alignment
+    /// (`docs/errata/README.md` E11: HPHA's `bucket_realloc` takes the bucket of `size`
+    /// alone, which `realloc` keeps doing).
     ///
     /// # Safety
-    /// `ptr` must be a still-live bucket-path allocation this instance produced, and
-    /// `bi < NUM_BUCKETS` must name a bucket whose element size is at least `size`.
+    /// `ptr` must be a still-live bucket-path allocation this instance produced, and `bi`,
+    /// if below `NUM_BUCKETS`, must name a bucket whose element size is at least `size`
+    /// (an index past the last bucket panics in [`Buckets::alloc_direct`]).
     #[must_use]
     pub(crate) unsafe fn realloc_direct(
         &self,
