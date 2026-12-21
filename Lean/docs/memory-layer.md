@@ -13,7 +13,9 @@ yet proven. This layer proves `tree.rs` itself, the large-allocation path. It co
 are laid out in an arena, how they are split, shifted and coalesced, the three stores of free
 blocks, the best-fit searches, and the public operations built from them. Its headline theorem
 is the induction that `README.md` says no theorem states yet: from an empty `Tree`, every
-sequence of calls that meets the operations' contracts keeps the whole state valid.
+sequence of calls that meets the operations' contracts keeps the whole state valid. Alongside it
+come the guarantees a program built on Oris needs: `tree.rs` never writes into a live allocation,
+and a program that writes only inside its allocations never disturbs it (§4, theorem 8).
 
 ## 1. What the Rust does that the model must capture
 
@@ -94,6 +96,25 @@ cross-port invariant freezes it. As for the heap layer, the proofs are about the
     `None`, changing nothing the caller can see, when the request is too large or the OS refuses.
   - `resize` never moves the block. It returns the block's resulting size, which is below the
     request when it could not grow.
+- **Who calls.** A Rust program reaches these operations through `GlobalAlloc`
+  (`global_alloc.rs`), which calls `Orisnik`'s methods; `orisnik.rs` then routes each call to
+  the bucket path or the tree:
+  - `GlobalAlloc::alloc` calls `Orisnik::alloc` for an alignment of 8 or less, and
+    `Orisnik::alloc_aligned` otherwise;
+  - `dealloc` calls `Orisnik::free`, ignoring the layout;
+  - `realloc` calls `Orisnik::realloc` or `Orisnik::realloc_aligned` by the same rule, and
+    returns null, freeing nothing, for a new size of 0;
+  - `alloc_zeroed` calls `Orisnik::calloc`, or `Orisnik::alloc_aligned` and then writes the zeros
+    itself.
+
+  A planner is the brief's canonical caller. A Rust implementation of PWEAK (Jacopin & Puget,
+  1990), already measured with `orisnik` as its global allocator, searches depth first: each
+  branch clones the partial order, and the branch's changes are undone when it returns. So frees
+  come last in, first out, each followed by allocations of the same sizes, which the cached block
+  and coalescing serve, and a growing vector reallocates into the next block when that block is
+  free. Most of a planner's allocations are small and take the bucket path (`BRIEF.md`); its
+  large ones reach the tree. The program writes its data into its payloads, in the same memory as
+  the headers that bound them.
 - **Every state transition emits a `letopis` event** (`chronicle!`): `map t`, `unmap`, `split`,
   `shift`, `merge`, `tree+`/`tree-` (with the branch and the rotation count), `list+`/`list-` and
   `mr`. `examples/traces/EVENTS.md` lists where each one is emitted.
@@ -109,7 +130,7 @@ cross-port invariant freezes it. As for the heap layer, the proofs are about the
 | The OS | `os::map` is an input to each operation: the base it returns, page-aligned and disjoint from every arena, or `None` | The theorems hold for any such answer. The replay (§6, question 2) supplies its own. |
 | Rust functions | One Lean function per Rust function, one memory write per Rust write, in the Rust's order, each `chronicle!` an event appended to a log | `CONVENTIONS.md`, transcription rule 2. The log is what the replay compares. |
 | Loops | Explicit fuel, as in the heap layer, for the searches' descents and walks (`lower_bound`, `upper_bound`, `succ`, `extract_aligned`, `purge`) | Keeps the model executable, for the replay. |
-| Payload contents | **Not modelled** (§6, question 3) | Only `realloc`'s and `realloc_aligned`'s copies read or write them, and only a theorem about preserved data would need them. |
+| Payload words | **Modelled**: they are words of `Mem` like any other (§6, question 3). The program's write is a model operation, `write a w`, allowed at a word of a live payload. `realloc`'s and `realloc_aligned`'s copies are word copies: overlapping (`copy_from`) when growing into the previous block, disjoint (`copy_from_nonoverlapping`) in the fallback. The zeroing done by `calloc` and by `alloc_zeroed` is modelled as the program's writes. The overlapping copy is a memmove (`ptr::copy`): its destination is at or below its source, so a copy word by word in ascending order is exact. | §4, theorem 8 is about these words. A payload starts on a multiple of 16 and its size is one, so a byte the program writes lies in a word inside the payload, and a copy of `bl_size` bytes is a copy of whole words. With the copies modelled, that `realloc` keeps the data comes with no further model. |
 
 ## 3. The invariant
 
@@ -187,14 +208,47 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    - `resize` keeps the payload where it is and returns its resulting size, at least the request
      if and only if it could grow.
 
-   Each keeps `Inv`. Then the headline theorem: **from an empty `Tree`, `Inv` holds after any
-   sequence of calls that meets the callers' contracts**: a pointer that this `Tree` returned and
-   that is still live at `free`, `realloc`, `realloc_aligned` and `resize`; an alignment that is
-   a power of two above 8 (`orisnik.rs` sends smaller ones to the unaligned path); and, at
-   `realloc_aligned`, a pointer already aligned to it. Requests above `MAX_ALLOCATION` need no
-   hypothesis: they return `None` before touching anything. As `CONVENTIONS.md` § *Statements say
-   what the doc says* asks, each hypothesis about the starting state gets a `_needs_` theorem.
-8. **`purge`** [step 7]. Its walk visits every tree block at least `min_purgeable` in size exactly
+   Each keeps `Inv`.
+8. **What a program can rely on** [steps 6a, 6b].
+   A payload's size here is `n`: what the caller asked for at `alloc`, `alloc_aligned`,
+   `realloc` or `realloc_aligned`, or what `resize` last returned (less than the request when it
+   could not grow).
+   - **`tree.rs` never writes into a live allocation.** Each operation leaves every word of every
+     live payload's first `n` bytes unchanged, except the one it frees or moves, and, past the new
+     size, the one that `realloc`, `realloc_aligned` or `resize` shrinks in place. (A `shift`
+     lengthens the payload before it by 16 to 48 bytes without writing them; growing in place
+     adds bytes that hold the absorbed block's old header and index entry. Neither is within the
+     first `n` bytes.) `realloc` and `realloc_aligned` keep the data: the first `min(n, n')`
+     bytes of the payload they return are the old payload's, `n'` the new request, whether the
+     block stays, grows into a neighbour or is reallocated. At `realloc_aligned`, that the
+     pointer is already aligned is what puts the new payload at or below the old one when it
+     grows into the previous block, so that no header written before the copy lands in the
+     data.
+   - **A program that writes only inside its live payloads never disturbs Oris.** Such a write
+     keeps `Inv`.
+
+   Then the headline theorem: **from an empty `Tree`, `Inv` holds after any sequence of
+   operations and of the program's writes that meets the callers' contracts**. Every word of a
+   live payload that the program wrote since the payload was allocated holds the last value it
+   wrote, `realloc` and `realloc_aligned` carrying the first `min(n, n')` bytes to the new
+   payload; the payload's other words are unspecified. The contracts:
+   - a pointer that this `Tree` returned and that is still live at `free`, `realloc`,
+     `realloc_aligned` and `resize`;
+   - an alignment that is a power of two above 8 (`GlobalAlloc` and `orisnik.rs` send smaller
+     ones to the unaligned path), and at `realloc_aligned`, a pointer already aligned to it;
+   - every write of the program inside a live payload.
+
+   Requests above `MAX_ALLOCATION` need no hypothesis: they return `None` before touching
+   anything. `GlobalAlloc`'s safety contract gives the first two for the calls that reach the
+   tree, once the routing tier shows that only the tree's pointers reach it (§6, question 4);
+   the third is Rust's memory safety. So a single-threaded program with no `unsafe` code that
+   uses Oris only as its `#[global_allocator]`, such as PWEAK, meets them as long as the standard
+   library is sound. "Single-threaded" is the embedder's contract (`global_alloc.rs`), which
+   neither the compiler nor `GlobalAlloc` checks, and calling `Orisnik::alloc_aligned` directly
+   is excluded because it only `debug_assert!`s the power of two. As `CONVENTIONS.md`
+   § *Statements say what the doc says* asks, each hypothesis about the starting state gets a
+   `_needs_` theorem.
+9. **`purge`** [step 7]. Its walk visits every tree block at least `min_purgeable` in size exactly
    once, although each visit may erase the node it stands on (promoting a duplicate, or
    switching in a successor). It unmaps exactly the whole-arena free blocks and keeps `Inv`.
    - **To be proven along the way:** `purge` never skips a whole idle arena of one page. Its free
@@ -223,9 +277,9 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 3 | `Inv`'s layout parts; theorems 2 and 3 | — |
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
-| 6a | Theorem 7 for `alloc`, `alloc_aligned`, `free`; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
-| 6b | Theorem 7 for `realloc`, `realloc_aligned`, `resize` | — |
-| 7 | Theorem 8 | — |
+| 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
+| 6b | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data | — |
+| 7 | Theorem 9 | — |
 
 ## 6. Questions to settle
 
@@ -265,9 +319,9 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
    The alternative is a Rust-side trace of `tree.rs` alone, like `rbtree.rs`'s. It would be
    independent of HPHA and need no routing, and would add a second test hook in the Rust.
 3. **Scope.**
-   - Proposed in: `realloc`, `realloc_aligned` and `resize` (step 6b), and `purge` (step 7).
-   - Proposed out: payload contents, so no theorem that `realloc` preserves the data (it could
-     come later, with bytes added to the model).
+   - Proposed in: `realloc`, `realloc_aligned` and `resize` (step 6b), `purge` (step 7), and the
+     payload words and the program's writes (§2), so that theorem 8 can say that `tree.rs` never
+     writes into a live allocation and that `realloc` keeps the data.
    - Out: `release_idle_on_drop` (`Drop`).
 4. **Is `orisnik.rs`'s routing part of this layer?** Proposed: only as far as the replay needs it.
    Its theorems (which requests reach the tree, the guard's `inflate`) belong with the bucket path,
@@ -278,6 +332,18 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
    hypothesis on `os::map`'s answers, that every arena lies below `2^63`, which every 64-bit
    OS's user address space meets (it is below `2^47` on x86-64 and AArch64 Linux); the
    invariant carries it, and theorem 1 shows from it that no address sum wraps.
+6. **A real planner in the corpus?** The corpus's `planner` is `tracegen`'s synthetic best-first
+   search. A recorded PWEAK run would add a real one, with its backtracking, its clones and its
+   growing vectors, and the replay (question 2) would check the model on it. It would also answer
+   what the PWEAK measurement left open: how many allocations a planner makes, of which sizes,
+   and how they split between buckets and tree. The catch: `letopis::Recorder` cannot be a
+   `#[global_allocator]`. It keeps its handle table in a `HashMap` and writes through a writer,
+   both of which allocate, and its methods take `&mut self` where `GlobalAlloc` gives `&self`. So
+   recording needs a shim around `orisnik` with a handle table and an output buffer that do not
+   allocate, and interior mutability. A recorded run joins the corpus only if its trace meets the
+   corpus's constraints (`docs/traces.md`; sizes up to `2^30`, alignments up to a page, ...), and
+   its record is then written by the HPHA oracle like every other. Proposed: yes, as its own pull
+   request outside this layer's steps, before step 2b if it is ready, after it otherwise.
 
 ## 7. Decisions
 
