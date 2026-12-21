@@ -50,17 +50,17 @@ Any future modification is recorded in this table.
 These files are the **2007 source**. A later revision by the author exists, dated 2012-04-21, which is *not* what this directory carries.
 
 The 2012 revision also restructures `debug_replace` into a `replace_begin`/`replace_end`
-split, recorded as **E9** in [`ERRATA.md`](ERRATA.md). E9 originally claimed this fixed a
-case where a failed `realloc` destroys the allocation record of a still-live block; that
-claim did not survive re-verification while planning v0.2.0 (see E9's own correction
-note) — the 2007 source in this directory does not have that defect, so porting the 2012
-split is not required for correctness. E9 records the full analysis.
+split, recorded as **E9** in [`docs/errata/README.md`](../docs/errata/README.md). E9
+originally claimed this fixed a case where a failed `realloc` destroys the allocation record
+of a still-live block; that claim did not survive re-verification while planning v0.2.0 (see
+E9's own correction note) — the 2007 source in this directory does not have that defect, so
+porting the 2012 split is not required for correctness. E9 records the full analysis.
 
-The default reference for both ports is the source in this directory. Anything ported from the 2012 revision instead must say so explicitly, per-entry, in `ERRATA.md`.
+The default reference for both ports is the source in this directory. Anything ported from the 2012 revision instead must say so explicitly, per-entry, in [`docs/errata/README.md`](../docs/errata/README.md).
 
 ## Known defects in this reference
 
-The ports do not reproduce this source uncritically. [`ERRATA.md`](ERRATA.md) is the register of defects found in it, split by what each port does about them — fixed, deliberately preserved, unreachable, or already fixed upstream. Each entry records whether the difference is visible to the cross-port trace gate described in [`../ROADMAP.md`](../ROADMAP.md).
+The ports do not reproduce this source uncritically. [`docs/errata/README.md`](../docs/errata/README.md) is the register of defects found in it, split by what each port does about them — fixed, deliberately preserved, unreachable, or already fixed upstream. Each entry records whether the difference is visible to the cross-port trace gate described in [`../ROADMAP.md`](../ROADMAP.md).
 
 ## Modified copies are made elsewhere, never here
 

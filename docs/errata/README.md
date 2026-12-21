@@ -1,11 +1,11 @@
 # ERRATA — defects in the HPHA reference, and what each port does about them
 
-The Oris ports are defined *relative to* the C++ in this directory (see
-[`../ROADMAP.md`](../ROADMAP.md)'s cross-language invariant). That makes every place the
+The Oris ports are defined *relative to* the C++ in [`Cpp/`](../../Cpp/) (see
+[`ROADMAP.md`](../../ROADMAP.md)'s cross-language invariant). That makes every place the
 ports knowingly differ from it a fact worth recording once, in one place, rather than
 leaving it distributed across code comments and release notes.
 
-This file is that register. It covers four distinct situations, which are easy to
+This file is that register. It covers five distinct situations, which are easy to
 conflate and shouldn't be:
 
 | | |
@@ -13,9 +13,10 @@ conflate and shouldn't be:
 | **[A. Fixed](#a-defects-the-ports-fix)** | HPHA is wrong; the ports deliberately differ |
 | **[B. Preserved](#b-defects-the-ports-preserve)** | HPHA is wrong; the ports reproduce it on purpose |
 | **[C. Unreachable](#c-defects-unreachable-through-the-ports-surface)** | HPHA is wrong; no Oris configuration can reach it |
-| **[D. Upstream's own](#d-upstreams-own-later-revisions)** | a later refactor by the author, after the source in this directory (see E9's correction) |
+| **[D. Upstream's own](#d-upstreams-own-later-revisions)** | a later refactor by the author, after the source in `Cpp/` (see E9's correction) |
+| **[E. Open](#e-open-defects)** | HPHA is wrong, the ports still reproduce it, and a fix is planned |
 
-Provenance and licensing live in [`NOTICE.md`](NOTICE.md); this file is only about
+Provenance and licensing live in [`Cpp/NOTICE.md`](../../Cpp/NOTICE.md); this file is only about
 behaviour.
 
 ## Why this register exists
@@ -23,34 +24,36 @@ behaviour.
 Two concrete reasons, beyond tidiness.
 
 **The v0.3.0 trace-corpus gate needs it.** That gate replays every trace of the corpus
-(`../examples/traces/`) through the C++ oracle ([`oracle/trace_replay.cpp`](oracle/README.md))
-and both ports, and asserts the transition records match. Every entry in section A is a
-*potential* expected difference. Each entry below therefore carries a **Trace-visible**
-verdict: whether the gate should expect the oracle and the ports to disagree on a trace the
-C++ can execute without invoking undefined behaviour. Without this list the gate either
-fires spuriously or gets weakened until it stops catching anything.
+(`examples/traces/`) through the C++ oracle
+([`Cpp/oracle/trace_replay.cpp`](../../Cpp/oracle/README.md)) and both ports, and asserts
+the transition records match. Every entry in section A is a *potential* expected difference.
+Each entry below therefore carries a **Trace-visible** verdict: whether the gate should
+expect the oracle and the ports to disagree on a trace the C++ can execute without invoking
+undefined behaviour. Without this list the gate either fires spuriously or gets weakened
+until it stops catching anything.
 
 In practice no entry needs an exception: the trace grammar's semantic constraints
-([`../examples/traces/GRAMMAR.md`](../examples/traces/GRAMMAR.md) §1.3) refuse every input on
+([`examples/traces/GRAMMAR.md`](../../examples/traces/GRAMMAR.md) §1.3) refuse every input on
 which this source is undefined — E1/E2 (C4), E3 (C6), E4 (C7), E5 (C8), E7 (C5) — so on any
 trace a replayer accepts, the oracle and the ports must agree exactly, and the corpus's 19
-traces do.
+traces do. The open entry, E11, is not excluded: the ports reproduce it today, so the oracle and
+the ports agree on it, and its fix will need one of the two decisions its write-up lays out.
 
-**The versioning policy depends on it.** [`ROADMAP.md`](../ROADMAP.md#fidelity-fixes-are-patches)
+**The versioning policy depends on it.** [`ROADMAP.md`](../../ROADMAP.md#fidelity-fixes-are-patches)
 lets a fidelity fix ship as a patch when two conditions hold — the reference decides, and
 no previously-correct input changes. An entry here is where the evidence for those two
 conditions is recorded, so a later reader can check the reasoning rather than trust it.
 
 ## Which reference governs
 
-`hpha.h`/`hpha.cpp` in this directory are the 2007 source (see `NOTICE.md`). A later
-revision by the author exists, dated 2012-04-21, and it is **not** what this directory
+`hpha.h`/`hpha.cpp` in `Cpp/` are the 2007 source (see `Cpp/NOTICE.md`). A later
+revision by the author exists, dated 2012-04-21, and it is **not** what `Cpp/`
 carries. Diffed in full, the two revisions differ in exactly two places: the
-`MULTITHREADED` build toggle (a configuration choice, recorded in `NOTICE.md`) and the
+`MULTITHREADED` build toggle (a configuration choice, recorded in `Cpp/NOTICE.md`) and the
 `debug_replace` change recorded as **E9** below — the only *code* difference besides the
 threading toggle (and, per E9's own correction, not an observable behavioural one). Anything ported from that
 later revision must say so explicitly, entry by entry; the default reference is the
-source in this directory.
+source in `Cpp/`.
 
 ---
 
@@ -226,7 +229,7 @@ records **5**, and `free(p, 5)` passes `assert(size == record->size())`. Without
 read HPHA through the ports' own clamp, which had dropped the guard term
 (`size < MIN_ALLOCATION ? MIN_ALLOCATION : size`) and so recorded 8.
 
-Checked by compiling this directory's `hpha.h` and `hpha.cpp`, unmodified, with MSVC as a debug
+Checked by compiling `Cpp/`'s `hpha.h` and `hpha.cpp`, unmodified, with MSVC as a debug
 build (`/D_DEBUG /MTd`, which defines `DEBUG_ALLOCATOR`; asserts on), on 2026-11-15:
 
 | Program | Result |
@@ -314,7 +317,7 @@ mis-aligning.
 
 **Status: resolved in v0.2.0 (Phase 4) — see the correction note below: the defect this entry describes does not exist, and the ports carry HPHA's own `if (!newPtr) return;` guard in `debug_replace`.**
 
-This is the one entry where the source in this directory is *behind* the author's own
+This is the one entry where the source in `Cpp/` is *behind* the author's own
 later work, and it lands directly in the v0.2.0 debug-allocator milestone.
 
 **This directory (2007)** has a single `debug_record_map::replace`:
@@ -356,7 +359,7 @@ The 2012 split also erases the record *before* the new allocation runs rather th
 which is the structural reason the guard is expressible at all.
 
 **Superseded — see the correction below. Recommendation originally made for v0.2.0:** port the **2012 `replace_begin`/`replace_end` form**, and
-record that choice here and in `NOTICE.md`. Adopting the 2007 form would mean knowingly
+record that choice here and in `Cpp/NOTICE.md`. Adopting the 2007 form would mean knowingly
 porting a defect the author had already fixed — and the failure mode (a lost record for a
 live block) is precisely the thing v0.2.0's leak detection exists to catch.
 
@@ -396,6 +399,52 @@ live block) is precisely the thing v0.2.0's leak detection exists to catch.
 
 ---
 
+## E. Open defects
+
+### E11 — an aligned realloc that moves between buckets loses its alignment
+
+**Status:** open, found 2026-12-21. Write-up, with the reproducers, the corpus impact and the
+Lean theorems: [`E11-aligned-bucket-realloc.md`](E11-aligned-bucket-realloc.md).
+
+**HPHA:** `realloc(void* ptr, size_t size, size_t alignment)` (`hpha.h`), for a bucket pointer
+already aligned, a small `size` and `alignment <= MAX_SMALL_ALLOCATION`, calls the unaligned
+`bucket_realloc(ptr, size + MEMORY_GUARD_SIZE)`. When the request no longer fits the slot,
+`bucket_realloc` moves it to the bucket of the size alone, not to the bucket of the size rounded
+up to `alignment`, which `alloc(size_t, size_t)` uses.
+
+**Why it is wrong:** a bucket's slots are at multiples of its element size from a page-aligned
+base, so when that element size is not a multiple of `alignment`, some slots are misaligned. The
+call returns a pointer that may be only 8-byte aligned, and nothing reports it:
+`realloc_aligned(p, 24, 16)` on a 16-byte block returns 8 modulo 16 once slot 0 of the
+24-byte bucket is taken. Reproduced on the unmodified 2007 source (MSVC, release and
+debug-allocator builds) and on both ports.
+
+**Ports:** reproduce it, in `Orisnik::realloc_aligned` / `Orisnitsa.reallocAligned`. A
+request whose size is a multiple of its alignment is never misaligned, so typed Rust allocations
+(`Vec<T>`, `Box<T>`) are not affected in a normal build; `Layout::from_size_align(24, 16)`, the
+C ABI's `oris_realloc_aligned` and Zig's `remap` of an over-aligned `[]u8` are. Under the debug
+allocator, whose 16-byte guard enters the bucket choice, sizes that are multiples of an alignment
+of 32 or more are affected too. The planned fix moves
+through the bucket of `round_up(size + guard, alignment)`, as `alloc_aligned` does.
+
+**Trace-visible:** **Yes, once fixed.** Two operations of the corpus (in
+`synthetic-mixed.record` and `synthetic-realloc.record`) would move to a different bucket. The
+fix therefore needs either the same change in the oracle's patch, with the records regenerated,
+or a grammar constraint that keeps the branch out of the corpus.
+
+**Found by:** checking, for the Lean memory-layer design note, which callers reach
+`Tree::realloc_aligned` and what each assumes.
+
+**Code:** the comments at the `bucket_realloc` / `bucketRealloc` call in
+`Orisnik::realloc_aligned` / `Orisnitsa.reallocAligned`.
+
+**Lean:** `Oris.Arith.plainBucket_misaligned` (the defect) and
+`Oris.Arith.alignedBucket_slots_aligned` (the fix's bucket is aligned in every slot).
+
+**Fixed in:** not yet.
+
+---
+
 ## Adding an entry
 
 One entry per defect, in the section that matches what the ports actually do about it.
@@ -405,6 +454,20 @@ and the release that changed it. Where the reasoning also lives in a code commen
 the function that carries it — the code comment is the detailed argument, this file is
 the index.
 
+Entries from E11 on also carry:
+
+- **Status:** open, fixed, preserved, unreachable or withdrawn, with the date it was found;
+- **Found by:** how it came to light (an audit, a test, a proof, a user report);
+- a **reproducer**, the smallest program that shows it, run on the reference and on both ports;
+- **Code:** the comments that cite it. Every code comment in `Rust/` or `Zig/` that calls
+  something an HPHA quirk, bug or deviation cites its entry, written `docs/errata/README.md` E<n>.
+  The errata check in CI (`errata-ci.yml`) looks for those words, and refuses a comment that has
+  them but no `E<n>`, or that cites a number this file has no heading for;
+- **Lean:** the theorems that state it or its fix, when there are any.
+
+An entry that needs more than a page (a reproducer, numbers, a fix with choices to make) gets its
+own write-up next to this file, `E<n>-<short-name>.md`, and the entry here stays the summary.
+
 A change that makes a port *better* than HPHA by some standard other than correctness is
 not an entry here: it is a feature, and takes a minor version bump under
-[`ROADMAP.md`](../ROADMAP.md#fidelity-fixes-are-patches).
+[`ROADMAP.md`](../../ROADMAP.md#fidelity-fixes-are-patches).

@@ -53,6 +53,8 @@ const SPLIT_REMAINDER_MIN: usize = size_of::<BlockHeader>() + size_of::<FreeNode
 /// - `size_of::<BlockHeader>()` — [`normalize_size`]'s own `round_up(_, 16)`
 ///
 /// # Deviation from HPHA, and why it is not one
+/// Recorded as `docs/errata/README.md` E1.
+///
 /// HPHA performs this arithmetic unchecked, so a sufficiently large request wraps and
 /// yields a block far smaller than asked for (`tree_alloc(SIZE_MAX)` normalizes to
 /// zero). That is not behaviour this port preserves: **no request at or below this

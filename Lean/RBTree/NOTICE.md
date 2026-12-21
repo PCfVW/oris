@@ -48,7 +48,7 @@ the library: `Basic.lean` imports `Batteries.Linter.Misc` instead of `Batteries.
 which Batteries `v4.37.0` deprecates. Every file here is again byte for byte upstream's.
 
 Any future change to a file here must be recorded in this section, file by file, with its
-reason, as `../../Cpp/ERRATA.md` does for the HPHA reference.
+reason, as `../../docs/errata/README.md` does for the HPHA reference.
 
 ## Why vendored
 

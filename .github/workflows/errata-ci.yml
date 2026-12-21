@@ -1,0 +1,64 @@
+name: Errata CI
+
+# Keeps the code's comments about HPHA's defects tied to the register, docs/errata/README.md
+# (see its "Adding an entry" section). In every tracked .rs and .zig file under Rust/ and Zig/:
+#
+# - a comment block (consecutive // lines) that calls something an HPHA quirk, an HPHA bug, a
+#   bug in the 2007 source or a deviation from HPHA must cite an erratum, E<n>;
+# - every E<n> a comment cites must have a "### E<n> " heading in the register.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: errata-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  citations:
+    name: Errata citations
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Every defect comment cites an erratum the register has
+        shell: bash
+        run: |
+          set -euo pipefail
+          register=docs/errata/README.md
+          known=" $(grep -oE '^### E[0-9]+ ' "$register" | grep -oE 'E[0-9]+' | sort -u | tr '\n' ' ')"
+          status=0
+          while IFS= read -r f; do
+            awk -v file="$f" -v known="$known" '
+              function flush() {
+                if (hit && block !~ /(^|[^A-Za-z0-9_])E[0-9]+([^0-9]|$)/) {
+                  printf "%s:%d: a comment naming an HPHA defect cites no erratum (E<n>)\n", file, hitline
+                  bad = 1
+                }
+                block = ""; hit = 0
+              }
+              /^[ \t]*\/\// {
+                block = block "\n" $0
+                if (!hit && tolower($0) ~ /quirk|deviation from hpha|hpha bug|bug in the 2007/) {
+                  hit = 1; hitline = NR
+                }
+                s = $0
+                while (match(s, /(^|[^A-Za-z0-9_])E[0-9]+([^0-9]|$)/)) {
+                  id = substr(s, RSTART, RLENGTH); gsub(/[^E0-9]/, "", id)
+                  if (index(known, " " id " ") == 0) {
+                    printf "%s:%d: cites %s, which %s has no heading for\n", file, NR, id, "docs/errata/README.md"
+                    bad = 1
+                  }
+                  s = substr(s, RSTART + RLENGTH - 1)
+                }
+                next
+              }
+              { flush() }
+              END { flush(); exit bad }
+            ' "$f" || status=1
+          done < <(git ls-files 'Rust/*.rs' 'Zig/*.zig')
+          if [ "$status" -eq 0 ]; then echo "every defect comment cites an erratum the register has"; fi
+          exit "$status"
