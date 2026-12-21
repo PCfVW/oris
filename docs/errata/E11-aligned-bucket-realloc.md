@@ -211,7 +211,7 @@ size and alignment, not just for the ones a probe tried.
 
 ## Plan
 
-**Status:** Done (2026-12-21); see [As implemented](#as-implemented). Decision: option 1
+**Status:** Done (2026-12-21, PR #39); see [As implemented](#as-implemented). Decision: option 1
 of [The fix](#the-fix). Both ports are fixed, and the oracle carries the same fix as a separate
 patch, so the trace gate checks the fixed behaviour on all three. The fix ships in the next
 minor release, v0.4.0.
