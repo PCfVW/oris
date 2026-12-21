@@ -198,3 +198,55 @@ written.
 The theorems did not find this bug. Lean's role here is narrower: it states precisely which
 inputs go wrong, and proves that the bucket the fix moves to is aligned in every slot for every
 size and alignment, not just for the ones a probe tried.
+
+## Plan
+
+**Status:** Planned (2026-12-21). Decision: option 1 of [The fix](#the-fix). Both ports are
+fixed, and the oracle carries the same fix as a separate patch, so the trace gate checks the
+fixed behaviour on all three. The fix ships in the next minor release, v0.4.0.
+
+**Design.** In all three implementations the bucket branch of `realloc_aligned` becomes: if the
+inflated size `x = clamp_small_allocation(size) + guard` fits the current slot, return `ptr`,
+which is aligned because the branch checked. Otherwise allocate from
+`bucket_spacing_function(round_up(x, alignment))`, copy, free the old slot, and update the debug
+record as before. For `x <= 256` and `alignment <= 256`, `round_up(x, alignment) <= 256`, so the
+index names one of the 32 buckets (`Oris.Arith.alignedBucket_spec`).
+
+- `orisnik`: `Buckets::realloc(ptr, size)` is factored into `Buckets::realloc_direct(ptr, size,
+  bi)`, which stays in place when the size fits and otherwise moves through `alloc_direct(bi)`.
+  `realloc` keeps its behaviour by passing `bucket_spacing_function(size)`. A new
+  `Orisnik::bucket_realloc_aligned(ptr, size, alignment)`, next to `bucket_realloc` and
+  `bucket_alloc_aligned`, computes the aligned bucket, and `realloc_aligned` calls it.
+- `orisnitsa`: the same, `Buckets.reallocDirect` and `bucketReallocAligned`.
+- The oracle: `Cpp/oracle/errata/E11.patch`, applied to the scratch copy after `letopis.patch`,
+  makes the same change in HPHA's branch. `build_trace_oracle.ps1` applies every
+  `errata/E*.patch` in order, each checked with `git apply --check` first. `Cpp/hpha.h` and
+  `Cpp/hpha.cpp` are not modified.
+- Events: the move emits what `bucket_alloc_direct` and `bucket_free` already emit, at the sites
+  `examples/traces/EVENTS.md` lists, so the event set does not change.
+
+**Commits.**
+
+1. `docs(errata): plan the E11 fix` (this section).
+2. `fix: E11, aligned realloc moves through the aligned bucket`: both ports, `E11.patch` and the
+   build script, every record regenerated from the patched oracle, port tests (the reproducer,
+   an exhaustive loop over alignments and sizes with buckets partly filled, the debug-allocator
+   case), and the code comments.
+3. `test(traces): a handwritten trace for E11`, with its record from the oracle.
+4. `docs: E11 fixed`: the register, this write-up, `Cpp/NOTICE.md`, `Cpp/oracle/README.md`,
+   `docs/traces.md`, the CHANGELOG and the Lean documentation.
+5. A consistency pass, after a fresh-eyes review.
+
+**Verification.**
+
+- Regenerated records differ only in `synthetic-mixed.record` and `synthetic-realloc.record`,
+  first at `#2689` and `#976` respectively, plus the new trace's record.
+- Both ports' gates (format, lints, tests in every feature lane and build mode, the corpus
+  replay, targeted Miri for the Rust), the oracle's replay of the corpus, and the Lean build and
+  audit.
+- The reproducers above, rerun on the fixed ports and on the oracle's patched HPHA, return
+  pointers aligned to the requested alignment.
+
+**Not in this change:** the version bump (at release time); the comparison tools in
+`Cpp/oracle/` other than `trace_replay.cpp`, which use HPHA unpatched and produce no records;
+the corpus traces themselves, which do not change.
