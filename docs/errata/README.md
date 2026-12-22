@@ -14,7 +14,7 @@ conflate and shouldn't be:
 | **[B. Preserved](#b-defects-the-ports-preserve)** | HPHA is wrong; the ports reproduce it on purpose |
 | **[C. Unreachable](#c-defects-unreachable-through-the-ports-surface)** | HPHA is wrong; no Oris configuration can reach it |
 | **[D. Upstream's own](#d-upstreams-own-later-revisions)** | a later refactor by the author, after the source in `Cpp/` (see E9's correction) |
-| **[E. Open](#e-open-defects)** | HPHA is wrong, the ports still reproduce it, and a fix is planned |
+| **[E. Open](#e-open-defects)** | HPHA is wrong, the ports still reproduce it, and a fix is planned (none today) |
 
 Provenance and licensing live in [`Cpp/NOTICE.md`](../../Cpp/NOTICE.md); this file is only about
 behaviour.
@@ -35,9 +35,10 @@ until it stops catching anything.
 In practice no entry needs an exception: the trace grammar's semantic constraints
 ([`examples/traces/GRAMMAR.md`](../../examples/traces/GRAMMAR.md) §1.3) refuse every input on
 which this source is undefined — E1/E2 (C4), E3 (C6), E4 (C7), E5 (C8), E7 (C5) — so on any
-trace a replayer accepts, the oracle and the ports must agree exactly, and the corpus's 19
-traces do. The open entry, E11, is not excluded: the ports reproduce it today, so the oracle and
-the ports agree on it, and its fix will need one of the two decisions its write-up lays out.
+trace a replayer accepts, the oracle and the ports must agree exactly, and the corpus's 20
+traces do. E11 is the exception the other way: HPHA's behaviour there is defined, only wrong,
+so the corpus keeps the branch, and the oracle carries the ports' fix as a patch of its own
+(`Cpp/oracle/errata/`), so that the gate checks the fixed behaviour.
 
 **The versioning policy depends on it.** [`ROADMAP.md`](../../ROADMAP.md#fidelity-fixes-are-patches)
 lets a fidelity fix ship as a patch when two conditions hold — the reference decides, and
@@ -177,6 +178,54 @@ overrun can land on the next block's header, after which the oracle's own state 
 its record — would be undefined.
 
 **Fixed in:** v0.1.0.
+
+### E11 — an aligned realloc that moves between buckets loses its alignment
+
+**Status:** fixed (found 2026-12-21). Write-up, with the reproducers, the corpus impact, the fix
+and the Lean theorems: [`E11-aligned-bucket-realloc.md`](E11-aligned-bucket-realloc.md).
+
+**HPHA:** `realloc(void* ptr, size_t size, size_t alignment)` (`hpha.h`), for a bucket pointer
+already aligned, a small `size` and `alignment <= MAX_SMALL_ALLOCATION`, calls the unaligned
+`bucket_realloc(ptr, size + MEMORY_GUARD_SIZE)`. When the request no longer fits the slot,
+`bucket_realloc` moves it to the bucket of the size alone, not to the bucket of the size rounded
+up to `alignment`, which `alloc(size_t, size_t)` uses.
+
+**Why it is wrong:** a bucket's slots are at multiples of its element size from a page-aligned
+base, so when that element size is not a multiple of `alignment`, some slots are misaligned. The
+call returns a pointer that may be only 8-byte aligned, and nothing reports it:
+`realloc_aligned(p, 24, 16)` on a 16-byte block returns 8 modulo 16 once slot 0 of the
+24-byte bucket is taken. Reproduced on the unmodified 2007 source (MSVC, release and
+debug-allocator builds) and on both ports.
+
+**Ports:** move through the bucket of `round_up(size + guard, alignment)`, as `alloc_aligned`
+does (`Orisnik::bucket_realloc_aligned` / `bucketReallocAligned`, over
+`Buckets::realloc_direct` / `Buckets.reallocDirect`); a request that still fits stays in place.
+Up to v0.3.2 they reproduced the defect. A size that is a multiple of its alignment was never
+affected in a normal build, so typed Rust allocations (`Vec<T>`, `Box<T>`) were safe there;
+`Layout::from_size_align(24, 16)`, the C ABI's `oris_realloc_aligned` and Zig's `remap` of an
+over-aligned `[]u8` were not. Under the debug allocator, whose 16-byte guard enters the bucket
+choice, sizes that are multiples of an alignment of 32 or more were affected too.
+
+**Trace-visible:** **Yes.** The fix changes the bucket of two operations of the corpus
+(`#2689` of `synthetic-mixed` and `#976` of `synthetic-realloc`). The oracle carries the same fix,
+[`Cpp/oracle/errata/E11.patch`](../../Cpp/oracle/errata/E11.patch), applied to its scratch copy
+of HPHA after `letopis.patch`, and the records were regenerated from it, so the trace gate checks
+the fixed behaviour on all three. `examples/traces/handwritten/realloc-aligned-bucket.trace`
+covers the branch at every alignment it can misalign.
+
+**Found by:** checking, for the Lean memory-layer design note, which callers reach
+`Tree::realloc_aligned` and what each assumes.
+
+**Code:** the comments in `Orisnik::realloc_aligned` / `Orisnitsa.reallocAligned`, on
+`bucket_realloc_aligned` / `bucketReallocAligned` and on `Buckets::realloc_direct` /
+`Buckets.reallocDirect`.
+
+**Lean:** `Oris.Arith.plainBucket_misaligned` (the defect) and
+`Oris.Arith.alignedBucket_slots_aligned` (the fix's bucket is aligned in every slot).
+
+**Fixed in:** [Unreleased], for v0.4.0. Not a patch-level fidelity fix: the fix departs from
+HPHA, and it changes the bucket of some requests that already returned an aligned pointer
+([`ROADMAP.md`](../../ROADMAP.md#fidelity-fixes-are-patches)).
 
 ---
 
@@ -401,47 +450,7 @@ live block) is precisely the thing v0.2.0's leak detection exists to catch.
 
 ## E. Open defects
 
-### E11 — an aligned realloc that moves between buckets loses its alignment
-
-**Status:** open, found 2026-12-21. Write-up, with the reproducers, the corpus impact and the
-Lean theorems: [`E11-aligned-bucket-realloc.md`](E11-aligned-bucket-realloc.md).
-
-**HPHA:** `realloc(void* ptr, size_t size, size_t alignment)` (`hpha.h`), for a bucket pointer
-already aligned, a small `size` and `alignment <= MAX_SMALL_ALLOCATION`, calls the unaligned
-`bucket_realloc(ptr, size + MEMORY_GUARD_SIZE)`. When the request no longer fits the slot,
-`bucket_realloc` moves it to the bucket of the size alone, not to the bucket of the size rounded
-up to `alignment`, which `alloc(size_t, size_t)` uses.
-
-**Why it is wrong:** a bucket's slots are at multiples of its element size from a page-aligned
-base, so when that element size is not a multiple of `alignment`, some slots are misaligned. The
-call returns a pointer that may be only 8-byte aligned, and nothing reports it:
-`realloc_aligned(p, 24, 16)` on a 16-byte block returns 8 modulo 16 once slot 0 of the
-24-byte bucket is taken. Reproduced on the unmodified 2007 source (MSVC, release and
-debug-allocator builds) and on both ports.
-
-**Ports:** reproduce it, in `Orisnik::realloc_aligned` / `Orisnitsa.reallocAligned`. A
-request whose size is a multiple of its alignment is never misaligned, so typed Rust allocations
-(`Vec<T>`, `Box<T>`) are not affected in a normal build; `Layout::from_size_align(24, 16)`, the
-C ABI's `oris_realloc_aligned` and Zig's `remap` of an over-aligned `[]u8` are. Under the debug
-allocator, whose 16-byte guard enters the bucket choice, sizes that are multiples of an alignment
-of 32 or more are affected too. The planned fix moves
-through the bucket of `round_up(size + guard, alignment)`, as `alloc_aligned` does.
-
-**Trace-visible:** **Yes, once fixed.** Two operations of the corpus (in
-`synthetic-mixed.record` and `synthetic-realloc.record`) would move to a different bucket. The
-fix therefore needs either the same change in the oracle's patch, with the records regenerated,
-or a grammar constraint that keeps the branch out of the corpus.
-
-**Found by:** checking, for the Lean memory-layer design note, which callers reach
-`Tree::realloc_aligned` and what each assumes.
-
-**Code:** the comments at the `bucket_realloc` / `bucketRealloc` call in
-`Orisnik::realloc_aligned` / `Orisnitsa.reallocAligned`.
-
-**Lean:** `Oris.Arith.plainBucket_misaligned` (the defect) and
-`Oris.Arith.alignedBucket_slots_aligned` (the fix's bucket is aligned in every slot).
-
-**Fixed in:** not yet.
+No entry is open.
 
 ---
 

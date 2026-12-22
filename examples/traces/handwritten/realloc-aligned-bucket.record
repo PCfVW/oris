@@ -1,0 +1,66 @@
+oris-record 1
+#0 alloc h0 24 -> m0+0x0 a=65536
+  map b m0 65536
+  page+ b2 m0
+#1 alloc_aligned h1 16 16 -> m1+0x0 a=131072
+  map b m1 65536
+  page+ b1 m1
+#2 realloc_aligned h1 24 16 -> m2+0x0 a=196608
+  map b m2 65536
+  page+ b3 m2
+#3 realloc_aligned h1 20 16 -> m2+0x0 a=196608
+#4 realloc_aligned h1 8 16 -> m2+0x0 a=196608
+#5 alloc h2 40 -> m3+0x0 a=262144
+  map b m3 65536
+  page+ b4 m3
+#6 alloc_aligned h3 32 32 -> m2+0x20 a=262144
+#7 realloc_aligned h3 40 32 -> m4+0x0 a=327680
+  map b m4 65536
+  page+ b7 m4
+#8 alloc h4 72 -> m5+0x0 a=393216
+  map b m5 65536
+  page+ b8 m5
+#9 alloc_aligned h5 64 64 -> m4+0x40 a=393216
+#10 realloc_aligned h5 72 64 -> m6+0x0 a=458752
+  map b m6 65536
+  page+ b15 m6
+#11 alloc h6 136 -> m7+0x0 a=524288
+  map b m7 65536
+  page+ b16 m7
+#12 alloc_aligned h7 128 128 -> m6+0x80 a=524288
+#13 realloc_aligned h7 136 128 -> m8+0x0 a=589824
+  map b m8 65536
+  page+ b31 m8
+#14 alloc_aligned h8 100 256 -> m8+0x100 a=589824
+#15 realloc_aligned h8 200 256 -> m8+0x100 a=589824
+#16 free h0 -> - a=589824
+#17 free h1 -> - a=589824
+#18 free h2 -> - a=589824
+#19 free h3 -> - a=589824
+#20 free h4 -> - a=589824
+#21 free h5 -> - a=589824
+#22 free h6 -> - a=589824
+#23 free h7 -> - a=589824
+#24 free h8 -> - a=589824
+#25 purge -> - a=0
+  mr -
+  mr -
+  page- b1 m1
+  unmap m1 65536
+  page- b2 m0
+  unmap m0 65536
+  page- b3 m2
+  unmap m2 65536
+  page- b4 m3
+  unmap m3 65536
+  page- b7 m4
+  unmap m4 65536
+  page- b8 m5
+  unmap m5 65536
+  page- b15 m6
+  unmap m6 65536
+  page- b16 m7
+  unmap m7 65536
+  page- b31 m8
+  unmap m8 65536
+end ops=26 maps=9 unmaps=9 rotations=0 allocated=0

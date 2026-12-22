@@ -19,9 +19,10 @@ arithmetic of the tree path's normalization and growth and of the bucket size cl
 plain small-allocation path (`is_small_allocation`, `clamp_small_allocation`, `guard::inflate`,
 `bucket_spacing_function`, in `orisnik.rs` `alloc`) is composed in `small_alloc_bucket`. The
 aligned bucket path (`bucket_alloc_aligned`'s `round_up(size + guard, alignment)`) is in
-`alignedBucket_spec` and `alignedBucket_slots_aligned`, and ERRATA E11, the bucket branch of
-`realloc_aligned` that skips that round-up, in `plainBucket_misaligned`
-(`docs/errata/E11-aligned-bucket-realloc.md`).
+`alignedBucket_spec` and `alignedBucket_slots_aligned`; `realloc_aligned`'s bucket branch moves
+through the same bucket (`bucket_realloc_aligned`). ERRATA E11, HPHA's version of that branch,
+which skips the round-up and which the ports followed up to v0.3.2, is in
+`plainBucket_misaligned` (`docs/errata/E11-aligned-bucket-realloc.md`).
 
 **Departures from the Rust: none.** Every definition above transcribes its Rust expression;
 `isSmall` and `clampSmall` take the guard size as a parameter where the Rust reads the constant
@@ -467,8 +468,9 @@ theorem alignedBucket_spec (x : Usize) (k : Nat) (hk : k ≤ 8) (h1 : 1 ≤ x.to
 
 /-- **Every slot `alloc_aligned`'s bucket hands out is aligned**: `alignedBucket_spec` composed
 with `bucketSlot_aligned`, for every page-aligned page and every slot. This is also the
-arithmetic E11's fix relies on: `realloc_aligned`'s bucket branch, moving through this same
-bucket (`round_up(x, alignment)` instead of `x`), would land on an aligned slot. -/
+arithmetic E11's fix relies on: `realloc_aligned`'s bucket branch moves through this same bucket
+(`bucket_realloc_aligned`, `round_up(x, alignment)` instead of `x`), so any slot it lands on is
+aligned. -/
 theorem alignedBucket_slots_aligned (x : Usize) (k : Nat) (hk : k ≤ 8) (h1 : 1 ≤ x.toNat)
     (h2 : x.toNat ≤ 256) (base j : Nat) (hbase : base % 65536 = 0) :
     (base + j *
@@ -476,13 +478,13 @@ theorem alignedBucket_slots_aligned (x : Usize) (k : Nat) (hk : k ≤ 8) (h1 : 1
       = 0 :=
   bucketSlot_aligned base _ j k hbase (by omega) (alignedBucket_spec x k hk h1 h2).2.2
 
-/-- **E11, the defect.** `orisnik.rs` `realloc_aligned`, given a small, already aligned bucket
-pointer and a small `size` with `alignment ≤ 256`, calls the plain `bucket_realloc`; when the
-request no longer fits the slot, `Buckets::realloc` moves it through `Buckets::alloc`, to the
-bucket of the inflated size alone, `clamp_small_allocation(size) + guard`, with no round-up to
-the alignment. For a 24-byte request the element size is 24 (40 under `debug-allocator`'s
-16-byte guard), so every odd slot of every page of that bucket is at 8 modulo 16: misaligned for
-every alignment from 16 to 256. -/
+/-- **E11, the defect.** HPHA's `realloc(void*, size_t, size_t)`, and `orisnik.rs` `realloc_aligned`
+up to v0.3.2, given a small, already aligned bucket pointer and a small `size` with `alignment ≤
+256`, call the plain `bucket_realloc`; when the request no longer fits the slot, it moves to the
+bucket of the inflated size alone, `clamp_small_allocation(size) + guard`, with no round-up to the
+alignment. For a 24-byte request the element size is 24 (40 under `debug-allocator`'s 16-byte
+guard), so every odd slot of every page of that bucket is at 8 modulo 16: misaligned for every
+alignment from 16 to 256. -/
 theorem plainBucket_misaligned (base j : Nat) (hbase : base % 65536 = 0) (hj : j % 2 = 1) :
     (bucketSpacingInverse (bucketSpacing (clampSmall 0 24 + 0))).toNat = 24 ∧
     (bucketSpacingInverse (bucketSpacing (clampSmall 16 24 + 16))).toNat = 40 ∧

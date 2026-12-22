@@ -41,7 +41,7 @@ And, for using the allocator rather than understanding it:
 - **[Cpp/](Cpp/)** — the canonical HPHA reference source from 2007, included for diff and reference purposes. See [Cpp/NOTICE.md](Cpp/NOTICE.md) for the license trail.
 - **[Rust/](Rust/)** — the `orisnik` crate (targets Rust 1.85 / edition 2024), released at v0.3.2 on crates.io.
 - **[Zig/](Zig/)** — the `orisnitsa` module (targets Zig 0.16.0), released at v0.3.2 as a GitHub Release asset.
-- **[examples/traces/](examples/traces/GRAMMAR.md)** — the trace corpus: the trace and transition-record grammars, the event table, and 19 traces with the records HPHA writes for them.
+- **[examples/traces/](examples/traces/GRAMMAR.md)** — the trace corpus: the trace and transition-record grammars, the event table, and 20 traces with the records HPHA writes for them.
 - **[benchmarks/](benchmarks/README.md)** — the trace generator, the benchmark harnesses, the mimalloc-bench integration, and the results.
 - **[Lean/](Lean/README.md)** — Lean 4 proofs about the algorithms `orisnik` runs (size arithmetic, the red-black tree), with a vendored verified red-black tree library ([NOTICE](Lean/RBTree/NOTICE.md)).
 - **[.github/workflows/](.github/workflows/)** — CI for both ports (3-OS matrix; Rust adds a Miri soundness lane), the cross-port trace gate (both ports on three OSes, HPHA on Windows), plus tag-driven publishing: crates.io via Trusted Publishing, and a re-rooted Zig release asset — both fire off the same `vX.Y.Z` tag.

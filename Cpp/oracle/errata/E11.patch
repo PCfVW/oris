@@ -1,0 +1,25 @@
+diff --git a/hpha.h b/hpha.h
+index e73d3d8..be7f939 100644
+--- a/hpha.h
++++ b/hpha.h
+@@ -1363,7 +1363,19 @@ public:
+ 		if (ptr_in_bucket(ptr)) {
+ 			size = clamp_small_allocation(size);
+ 			if (is_small_allocation(size) && alignment <= MAX_SMALL_ALLOCATION) {
+-				void* newPtr = bucket_realloc(ptr, size + MEMORY_GUARD_SIZE);
++				// ERRATA E11 (Oris, docs/errata/README.md): bucket_realloc would move the
++				// block to the bucket of size + MEMORY_GUARD_SIZE alone, which can return a
++				// pointer that is not aligned. Move through the bucket alloc(size, alignment)
++				// picks instead; in place, the slot is aligned already (checked above).
++				void* newPtr = ptr;
++				size_t elemSize = ptr_get_page(ptr)->elem_size();
++				if (size + MEMORY_GUARD_SIZE > elemSize) {
++					newPtr = bucket_alloc_direct(bucket_spacing_function(round_up(size + MEMORY_GUARD_SIZE, alignment)));
++					if (newPtr) {
++						memcpy(newPtr, ptr, elemSize - MEMORY_GUARD_SIZE);
++						bucket_free(ptr);
++					}
++				}
+ 				debug_replace(ptr, newPtr, size, DEBUG_SOURCE_BUCKETS);
+ 				return newPtr;
+ 			}

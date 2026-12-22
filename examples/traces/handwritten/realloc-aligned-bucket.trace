@@ -1,0 +1,34 @@
+oris-trace 1
+# realloc_aligned on the bucket path (ERRATA E11, docs/errata/E11-aligned-bucket-realloc.md):
+# a small aligned block that outgrows its slot moves to the bucket alloc_aligned would pick,
+# that of round_up(size, alignment), not to the bucket of the size alone. Each move below
+# first takes slot 0 of the size's own bucket, so the 2007 source would have moved the block
+# to slot 1 of that bucket, 8 bytes past a multiple of the alignment: 24 at alignment 16, 40
+# at 32, 72 at 64, 136 at 128. A request that still fits the slot stays in place, growing or
+# shrinking, and at alignment 256 every small block already has a 256-byte slot.
+alloc h0 24
+alloc_aligned h1 16 16
+realloc_aligned h1 24 16
+realloc_aligned h1 20 16
+realloc_aligned h1 8 16
+alloc h2 40
+alloc_aligned h3 32 32
+realloc_aligned h3 40 32
+alloc h4 72
+alloc_aligned h5 64 64
+realloc_aligned h5 72 64
+alloc h6 136
+alloc_aligned h7 128 128
+realloc_aligned h7 136 128
+alloc_aligned h8 100 256
+realloc_aligned h8 200 256
+free h0
+free h1
+free h2
+free h3
+free h4
+free h5
+free h6
+free h7
+free h8
+purge

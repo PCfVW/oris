@@ -422,6 +422,29 @@ pub fn Orisnitsa(comptime config: Config) type {
             return self.buckets.realloc(ptr, inflated);
         }
 
+        /// `bucketRealloc`'s aligned counterpart: in place if the slot still holds the
+        /// inflated size, otherwise a move to the bucket `bucketAllocAligned` picks,
+        /// `roundUp(size + memoryGuardSize(config), alignment)`, every slot of which is
+        /// `alignment`-aligned. HPHA moves to the bucket of the inflated size alone, which
+        /// can return a misaligned pointer (`docs/errata/README.md` E11).
+        ///
+        /// `ptr` must be a still-live bucket-path allocation this instance produced, and
+        /// `alignment`-aligned; `size` is the caller's already-clamped target, with
+        /// `isSmallAllocation(config, size)`, and `alignment` is at most
+        /// `MAX_SMALL_ALLOCATION`. `alignment` should be a power of two, as `reallocAligned`'s
+        /// assert and HPHA's require; otherwise the result is not aligned to it, but
+        /// `roundUp` still returns at least the inflated size, so the copy stays in bounds,
+        /// and an index past the last bucket fails `allocDirect`'s bounds check.
+        fn bucketReallocAligned(self: *Self, ptr: [*]u8, size: usize, alignment: usize) ?[*]u8 {
+            const inflated = guard.inflate(config, size) orelse size;
+            // `inflated <= MAX_SMALL_ALLOCATION`, a multiple of `alignment`, so rounding
+            // up to `alignment` stays at most `MAX_SMALL_ALLOCATION`: the index names one
+            // of the buckets, whose element size is at least `inflated` and a multiple of
+            // `alignment` (`Oris.Arith.alignedBucket_spec`).
+            const bi = bucket.bucketSpacingFunction(align_helpers.roundUp(inflated, alignment));
+            return self.buckets.reallocDirect(ptr, inflated, bi);
+        }
+
         /// The bucket path's `resize` counterpart. Bucket slots never actually
         /// grow — this only ever reports the slot's own fixed, deflated size.
         ///
@@ -1045,20 +1068,14 @@ pub fn Orisnitsa(comptime config: Config) type {
             if (self.buckets.ptrInBucket(p)) {
                 const sz = bucket.clampSmallAllocation(config, size);
                 if (bucket.isSmallAllocation(config, sz) and alignment <= bucket.MAX_SMALL_ALLOCATION) {
-                    // Growing in place within the bucket path here delegates to
-                    // `bucketRealloc`, which is not itself alignment-aware —
-                    // exactly mirroring HPHA's own `bucket_realloc` call. Soundness
-                    // relies on the *original* allocation's bucket having been
-                    // chosen by `allocAligned` (whose `roundUp(size, alignment)`
-                    // makes every slot in that bucket's pages a multiple of
-                    // `alignment` from a `PAGE_SIZE`-aligned base, hence itself
-                    // `alignment`-aligned) — this call does not re-establish that
-                    // guarantee if it must move to a larger bucket: an HPHA bug,
-                    // inherited, `docs/errata/README.md` E11 (open; the fix is to
-                    // move through `bucketAllocAligned`'s `roundUp(size + guard,
-                    // alignment)` bucket, see the write-up
-                    // `docs/errata/E11-aligned-bucket-realloc.md`).
-                    const new_ptr = self.bucketRealloc(p, sz);
+                    // Deliberate deviation from HPHA (`docs/errata/README.md` E11):
+                    // HPHA calls its unaligned `bucket_realloc` here, which, when the
+                    // block outgrows its slot, moves it to the bucket of the size
+                    // alone and can return a pointer that is not `alignment`-aligned.
+                    // This port moves through the bucket `allocAligned` would pick,
+                    // every slot of which is aligned; in place, the slot is aligned
+                    // already (checked above).
+                    const new_ptr = self.bucketReallocAligned(p, sz, alignment);
                     if (config.debug) self.debugReplace(first_address, p, new_ptr, sz, .buckets);
                     return new_ptr;
                 }
@@ -1446,6 +1463,45 @@ test "realloc moves a bucket allocation across size classes" {
     orisnitsa.free(grown);
 }
 
+test "E11: realloc_aligned's bucket move keeps the alignment" {
+    // `docs/errata/README.md` E11's reproducer: with slot 0 of the 24-byte bucket
+    // taken, HPHA's `realloc(p, 24, 16)` of a 16-byte aligned block moves it to slot 1
+    // of that bucket, at 8 modulo 16. The port moves through the aligned bucket.
+    var orisnitsa: Orisnitsa(.{}) = .init();
+    const other = orisnitsa.alloc(24) orelse return error.TestUnexpectedResult; // "OS map failed"
+    const ptr = orisnitsa.allocAligned(16, 16) orelse return error.TestUnexpectedResult; // "OS map failed"
+    @memset(ptr[0..16], 0xA5);
+    const moved = orisnitsa.reallocAligned(ptr, 24, 16) orelse return error.TestUnexpectedResult; // "growth within buckets never fails here"
+    try testing.expectEqual(@as(usize, 0), @intFromPtr(moved) % 16);
+    // The first 16 bytes must have been preserved across the move.
+    try testing.expect(std.mem.allEqual(u8, moved[0..16], 0xA5));
+    orisnitsa.free(moved);
+    orisnitsa.free(other);
+}
+
+test "E11: realloc_aligned on the bucket path always returns an aligned pointer" {
+    // Across alignments and sizes: every `reallocAligned` of an aligned small block,
+    // growing or shrinking, in place or moved, returns an aligned pointer and keeps
+    // the payload. A block of the target size is allocated first, so the plain bucket
+    // the unfixed code moved to is partly filled.
+    var orisnitsa: Orisnitsa(.{}) = .init();
+    const sizes = [_]usize{ 1, 8, 15, 16, 24, 33, 40, 64, 100, 127, 128, 200, 248, 256 };
+    for ([_]usize{ 16, 32, 64, 128, 256 }) |alignment| {
+        for (sizes) |old_size| {
+            for (sizes) |new_size| {
+                const filler = orisnitsa.alloc(new_size) orelse return error.TestUnexpectedResult; // "OS map failed"
+                const ptr = orisnitsa.allocAligned(old_size, alignment) orelse return error.TestUnexpectedResult; // "OS map failed"
+                @memset(ptr[0..old_size], 0x3C);
+                const moved = orisnitsa.reallocAligned(ptr, new_size, alignment) orelse return error.TestUnexpectedResult; // "OS map failed"
+                try testing.expectEqual(@as(usize, 0), @intFromPtr(moved) % alignment);
+                try testing.expect(std.mem.allEqual(u8, moved[0..@min(old_size, new_size)], 0x3C));
+                orisnitsa.free(moved);
+                orisnitsa.free(filler);
+            }
+        }
+    }
+}
+
 test "realloc moves a bucket allocation to the tree path" {
     var orisnitsa: Orisnitsa(.{}) = .init();
     const ptr = orisnitsa.alloc(64) orelse return error.TestUnexpectedResult; // "OS map failed"
@@ -1715,6 +1771,26 @@ test "bucketRealloc rewrites the guard ramp at the new size" {
     // `grown` is a live bucket-path allocation of exactly `big` bytes.
     try testing.expect(spomen_guard.checkGuard(debug_config, grown, big));
     orisnitsa.free(grown);
+    orisnitsa.purge();
+}
+
+test "E11 under the debug allocator: the move keeps the alignment past the guard" {
+    // The 16-byte guard enters the bucket choice, so even a size that is a multiple of
+    // the alignment moved to the wrong bucket: with slot 0 of the 80-byte bucket taken,
+    // HPHA's `realloc(p, 64, 32)` of a 32-byte aligned block returns 16 modulo 32. The
+    // port keeps the alignment and the guard ramp.
+    var orisnitsa: Orisnitsa(debug_config) = .init();
+    var failed = false;
+    defer finishDebug(&orisnitsa, &failed);
+    errdefer failed = true;
+    const other = orisnitsa.alloc(64) orelse return error.TestUnexpectedResult; // "OS map failed"
+    const ptr = orisnitsa.allocAligned(32, 32) orelse return error.TestUnexpectedResult; // "OS map failed"
+    const moved = orisnitsa.reallocAligned(ptr, 64, 32) orelse return error.TestUnexpectedResult; // "growth within buckets never fails here"
+    try testing.expectEqual(@as(usize, 0), @intFromPtr(moved) % 32);
+    // `moved` is a live bucket-path allocation of exactly 64 bytes.
+    try testing.expect(spomen_guard.checkGuard(debug_config, moved, 64));
+    orisnitsa.free(moved);
+    orisnitsa.free(other);
     orisnitsa.purge();
 }
 
