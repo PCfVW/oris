@@ -149,6 +149,12 @@ settles it. The current ones (update this table with the module docs):
 | `Fixup.lean` | `paint`, `setBlack`, `setRed` leave `nil` alone where the Rust's `make_black` writes the sentinel's colour bit | harmless: reachable only when an erase empties the tree, black over black |
 | `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); `insertDescent_refines` and `successorDescent_refines` (the descents); `insertCounted_refines` and `eraseCounted_refines` (`insert_counted`, and `erase_counted`'s `Node` branch); `eraseCounted_link` and `eraseCounted_promote` (the `Link` and `Promote` branches, which run no loop: any fuel); `insertCounted_spec` and `eraseCounted_spec` (from an ordered, valid tree, with the same bounds); the searches' loops (`lowerBound`, `upperBound`, `predOrSucc`), not yet: the memory layer's step 5 |
 | `Heap/Model.lean` | `eraseFixupHpha` reads the root before testing `cur`'s colour, where HPHA's `&&` short-circuits | harmless: a read |
+| `Mem/Block.lean` | addresses are `Nat`, and `ofAddr` keeps a pointer's low 64 bits | equal to the Rust's wherever no sum wraps: `Arith.lean`'s theorems, from the address bound; composed into the model at step 3 |
+| `Mem/Block.lean` | `set_next`'s subtraction truncates at 0 | the Rust's `debug_assert!` rules the case out; step 3's tiling shows it unreachable |
+| `Mem/View.lean` | the write-back writes every word of its list's records, changed or not | step 4: `InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack` |
+| `Mem/Tree.lean` | the loops' fuel (with the searches') | not yet: steps 5 and 6 |
+| `Mem/Tree.lean` | the copies are word copies in ascending order | sizes are multiples of 16, and the overlapping copy moves data down (`Arith.lean`'s `prevMove_below`); proven at step 6b |
+| `Mem/Tree.lean` | the OS's zeroing is an effect of the model; `os::unmap`'s is not modelled | the OS is an input (§2); nothing reads an unmapped word again, which step 7 shows |
 
 Lean's unused-variable linter does not see instance arguments: check by hand, by deleting it in
 a scratch copy, that every `[Std.TransCmp cmp]` a theorem takes is needed.
@@ -425,6 +431,11 @@ contract).
 | `Oris/RB/Heap/Footprint.lean` | What the tree's pointer code leaves alone (`Footprint`, `LinksClosed`) |
 | `Oris/RB/Heap/Chains.lean` | The equal-key chains (`Groups`, `Stored`, `Keyed`): every branch of the counted operations, with the chains |
 | `Oris/RB/Heap/Spec.lean` | The transfer theorems: `insert_spec` and `eraseAt_spec` for the pointer code, and order and validity across a `Promote`; `Tree.located_of_mem` |
+| `Oris/Mem.lean` | The memory layer's overview: imports its parts, says what each holds |
+| `Oris/Mem/Block.lean` | The word memory; `block.rs`'s header accessors and `list.rs`'s list, with their departures |
+| `Oris/Mem/View.lean` | The tree as a view of memory, the write-back, and §2's obligations, stated |
+| `Oris/Mem/Tree.lean` | `tree.rs`: the events, the state and every function, with their departures |
+| `Oris/Mem/Smoke.lean` | Kernel-checked runs of the model against corpus records |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer) |
 | `docs/` | Design notes (`heap-layer.md`, `memory-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
 | `RBTree/` | Vendored, verbatim |
@@ -455,6 +466,10 @@ fails on any difference (the `xcheck` job of `lean-ci.yml`).
   write by write, and the cross-check runs it.
 - A change to `tree.rs`'s, `bucket.rs`'s or `align.rs`'s size arithmetic must update
   `Oris/Arith.lean` in the same commit.
+- A change to `tree.rs`'s, `block.rs`'s or `list.rs`'s memory code (any read or write of a
+  header, a list link or a payload word, any `chronicle!`, or their order) must update
+  `Oris/Mem/Tree.lean` or `Oris/Mem/Block.lean` in the same commit, so that `Oris/Mem/Smoke.lean`
+  still builds (and, from step 2b, the corpus replay passes).
 - A change to the trace format must change both the Rust producer and `Tools/XCheck.lean`.
 
 ## Toolchain

@@ -12,6 +12,14 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the memory layer's model** (`Lean/Oris/Mem/`; step 2a of `Lean/docs/memory-layer.md`).
+  `tree.rs`, with the `block.rs` and `list.rs` code it calls, transcribed one memory write per
+  Rust write and one event per `chronicle!`, over one memory of 64-bit words holding headers,
+  list links, tree nodes and payloads. The tree is a view of that memory, run through the heap
+  layer's operations; the searches `tree.rs` calls (`lowerBound`, `upperBound`, `succ`, `next`)
+  join `Heap/Model.lean`. Five kernel-checked runs reproduce corpus records event for event:
+  `allocAligned_record0`, `allocAligned_record1`, `treeCoalesce_log`, `treeCoalesce_ptrs`,
+  `treeCoalesce_end`.
 - **Lean: the tree path's block arithmetic** (`Lean/Oris/Arith.lean`; the memory layer's step 1,
   `Lean/docs/memory-layer.md`). `hdr_fields`: the header word's size and flag stay apart.
   `split_spec`, `merge_spec`, `shift_spec`, `addBlock_spec`: `split_block`, `unlink`,

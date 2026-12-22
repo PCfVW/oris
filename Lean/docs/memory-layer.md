@@ -1,7 +1,7 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
-decisions. Step 1 done (2026-12-22). Step 2a planned (§9).*
+decisions. Steps 1 and 2a done (2026-12-22; §9 for 2a, as built). Next: step 2b.*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -326,7 +326,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 |---|---|---|
 | 0 | This note, agreed (§7) | Decisions recorded |
 | 1 ✅ | Theorem 1, in `Arith.lean`; the address bound (§6, question 5) (2026-12-22) | `Arith.lean`'s "not modelled yet" list loses the tree path's items |
-| 2a | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) | `lake build --wfail` and the audit pass |
+| 2a ✅ | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) (2026-12-22) | `lake build --wfail` and the audit pass |
 | 2b | The cross-check (§6, question 2), in CI | Every trace of the corpus replays to its record's tree lines |
 | 3 | `Inv`'s layout parts; theorems 2 and 3 | — |
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
@@ -446,9 +446,9 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 - **`orisnitsa`**: as for the heap layer, the theorems carry over through the cross-port
   invariant, which the trace gate checks and nothing proves.
 
-## 9. Step 2a: plan
+## 9. Step 2a: plan and as built
 
-*Planned 2026-12-22. Becomes "As built" when the step finishes.*
+*Planned and built 2026-12-22. The plan as agreed, then "As built" at the end of the section.*
 
 Step 2a writes the executable model that steps 3 to 7 prove things about. It follows §2. These
 choices were made on 2026-12-22, when the step was planned:
@@ -510,3 +510,23 @@ stay out; the routing is step 2b's replay.
 **Found on the way.** `block.rs`'s doc on `size_and_flags` says the size includes the header;
 the code (`next = mem + size`) and `examples/traces/GRAMMAR.md` say it is the payload's. That is
 a Rust doc fix, for a separate pull request.
+
+**As built.** The files, commits and checks are as planned, with an overview module,
+`Oris/Mem.lean`. What the plan did not spell out:
+- An erase writes back over `treeHead :: L`, not `treeHead :: node :: L`: the erased node is
+  already in `L`, and a list naming it twice could never meet the second obligation's "records
+  apart". So `EraseWritesWithin` is stated over `treeHead :: L`.
+- The model runs in `StateT State Option`: the state is the memory, the cached block,
+  `allocated_bytes`, the ghost list and the log; the `Option` fails only when the fuel runs out,
+  and each function gives its one fuel to every loop it runs.
+- Code the Rust writes out in full in several functions (`realloc`'s, `realloc_aligned`'s and
+  `resize`'s shrink, and their remainder splits) is written out in full here too, as
+  `CONVENTIONS.md`'s transcription rule 4 asks.
+- The searches return the sentinel for the Rust's `None` in `Heap/Model.lean`, and `Mem/View.lean`
+  turns it into `none` (`ofSearch`).
+- The kernel-checked runs (`Mem/Smoke.lean`) cover `alloc-aligned.record`'s records #0 and #1
+  (the 32-byte shift into the front fence, the padding split off, `tree+`) and the whole of
+  `tree-coalesce.record` (merges in both directions, `tree+` and `tree-`, `purge`'s unmap), each
+  in about a second. They use `decide +kernel`: the elaborator's own evaluation timed out on the
+  eleven-operation run, while the kernel's took a second. A deliberately wrong expectation
+  fails, so the checks are not vacuous.

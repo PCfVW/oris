@@ -40,8 +40,10 @@ gate:
   `tracegen verify` must pass.
 - The Lean model must follow: a change to `rbtree.rs`'s tree logic updates
   `Lean/Oris/RB/Fixup.lean`, a change to its pointer code (any `NodeBase` read or write, or
-  their order) updates `Lean/Oris/RB/Heap/Model.lean`, and a change to the size arithmetic (`tree.rs`, `bucket.rs`,
-  `align.rs`) updates `Lean/Oris/Arith.lean`, in the same commit, so that `lake build` and the
+  their order) updates `Lean/Oris/RB/Heap/Model.lean`, a change to the size arithmetic (`tree.rs`, `bucket.rs`,
+  `align.rs`) updates `Lean/Oris/Arith.lean`, and a change to `tree.rs`'s, `block.rs`'s or `list.rs`'s
+  memory code (any header, list-link or payload read or write, any `chronicle!`, or their order) updates
+  `Lean/Oris/Mem/`, in the same commit, so that `lake build` and the
   Rust-against-Lean cross-check (`lean-ci.yml`; `Lean/CLAUDE.md`) pass.
 
 The invariant covers the allocator's own state. Debug-only diagnostic storage (the record-book
