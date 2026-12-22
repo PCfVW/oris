@@ -448,7 +448,8 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 
 ## 9. Step 2a: plan and as built
 
-*Planned and built 2026-12-22. The plan as agreed, then "As built" at the end of the section.*
+*Planned and built 2026-12-22, in PR #42. The plan as agreed, then "As built" at the end of the
+section.*
 
 Step 2a writes the executable model that steps 3 to 7 prove things about. It follows §2. These
 choices were made on 2026-12-22, when the step was planned:
