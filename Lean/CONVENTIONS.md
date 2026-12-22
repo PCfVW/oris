@@ -35,7 +35,8 @@ proves it, and the cross-check runs against the Rust.
 | Finish a step of a design note's plan | [Finishing a step](#finishing-a-step) |
 | Change `Tools/Audit.lean` | [What the checks reject](#what-the-checks-reject) |
 | Reach for `native_decide`, `bv_decide`, `sorry`, `axiom`, `admit` | [Kernel-only](#kernel-only-proofs) — don't |
-| Model a `usize` computation | [Machine arithmetic](#machine-arithmetic) |
+| Model a `usize` computation or a pointer offset | [Machine arithmetic](#machine-arithmetic) |
+| Write a causal claim in a design note, `README.md` or the changelog | [Statements say what the doc says](#statements-say-what-the-doc-says) |
 | Write a `-- ...` or `/-- ... -/` comment, or Markdown under `Lean/` | [Doc comments](#doc-comments) |
 | Touch `RBTree/` | [Vendored code](#vendored-code) |
 | Change `rbtree.rs`, `tree.rs`, `bucket.rs` or `align.rs` | [Keeping the model in step](#keeping-the-model-in-step-with-the-rust) |
@@ -159,6 +160,10 @@ a scratch copy, that every `[Std.TransCmp cmp]` a theorem takes is needed.
 - A doc that says a proof "derives" or "proves" a fact needs a theorem whose statement is that
   fact. If the fact is only used inside a proof, either state it as its own theorem (as the
   `hpha_*` theorems state HPHA's `erase_fixup` assertions) or word the doc as "relies on".
+  The same holds for the prose around the proofs (a design note, `README.md`, the changelog): a
+  causal claim ("the two fit tests, not the alignment, are what put the new payload below the
+  old one") names the theorem that states it (`prevMove_below`) or says "relies on" until one
+  does.
 - Every hypothesis must be needed. If Lean's unused-variable linter flags a hypothesis of a
   theorem, drop it (the theorem becomes stronger) rather than silencing the linter.
 - **The linter is not enough.** It sees only a hypothesis the proof never uses; a hypothesis the
@@ -172,6 +177,13 @@ a scratch copy, that every `[Std.TransCmp cmp]` a theorem takes is needed.
   evidence behind it ([Scratch work, evidence and audits](#scratch-work-evidence-and-audits)).
   The data is a `private def` next to its theorem, whose doc names the theorem (`cexHeapClean`);
   it is never defined in `Heap/Model.lean`.
+- **Scope each hypothesis to the conclusions that need it.** When one conjunct of a theorem needs
+  a hypothesis and the others do not, split the theorem, so that each part takes only what it
+  needs, and put the `_needs_` theorem on the part that needs it. A counterexample that refutes
+  one conjunct says nothing about the others (`alignmentOffs_spec`, the offset's properties at
+  any address, and `alignUp_spec`, `align_up`'s address not wrapping for an address below
+  `2^63`, with `alignUp_needs_addrBound`). Before writing a `_needs_` theorem, check which
+  conjuncts the counterexample falsifies.
 - Give the result its strongest honest form: prefer an equation with an independent reference
   (`insert_spec`: the same `toList` as the library's verified `RBNode.insert`) over a property
   checked in isolation.
@@ -257,6 +269,15 @@ Such a **proof device** is allowed when:
    ...), so it adds nothing a reader must trust;
 3. it is never defined in `Heap/Model.lean`, which holds only transcriptions.
 
+**Ghost state** also models nothing in the Rust: a record of what the Rust does not keep, which
+a theorem quantifies over, and the definitions about it (`allocated_map`'s list of mapped
+regions, with `ArenaDisjoint` and `totalSize` in `Arith.lean`, for the `allocated_bytes`
+counters). The docs say what it stands for and that the Rust does not keep it. Its hypotheses
+that nothing proves are what a reader must trust (`allocated_map`'s disjoint regions ending at
+or below `2^63`, which the operating system guarantees and the Rust does not check); the others
+are discharged later (`allocated_map`'s counter equal to the total, by the invariant). Like a
+proof device, it is never defined in `Heap/Model.lean`.
+
 Counterexample data (`cexHeapClean`; see
 [Statements say what the doc says](#statements-say-what-the-doc-says)) is not a proof device: it
 names no transcription, and the theorem that uses it states all a reader must trust.
@@ -265,15 +286,17 @@ names no transcription, and the theorem that uses it states all a reader must tr
 
 ## Finishing a step
 
-A step of a design note's plan (`docs/heap-layer.md`, §5) is finished in its own pull request,
-together with every place that records what is proven, so that none of them falls behind (the
-`Heap.lean` overview's opening line still named steps 1 to 3b two weeks after step 3c merged). In
-the same pull request:
+A step of a design note's plan (`docs/heap-layer.md`, `docs/memory-layer.md`, §5) is finished
+in its own pull request, together with every place that records what is proven, so that none of
+them falls behind (the `Heap.lean` overview's opening line still named steps 1 to 3b two weeks
+after step 3c merged). In the same pull request:
 
 1. **The design note**: the status line; in §4, the theorem's ✅ and its "As built" paragraph; in
    §5, the row's ✅ and date; any section that sketched the step (§6 for step 3d).
-2. **The layer's overview module** (`Oris/RB/Heap.lean`): the step's bullet, what remains, the
-   file list.
+2. **The layer's overview module** (`Oris/RB/Heap.lean` for the heap layer), or, for a step that
+   lands in an existing module (the memory layer's step 1, in `Arith.lean`), that module's doc:
+   the step's bullet or paragraph, what remains (`Arith.lean`'s "not modelled yet" list), and,
+   for a new file, the file list.
 3. **The module docs that pointed forward to the step** ("... is step 3d") now name what proves
    it, and so do the departures it settles: the module docs' lists and the table of
    [Departures are listed](#departures-are-listed).
@@ -315,6 +338,18 @@ a computation that adds or subtracts come in two halves: **the operation does no
 (stated on `toNat`), and **the mathematical value is what the caller needs**. Layout constants
 (`size_of::<BlockHeader>()`, ...) are the values of the Rust's compile-time assertions or
 constants; the module doc names them.
+
+**Addresses**, in `Arith.lean`, are words too (the memory layer's models use `Addr := Nat`,
+`docs/memory-layer.md` §2, where the same sums must be shown not to wrap). A pointer offset
+(`byte_add`, `byte_sub`) is an addition or subtraction on the address, and its theorem shows that it
+does not overflow: unlike `+` on `usize`, an offset that overflows is undefined behaviour in every
+build, not a wrap. No overflow is necessary for the transcription to be faithful, not sufficient for
+the offset to be defined: staying inside the allocation is the memory layer's concern. The
+hypotheses that rule overflow out follow from the address bound (`docs/memory-layer.md`, decision 6:
+every arena lies below `2^63`); they are usually stated as "the block ends below `2^64`", which
+every block inside such an arena meets. Where an address is summed as a `usize` (`round_up` in
+`align_up`) and a value is right even when the sum wraps (`alignmentOffs_spec`), say so, and say
+that a debug build panics there.
 
 ---
 
