@@ -3,6 +3,7 @@ import Oris.Mem.Block
 import Oris.Mem.View
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
+import Oris.Mem.HashMem
 
 /-!
 # The memory layer: `tree.rs` on one word memory
