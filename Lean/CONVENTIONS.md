@@ -63,6 +63,11 @@ axioms (`propext`, `Classical.choice`, `Quot.sound`). Concretely, never commit:
 is too slow for the kernel is a sign to restate the lemma (prove it for a symbolic `k`, as
 `and_not_two_pow_sub_one` does), not to switch to `native_decide`.
 
+A definition that only the kernel evaluates (a run the model is checked against by
+`decide +kernel`, as in `Mem/Smoke.lean`) is `noncomputable`. Compiled, a closed definition is
+evaluated when any program importing `Oris` starts, and `Tools/XCheck.lean` imports all of it:
+the smoke runs, compiled, made `lake exe xcheck` hang at startup (PR #42).
+
 **Enforced by** two checks, both run by `lean-ci.yml` on every pull request:
 
 - **The audit**, `lake exe audit` (`Tools/Audit.lean`). It runs after the build, as a separate

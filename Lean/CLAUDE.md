@@ -26,8 +26,10 @@ Run from `Lean/`, in bash (on Windows, Git Bash; elan installs the pinned toolch
    (`| tail`) hides that exit code: run `set -o pipefail` first, or don't pipe.
 3. `lake env leanchecker --fresh Oris` — replays every declaration through the kernel from
    scratch (about a minute); it must exit 0.
-4. When `Oris/RB/`, `Tools/XCheck.lean` or `../Rust/src/rbtree.rs` changes, the cross-check
-   (with `pipefail` on, so a failure anywhere in the pipe fails the command):
+4. When `Oris/RB/`, `Tools/XCheck.lean` or `../Rust/src/rbtree.rs` changes, or a module is
+   added under `Oris/` (`xcheck` imports all of `Oris`, and starts by evaluating every compiled
+   closed definition in it), the cross-check (with `pipefail` on, so a failure anywhere in the
+   pipe fails the command):
 
    ```
    set -o pipefail

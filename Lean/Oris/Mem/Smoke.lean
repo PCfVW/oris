@@ -14,6 +14,10 @@ step 2b replays the whole corpus.
 A record names an address as a mapping id plus an offset (`m0+0x430`); here the one mapping is
 at `m0 = 65536`, the first page-aligned address above the sentinels, and `m0 + 0x430` is that
 address. The fuel is 50 throughout, far more than these runs' trees need.
+
+The runs are `noncomputable`: only the kernel evaluates them. Compiled, they would be evaluated
+when a program importing `Oris` starts (`lake exe xcheck`), and the compiled memory, a chain of
+closures one per write, makes that evaluation take far longer than the kernel's.
 -/
 
 namespace Oris.Mem
@@ -23,7 +27,7 @@ def m0 : Nat := 65536
 
 /-- `examples/traces/handwritten/alloc-aligned.trace`'s first operation,
 `alloc_aligned h0 1000 64`, from an empty `Tree`. -/
-def allocAlignedRun0 : Option (Option Nat × State) :=
+noncomputable def allocAlignedRun0 : Option (Option Nat × State) :=
   (allocAligned 50 (some m0) 1000 64).run State.empty
 
 /-- `alloc-aligned.record`'s record #0: the payload `m0+0x40`; a fresh arena (`map t`), whose
@@ -38,7 +42,7 @@ theorem allocAligned_record0 :
 
 /-- The trace's second operation, `alloc_aligned h1 1000 4096`, on the state the first left,
 with its log emptied, and no mapping. -/
-def allocAlignedRun1 : Option (Option Nat × State) :=
+noncomputable def allocAlignedRun1 : Option (Option Nat × State) :=
   allocAlignedRun0.bind fun (_, s) => (allocAligned 50 none 1000 4096).run { s with log := [] }
 
 /-- `alloc-aligned.record`'s record #1: the payload `m0+0x1000`; the cached block taken
@@ -55,7 +59,7 @@ theorem allocAligned_record1 :
 
 /-- `examples/traces/handwritten/tree-coalesce.trace`, whole: five allocations, then frees that
 coalesce with the next block, the previous one and both, then `purge`. -/
-def treeCoalesceRun : M (List (Option Nat)) := do
+noncomputable def treeCoalesceRun : M (List (Option Nat)) := do
   let h0 ← alloc 50 (some m0) 1000
   let h1 ← alloc 50 none 1000
   let h2 ← alloc 50 none 1000
@@ -70,10 +74,11 @@ def treeCoalesceRun : M (List (Option Nat)) := do
   return [h0, h1, h2, h3, h4]
 
 /-- The run from an empty `Tree`. -/
-def treeCoalesceOut : Option (List (Option Nat) × State) := treeCoalesceRun.run State.empty
+noncomputable def treeCoalesceOut : Option (List (Option Nat) × State) :=
+  treeCoalesceRun.run State.empty
 
 /-- `tree-coalesce.record`'s events, records #0 to #10, in order. -/
-def treeCoalesceLog : List Event :=
+noncomputable def treeCoalesceLog : List Event :=
   [.map m0 65536, .split (m0 + 0x10) 1008, .mr (some (m0 + 0x410)),
    .mr none, .split (m0 + 0x410) 1008, .mr (some (m0 + 0x810)),
    .mr none, .split (m0 + 0x810) 1008, .mr (some (m0 + 0xc10)),

@@ -533,6 +533,12 @@ out:
   eleven-operation run, while the kernel's took a second. A deliberately wrong expectation
   fails, so the checks are not vacuous.
 
+**Found by CI.** The smoke runs, compiled, made `lake exe xcheck` hang: it imports all of
+`Oris`, and a program evaluates its compiled closed definitions when it starts. They are
+`noncomputable` now (only the kernel evaluates them), and `CONVENTIONS.md` says so for future
+runs; `xcheck` was not rerun after the commits that added `Oris/Mem/`, and `Lean/CLAUDE.md` now
+asks for it when a module is added.
+
 **Review.** A fresh reviewer read the diff against the Rust and `CONVENTIONS.md`. It found the
 transcription faithful but for one read: `realloc` and `realloc_aligned` read a neighbour's size
 even when the neighbour is used, where the Rust reads it only when it is free. That is fixed.
