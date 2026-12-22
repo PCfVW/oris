@@ -41,7 +41,9 @@ in the other modules of `Oris/RB/Heap/` (overview: `Oris/RB/Heap.lean`).
   root and `EraseAtClean` (`eraseCounted_refines`); its `Link` and `Promote` branches run no loop,
   so any fuel (`eraseCounted_link`, `eraseCounted_promote`). From an ordered, valid tree, the same
   bounds suffice with no further hypothesis (`insertCounted_spec`, `eraseCounted_spec`). Each
-  loop's doc repeats this.
+  loop's doc repeats this. The searches `tree.rs` calls (`lowerBound`, `upperBound`,
+  `predOrSucc`, added for the memory layer's step 2a) take fuel too; no theorem bounds it yet
+  (the memory layer's step 5).
 - `erase_fixup`'s root comes in two readings: `eraseFixup` reads it once on entry, as the Rust
   does, and `eraseFixupHpha` re-reads it, as `Cpp/hpha.cpp` does (reading it before testing
   `cur`'s colour, where HPHA's `&&` short-circuits: a read, so no field changes). They return
@@ -463,6 +465,93 @@ def eraseCounted (fuel : Nat) (h : Heap) (head node : Addr) : Option (Heap × Er
       else
         (eraseFixup fuel h head replChild).map fun (h, rotations) =>
           (h, .node, rotations)
+
+/-! ## The searches (`tree.rs`'s callers; the memory layer's step 2a)
+
+Reads only. `lower_bound`, `upper_bound` and `succ` call `head_ptr` first, whose lazy
+initialization the operations here leave to their caller, as `insertCounted` does: the `head`
+they take is initialized. Their loops take fuel, this file's one departure from the Rust's
+behaviour: `none` when it runs out. No theorem bounds it yet; the memory layer's step 5 will. -/
+
+/-- `NodeBase::is_nil`: `raw_child(this, Right) == this`. Only the initialized sentinel is its
+own right child. -/
+def isNil (h : Heap) (a : Addr) : Bool := childAt h a .right == a
+
+/-- The descent of `rbtree.rs` `IntrusiveMultiRbTree::lower_bound`, from its test
+`while cur != end`, with `T::cmp_key(cur, key)` as `cmp (key cur) k`: on `Less` it goes right,
+otherwise it records `cur` as the best so far and goes left. -/
+def lowerBoundLoop {α : Type _} (cmp : α → α → Ordering) (key : Addr → α) (h : Heap)
+    (head : Addr) (k : α) : Nat → Addr → Addr → Option Addr
+  | 0, _, _ => none
+  | fuel + 1, best, cur =>
+    if cur != head then
+      if cmp (key cur) k == .lt then
+        lowerBoundLoop cmp key h head k fuel best (childAt h cur .right)
+      else lowerBoundLoop cmp key h head k fuel cur (childAt h cur .left)
+    else some best
+
+/-- `rbtree.rs` `IntrusiveMultiRbTree::lower_bound`: the first element not ordered before `k`.
+The outer `none` is fuel; `some head` is the Rust's `None` (`best == end`). The descent starts
+from `root()`, the sentinel's left child. -/
+def lowerBound {α : Type _} (cmp : α → α → Ordering) (key : Addr → α) (fuel : Nat) (h : Heap)
+    (head : Addr) (k : α) : Option Addr :=
+  lowerBoundLoop cmp key h head k fuel head (childAt h head .left)
+
+/-- The descent of `rbtree.rs` `IntrusiveMultiRbTree::upper_bound`, from its test
+`while cur != end`: on `Greater` it records `cur` and goes left, otherwise it goes right. -/
+def upperBoundLoop {α : Type _} (cmp : α → α → Ordering) (key : Addr → α) (h : Heap)
+    (head : Addr) (k : α) : Nat → Addr → Addr → Option Addr
+  | 0, _, _ => none
+  | fuel + 1, best, cur =>
+    if cur != head then
+      if cmp (key cur) k == .gt then
+        upperBoundLoop cmp key h head k fuel cur (childAt h cur .left)
+      else upperBoundLoop cmp key h head k fuel best (childAt h cur .right)
+    else some best
+
+/-- `rbtree.rs` `IntrusiveMultiRbTree::upper_bound`: the first element ordered strictly after
+`k`. As for `lowerBound`, `some head` is the Rust's `None`. -/
+def upperBound {α : Type _} (cmp : α → α → Ordering) (key : Addr → α) (fuel : Nat) (h : Heap)
+    (head : Addr) (k : α) : Option Addr :=
+  upperBoundLoop cmp key h head k fuel head (childAt h head .left)
+
+/-- `pred_or_succ`'s climb, from its `loop`: while `cur` is a side-`s` child, step up to
+`xessor` and read its parent; then return `xessor`. -/
+def climb (h : Heap) (s : Side) : Nat → Addr → Addr → Option Addr
+  | 0, _, _ => none
+  | fuel + 1, cur, xessor =>
+    if parentSide h cur != s then some xessor
+    else climb h s fuel xessor (parent h xessor)
+
+/-- `pred_or_succ`'s descent, from its `loop`: to the side-`o` extreme of the subtree at
+`xessor`, stopping when the next child is nil (`is_nil`). -/
+def toExtreme (h : Heap) (o : Side) : Nat → Addr → Option Addr
+  | 0, _ => none
+  | fuel + 1, xessor =>
+    let next := childAt h xessor o
+    if isNil h next then some xessor else toExtreme h o fuel next
+
+/-- `NodeBase::pred_or_succ`: the tree-order predecessor (`s = .left`) or successor
+(`s = .right`) of `this`. It walks the equal-key chain first: the side-`s` neighbour `cur`, if
+its parent is null (a chained member that is not attached), is the answer. Otherwise, from
+`cur`, it climbs while `cur` is a side-`s` child if `cur`'s side-`s` child is nil, and descends
+to the other side's extreme of that child if not. The result may be the sentinel. -/
+def predOrSucc (fuel : Nat) (h : Heap) (this : Addr) (s : Side) : Option Addr :=
+  let cur := neighbour h this s
+  let curParent := parent h cur
+  if curParent == null then some cur
+  else
+    let firstChild := childAt h cur s
+    if isNil h firstChild then climb h s fuel cur curParent
+    else toExtreme h s.other fuel firstChild
+
+/-- `rbtree.rs` `IntrusiveMultiRbTree::succ`: `pred_or_succ(node, Right)`; `some head` is the
+Rust's `None`. -/
+def succ (fuel : Nat) (h : Heap) (node : Addr) : Option Addr := predOrSucc fuel h node .right
+
+/-- `rbtree.rs` `next`: the next member of `node`'s equal-key chain, its right neighbour (`node`
+itself when it has no duplicates). -/
+def next (h : Heap) (node : Addr) : Addr := neighbour h node .right
 
 end Heap
 
