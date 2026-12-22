@@ -1,7 +1,7 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
-*Status: proposed, 2026-12-21. Nothing is agreed yet: §6 lists the questions to settle before
-step 1, and §7 will record the decisions.*
+*Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
+decisions. Next: step 1.*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -119,7 +119,7 @@ cross-port invariant freezes it. As for the heap layer, the proofs are about the
   `shift`, `merge`, `tree+`/`tree-` (with the branch and the rotation count), `list+`/`list-` and
   `mr`. `examples/traces/EVENTS.md` lists where each one is emitted.
 
-## 2. Modelling decisions (proposed)
+## 2. Modelling decisions (agreed, §7)
 
 | Question | Proposal | Why |
 |---|---|---|
@@ -204,11 +204,17 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    - `free` returns the block to the stores;
    - `realloc` and `realloc_aligned` return `None` with the allocation unchanged, or a payload of
      at least the new size: the same one (shrinking, or growing into the next block), the
-     previous block's (aligned) payload (growing into it), or a fresh allocation;
+     previous block's (aligned) payload (growing into it), or a fresh allocation.
+     `realloc_aligned`'s payload is aligned, given a pointer already aligned (below);
    - `resize` keeps the payload where it is and returns its resulting size, at least the request
      if and only if it could grow.
 
-   Each keeps `Inv`.
+   Each keeps `Inv`, with no hypothesis on the pointer's alignment. Only one clause takes one,
+   "`realloc_aligned`'s payload is aligned": the pointer passed is already aligned to the
+   alignment, as its Rust contract says (`tree.rs`, `# Safety`). Without it, shrinking or
+   growing into the next block returns the pointer unchanged, misaligned; a `_needs_` theorem on
+   that clause shows it. A program does not have to supply it: the routing lemma of theorem 8
+   does.
 8. **What a program can rely on** [steps 6a, 6b].
    A payload's size here is `n`: what the caller asked for at `alloc`, `alloc_aligned`,
    `realloc` or `realloc_aligned`, or what `resize` last returned (less than the request when it
@@ -220,12 +226,17 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
      adds bytes that hold the absorbed block's old header and index entry. Neither is within the
      first `n` bytes.) `realloc` and `realloc_aligned` keep the data: the first `min(n, n')`
      bytes of the payload they return are the old payload's, `n'` the new request, whether the
-     block stays, grows into a neighbour or is reallocated. At `realloc_aligned`, that the
-     pointer is already aligned is what puts the new payload at or below the old one when it
-     grows into the previous block, so that no header written before the copy lands in the
-     data.
+     block stays, grows into a neighbour or is reallocated. When `realloc` or `realloc_aligned`
+     grows into the previous block, the new payload starts strictly below the old one, whether
+     or not the old pointer is aligned. That move is taken only when growing into the next
+     block alone falls short while the previous block, its header and the next block together
+     suffice, so the alignment offset is less than the previous block's size plus its header.
+     No write before the copy, header or index entry, lands in the data; the nearest, `merge`'s
+     write of the following block's `prev` word, is just past its end.
    - **A program that writes only inside its live payloads never disturbs Oris.** Such a write
      keeps `Inv`.
+   - **`Orisnik::realloc_aligned` returns an aligned payload from the tree for any live
+     pointer,** aligned or not: the routing lemma below, with theorem 7.
 
    Then the headline theorem: **from an empty `Tree`, `Inv` holds after any sequence of
    operations and of the program's writes that meets the callers' contracts**. Every word of a
@@ -235,8 +246,19 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    - a pointer that this `Tree` returned and that is still live at `free`, `realloc`,
      `realloc_aligned` and `resize`;
    - an alignment that is a power of two above 8 (`GlobalAlloc` and `orisnik.rs` send smaller
-     ones to the unaligned path), and at `realloc_aligned`, a pointer already aligned to it;
+     ones to the unaligned path);
    - every write of the program inside a live payload.
+
+   **The routing lemma** (decision 1). `Orisnik::realloc_aligned` calls `Tree::realloc_aligned`
+   only with a pointer already aligned to the alignment, whatever pointer it was given: before
+   its bucket test, it sends a misaligned pointer to allocate, copy and free, and the bucket
+   test then sends a bucket pointer to the bucket path. This discharges the hypothesis of
+   theorem 7's alignment clause; the induction above needs no alignment hypothesis on pointers
+   either way. The lemma is stated on a transcription of that function's branches, with the
+   bucket test (`ptr_in_bucket`) and the bucket path as inputs; `bucket.rs` stays outside the
+   layer (§8). The case it covers, a reallocation with an alignment larger than the
+   allocation's, does not arise through `GlobalAlloc`, whose layout is fixed: it arises
+   through `Allocator::grow` (`allocator_trait.rs`) and the C API (`oris_realloc_aligned`).
 
    Requests above `MAX_ALLOCATION` need no hypothesis: they return `None` before touching
    anything. `GlobalAlloc`'s safety contract gives the first two for the calls that reach the
@@ -278,10 +300,12 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
 | 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
-| 6b | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data | — |
+| 6b | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1) | — |
 | 7 | Theorem 9 | — |
 
 ## 6. Questions to settle
+
+*All settled on 2026-12-22 as proposed below, with question 4 widened by decision 1 (§7).*
 
 1. **One memory, or separate maps?** Proposed: one word memory with the tree as a view (§2).
    - The alternative keeps three maps, one per kind of object (headers, list links, the heap
@@ -290,7 +314,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
      stated exactly right.
    - With one memory, a clobber breaks `Inv`, and the proof cannot go through.
 2. **How to cross-check the model?** Proposed: **replay the trace corpus** (`examples/traces/`:
-   22,084 operations in 19 traces, 21 of them `purge`; 7,488 entries have tree lines) and require
+   22,110 operations in 20 traces, 22 of them `purge`; 7,489 entries have tree lines) and require
    each record's tree lines to come out identical:
    - `map t`, `unmap` of tree arenas, `split`, `shift`, `merge`;
    - `tree+`/`tree-` with branch and rotation count;
@@ -323,9 +347,10 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
      payload words and the program's writes (§2), so that theorem 8 can say that `tree.rs` never
      writes into a live allocation and that `realloc` keeps the data.
    - Out: `release_idle_on_drop` (`Drop`).
-4. **Is `orisnik.rs`'s routing part of this layer?** Proposed: only as far as the replay needs it.
-   Its theorems (which requests reach the tree, the guard's `inflate`) belong with the bucket path,
-   a tier of its own after this one.
+4. **Is `orisnik.rs`'s routing part of this layer?** Proposed: only as far as the replay needs it,
+   plus the routing lemma of `realloc_aligned` (decision 1). Its other theorems (which requests
+   reach the tree, the guard's `inflate`) belong with the bucket path, a tier of its own after
+   this one.
 5. **The address bound.** `align_up(addr, alignment)` computes `addr + alignment - 1` unchecked
    (`align.rs`'s `round_up`). The alignment is a power of two no larger than `MAX_ALLOCATION`,
    so at most `2^63`, and the sum wraps only for an address at or above `2^63`. Proposed: a
@@ -347,11 +372,42 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 
 ## 7. Decisions
 
-None yet.
+1. **`Tree::realloc_aligned`'s result is aligned given an aligned pointer, and a routing lemma
+   in this layer discharges that hypothesis** (decided 2026-12-22). The hypothesis transcribes
+   the Rust's own contract (`tree.rs`, `# Safety`, and its `debug_assert!`). It is needed only
+   for the alignment of the result, and a `_needs_` theorem on that clause shows it: the
+   in-place paths return the pointer unchanged. Keeping `Inv` and keeping the data need no
+   such hypothesis. The routing lemma (§4, theorem 8) shows that `Orisnik::realloc_aligned`
+   meets it for any live pointer, so the program's contract has no alignment clause on
+   pointers. Before this decision, §4 put that clause in the program's contract, for the whole
+   induction, and said `GlobalAlloc`'s contract gave it; it does only together with theorem 7,
+   since `GlobalAlloc::realloc` promises the layout of the allocation, not an aligned pointer.
+   §4 also credited the aligned pointer for keeping the data when `realloc_aligned` grows into
+   the previous block. The fit test does that: growing into the next block alone falls short
+   while the previous block, its header and the next block together suffice, which puts the
+   new payload strictly below the old one.
+2. **One word memory, with the tree as a view** (decided 2026-12-22; §6, question 1). A write
+   that clobbers a live header, list link or tree node then breaks `Inv`, so no proof can hide
+   it behind a disjointness side condition stated too weakly.
+3. **The model is cross-checked by replaying the trace corpus** (decided 2026-12-22; §6,
+   question 2). Each record's tree lines and the results of the operations that reach the tree
+   must come out identical. The records come from the HPHA oracle, so the model is checked
+   against the 2007 original, not only against `orisnik`. The `rbtree.rs` cross-check stays.
+4. **Scope: `realloc`, `realloc_aligned`, `resize`, `purge` and the program's writes are in;
+   `Drop` is out** (decided 2026-12-22; §6, question 3). Theorem 8 needs the payload words.
+5. **`orisnik.rs`'s routing: only what the replay needs, plus decision 1's lemma** (decided
+   2026-12-22; §6, question 4). The rest goes with the bucket path's tier.
+6. **Every arena lies below `2^63`** (decided 2026-12-22; §6, question 5): a hypothesis on
+   `os::map`'s answers, carried by the invariant, from which theorem 1 shows that no address sum
+   wraps.
+7. **A recorded PWEAK run is its own pull request, outside this layer's steps** (decided
+   2026-12-22; §6, question 6). It needs a recording shim around `orisnik` that does not
+   allocate. It does not block step 2b: it joins the corpus when it is ready.
 
 ## 8. What stays outside the memory layer
 
-- **`bucket.rs`**, the small-allocation path, and `orisnik.rs`'s routing (§6, question 4).
+- **`bucket.rs`**, the small-allocation path, and `orisnik.rs`'s routing (§6, question 4),
+  except the routing lemma of `realloc_aligned` (decision 1).
 - **`Drop` and `release_idle_on_drop`**, undefined behaviour, provenance and aliasing. Miri
   remains the gate for those.
 - **The OS**: `os::map` and `os::unmap` are inputs and effects, not modelled code.
