@@ -438,11 +438,11 @@ theorem eraseFixup_cached_eq (hl : Located h head cur P S x path)
 
 It is an equality of whole heaps and rotation counts, so the Rust inherits everything proven
 about the HPHA reading. If the theorem turns out false, the counterexample is a fidelity bug in
-both ports. It would then be fixed as a patch, with an entry in `Cpp/ERRATA.md`
+both ports. It would then be fixed as a patch, with an entry in `docs/errata/README.md`
 (`ROADMAP.md`, § Versioning policy).
 
 **As built** (step 3d, 2026-12-06). The theorem holds with the expected hypotheses, so there is
-no fidelity bug and no `Cpp/ERRATA.md` entry; its proof follows the general argument above
+no fidelity bug and no `docs/errata/README.md` entry; its proof follows the general argument above
 (§4, theorem 5). In the finish, both final writes land on the same address when `p` was not the
 root, and on two black nodes when it was (the old `p`, made black by the fourth case; the new
 root, which took the root's colour, black, or was made black by the first case).

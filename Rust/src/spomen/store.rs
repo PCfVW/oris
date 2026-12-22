@@ -162,7 +162,7 @@ impl RecordStore {
     /// allocates — see `spomen::record`'s "global allocator" section) *before* calling, so
     /// nothing in here allocates or can observe a half-updated store.
     ///
-    /// Call this only once the new allocation has *succeeded* — see `Cpp/ERRATA.md`'s
+    /// Call this only once the new allocation has *succeeded* — see `docs/errata/README.md`'s
     /// E9 correction: HPHA's own caller guards on `newPtr`, so a failed realloc never
     /// reaches here and the original record survives untouched.
     pub(crate) fn replace(&self, ptr: NonNull<u8>, fresh: Record) -> Option<DebugInfo> {

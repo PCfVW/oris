@@ -17,7 +17,12 @@ arithmetic of the tree path's normalization and growth and of the bucket size cl
 
 `alloc_aligned`'s guard is stated directly on its expression (`alloc_aligned_guard`), and the
 plain small-allocation path (`is_small_allocation`, `clamp_small_allocation`, `guard::inflate`,
-`bucket_spacing_function`, in `orisnik.rs` `alloc`) is composed in `small_alloc_bucket`.
+`bucket_spacing_function`, in `orisnik.rs` `alloc`) is composed in `small_alloc_bucket`. The
+aligned bucket path (`bucket_alloc_aligned`'s `round_up(size + guard, alignment)`) is in
+`alignedBucket_spec` and `alignedBucket_slots_aligned`; `realloc_aligned`'s bucket branch moves
+through the same bucket (`bucket_realloc_aligned`). ERRATA E11, HPHA's version of that branch,
+which skips the round-up and which the ports followed up to v0.3.2, is in
+`plainBucket_misaligned` (`docs/errata/E11-aligned-bucket-realloc.md`).
 
 **Departures from the Rust: none.** Every definition above transcribes its Rust expression;
 `isSmall` and `clampSmall` take the guard size as a parameter where the Rust reads the constant
@@ -406,7 +411,7 @@ theorem isSmall_iff (guard size : Usize) :
 For every guard (the Rust's is 0 or 16): the inflated size is `max(s + guard, 8)` (neither step
 overflows), the bucket is one of the 32, and its element size holds `s` and the guard and is
 less than one class (8 bytes) above the inflated size. (The aligned bucket path takes the bucket
-of `round_up(size + guard, alignment)` instead; it is not covered here.) -/
+of `round_up(size + guard, alignment)` instead: `alignedBucket_spec`.) -/
 theorem small_alloc_bucket (guard s : Usize) (hs : isSmall guard s = true) :
     (clampSmall guard s + guard).toNat = max (s.toNat + guard.toNat) 8 ∧
     (bucketSpacing (clampSmall guard s + guard)).toNat < 32 ∧
@@ -422,5 +427,75 @@ theorem small_alloc_bucket (guard s : Usize) (hs : isSmall guard s = true) :
   have spec := bucketSpacing_spec (clampSmall guard s + guard) (by omega) (by omega)
   rw [hn] at spec
   exact ⟨hn, spec.1, by omega, spec.2.2⟩
+
+/-! ## The aligned bucket path, and ERRATA E11 (`docs/errata/E11-aligned-bucket-realloc.md`) -/
+
+/-- `bucket.rs` `init_page_at`: a bucket page's slot `j` is at `base + j * elemSize`, where
+`base` is the page's `PAGE_SIZE`-aligned mapping (the `Page` header sits at the page's tail). So
+every slot is aligned to `2^k ≤ PAGE_SIZE` as soon as the element size is a multiple of `2^k`. -/
+theorem bucketSlot_aligned (base e j k : Nat) (hbase : base % 65536 = 0) (hk : k ≤ 16)
+    (he : e % 2^k = 0) : (base + j * e) % 2^k = 0 := by
+  have hb : 2^k ∣ base :=
+    Nat.dvd_trans (Nat.pow_dvd_pow 2 hk) (Nat.dvd_of_mod_eq_zero (by simpa using hbase))
+  have hj : 2^k ∣ j * e := Nat.dvd_trans (Nat.dvd_of_mod_eq_zero he) (Nat.dvd_mul_left e j)
+  exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add hb hj)
+
+/-- **What `alloc_aligned` gets right.** `orisnik.rs` `alloc_aligned` sends a small request
+`size`, aligned to `alignment = 2^k ≤ 256` (`MAX_SMALL_ALLOCATION`), to the bucket of
+`round_up(x, alignment)`, where `x` is the inflated size `clamp_small_allocation(size) + guard`
+(`bucket_alloc_aligned`). For every `x` in `[1, 256]`, every such alignment and every guard: the
+bucket is one of the 32, its element size holds `x`, and it is a multiple of the alignment
+(`alignedBucket_slots_aligned`: so every slot of every page of that bucket is aligned). -/
+theorem alignedBucket_spec (x : Usize) (k : Nat) (hk : k ≤ 8) (h1 : 1 ≤ x.toNat)
+    (h2 : x.toNat ≤ 256) :
+    (bucketSpacing (roundUp x (BitVec.ofNat 64 (2^k)))).toNat < 32 ∧
+    x.toNat ≤ (bucketSpacingInverse (bucketSpacing (roundUp x (BitVec.ofNat 64 (2^k))))).toNat ∧
+    (bucketSpacingInverse (bucketSpacing (roundUp x (BitVec.ofNat 64 (2^k))))).toNat % 2^k
+      = 0 := by
+  have hpk : 2^k ≤ 2^8 := Nat.pow_le_pow_right (by decide) hk
+  obtain ⟨hr0, hxr, hrx⟩ := roundUp_spec x k (by omega) (by omega)
+  generalize roundUp x (BitVec.ofNat 64 (2^k)) = r at hr0 hxr hrx ⊢
+  have hk9 : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 := by omega
+  have hr256 : r.toNat ≤ 256 := by
+    rcases hk9 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp only [Nat.reducePow] at hr0 hrx <;> omega
+  obtain ⟨hi, hle, hlt⟩ := bucketSpacing_spec r (by omega) hr256
+  have he := (bucketSpacingInverse_toNat _ hi).2.2
+  refine ⟨hi, by omega, ?_⟩
+  rw [he] at hle hlt ⊢
+  rcases hk9 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp only [Nat.reducePow] at hr0 ⊢ <;> omega
+
+/-- **Every slot `alloc_aligned`'s bucket hands out is aligned**: `alignedBucket_spec` composed
+with `bucketSlot_aligned`, for every page-aligned page and every slot. This is also the
+arithmetic E11's fix relies on: `realloc_aligned`'s bucket branch moves through this same bucket
+(`bucket_realloc_aligned`, `round_up(x, alignment)` instead of `x`), so any slot it lands on is
+aligned. -/
+theorem alignedBucket_slots_aligned (x : Usize) (k : Nat) (hk : k ≤ 8) (h1 : 1 ≤ x.toNat)
+    (h2 : x.toNat ≤ 256) (base j : Nat) (hbase : base % 65536 = 0) :
+    (base + j *
+      (bucketSpacingInverse (bucketSpacing (roundUp x (BitVec.ofNat 64 (2^k))))).toNat) % 2^k
+      = 0 :=
+  bucketSlot_aligned base _ j k hbase (by omega) (alignedBucket_spec x k hk h1 h2).2.2
+
+/-- **E11, the defect.** HPHA's `realloc(void*, size_t, size_t)`, and `orisnik.rs` `realloc_aligned`
+up to v0.3.2, given a small, already aligned bucket pointer and a small `size` with `alignment ≤
+256`, call the plain `bucket_realloc`; when the request no longer fits the slot, it moves to the
+bucket of the inflated size alone, `clamp_small_allocation(size) + guard`, with no round-up to the
+alignment. For a 24-byte request the element size is 24 (40 under `debug-allocator`'s 16-byte
+guard), so every odd slot of every page of that bucket is at 8 modulo 16: misaligned for every
+alignment from 16 to 256. -/
+theorem plainBucket_misaligned (base j : Nat) (hbase : base % 65536 = 0) (hj : j % 2 = 1) :
+    (bucketSpacingInverse (bucketSpacing (clampSmall 0 24 + 0))).toNat = 24 ∧
+    (bucketSpacingInverse (bucketSpacing (clampSmall 16 24 + 16))).toNat = 40 ∧
+    (base + j * 24) % 16 = 8 ∧ (base + j * 40) % 16 = 8 ∧
+    ∀ k, 4 ≤ k → (base + j * 24) % 2^k ≠ 0 ∧ (base + j * 40) % 2^k ≠ 0 := by
+  have h24 : (base + j * 24) % 16 = 8 := by omega
+  have h40 : (base + j * 40) % 16 = 8 := by omega
+  refine ⟨by decide, by decide, h24, h40, fun k hk => ⟨?_, ?_⟩⟩ <;> intro h <;>
+  · have h16 : 2^4 ∣ 2^k := Nat.pow_dvd_pow 2 hk
+    have := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h16 (Nat.dvd_of_mod_eq_zero h))
+    simp only [Nat.reducePow] at this
+    omega
 
 end Oris.Arith

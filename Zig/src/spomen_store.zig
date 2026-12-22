@@ -143,7 +143,7 @@ pub const RecordStore = struct {
     /// frame) *before* calling, so nothing in here captures anything or can observe a
     /// half-updated store. Mirrors `orisnik`'s `replace(ptr, fresh)`.
     ///
-    /// Call this only once the new allocation has *succeeded* — see `Cpp/ERRATA.md`'s
+    /// Call this only once the new allocation has *succeeded* — see `docs/errata/README.md`'s
     /// E9 correction: HPHA's own caller guards on `newPtr`, so a failed realloc never
     /// reaches here and the original record survives untouched.
     pub fn replace(self: *RecordStore, ptr: [*]u8, fresh: Record) ?DebugInfo {

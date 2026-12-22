@@ -68,7 +68,7 @@ pub(crate) const fn is_small_allocation(size: usize) -> bool {
 /// Without `debug-allocator` (a guard of 0) this is `max(size, MIN_ALLOCATION)`. With it (a
 /// guard of 16, already more than `MIN_ALLOCATION`) it never raises anything: the guard alone
 /// fills the smallest class, so the debug record keeps the caller's size and the guard bytes
-/// start right after it, as in HPHA (`Cpp/ERRATA.md` E10's correction note).
+/// start right after it, as in HPHA (`docs/errata/README.md` E10's correction note).
 ///
 /// Two departures in form, none in value on any size HPHA's own `+` does not wrap:
 /// `saturating_add`, as in [`is_small_allocation`], because `realloc` clamps *before* it
@@ -643,9 +643,12 @@ impl Buckets {
     }
 
     /// Allocates `size` bytes on the bucket path, computing the bucket index from
-    /// `size` directly (used when a prior guard-byte/alignment adjustment already
-    /// produced the final target size — see `bucket_realloc`'s HPHA counterpart).
-    /// Ports `allocator::bucket_alloc`.
+    /// `size` directly. Ports `allocator::bucket_alloc`.
+    ///
+    /// Test-only: HPHA calls `bucket_alloc` from `bucket_realloc` alone, and
+    /// [`Buckets::realloc`] reaches the same bucket through [`Buckets::realloc_direct`],
+    /// which [`Buckets::alloc_direct`] serves.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn alloc(&self, size: usize) -> Option<NonNull<u8>> {
         debug_assert!(size <= MAX_SMALL_ALLOCATION);
@@ -700,6 +703,32 @@ impl Buckets {
     /// `ptr` must be a still-live bucket-path allocation this instance produced.
     #[must_use]
     pub(crate) unsafe fn realloc(&self, ptr: NonNull<u8>, size: usize) -> Option<NonNull<u8>> {
+        debug_assert!(size <= MAX_SMALL_ALLOCATION);
+        // SAFETY: forwarded from this function's own contract; bucket
+        // `bucket_spacing_function(size)`'s element size is the smallest class that
+        // holds `size`.
+        unsafe { self.realloc_direct(ptr, size, bucket_spacing_function(size)) }
+    }
+
+    /// [`Buckets::realloc`] with the bucket to move to chosen by the caller: in place if
+    /// the current slot's element size can already accommodate `size`, otherwise a new slot
+    /// from bucket `bi`, a copy, and the old slot freed. `Orisnik::bucket_realloc_aligned`
+    /// passes the bucket of `round_up(size, alignment)`, so that a move keeps the alignment
+    /// (`docs/errata/README.md` E11: HPHA's `bucket_realloc` takes the bucket of `size`
+    /// alone, which `realloc` keeps doing).
+    ///
+    /// # Safety
+    /// `ptr` must be a still-live bucket-path allocation this instance produced, and `bi`,
+    /// if below `NUM_BUCKETS`, must name a bucket whose element size is at least `size`
+    /// (an index past the last bucket panics in [`Buckets::alloc_direct`]).
+    #[must_use]
+    pub(crate) unsafe fn realloc_direct(
+        &self,
+        ptr: NonNull<u8>,
+        size: usize,
+        bi: usize,
+    ) -> Option<NonNull<u8>> {
+        debug_assert!(bi < NUM_BUCKETS && size <= bucket_spacing_function_inverse(bi));
         // SAFETY: forwarded from this function's own contract.
         let page = unsafe { ptr_get_page(ptr.as_ptr()) };
         // SAFETY: `page` is live (recovered from a live pointer, this function's
@@ -708,7 +737,8 @@ impl Buckets {
         if size <= elem_size {
             return Some(ptr);
         }
-        let new_ptr = self.alloc(size)?;
+        // Bucket `bi`'s slots hold at least `size` bytes (this function's contract).
+        let new_ptr = self.alloc_direct(bi)?;
         // SAFETY: `ptr` is valid for `elem_size` bytes (its slot's own size, an
         // upper bound on the live payload within it); `new_ptr` was just allocated
         // with room for at least `size > elem_size` bytes — copying `elem_size`

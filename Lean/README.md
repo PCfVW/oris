@@ -68,9 +68,14 @@ CI runs all four (`../.github/workflows/lean-ci.yml`).
   (`small_alloc_bucket`); the inverse is an inverse; the aligned shortcut agrees on every multiple
   of 8; `clamp_small_allocation` is `max(size, 8 - guard)` (HPHA's guard-aware clamp:
   `max(size, 8)` without the debug guard, the identity with it); and `is_small_allocation` cannot
-  be fooled by
-  wrap-around (`isSmall_iff`). The aligned bucket path, which rounds up to the alignment first,
-  is not covered.
+  be fooled by wrap-around (`isSmall_iff`).
+- The aligned bucket path, and ERRATA E11 (`../docs/errata/E11-aligned-bucket-realloc.md`): the
+  bucket `alloc_aligned` picks, `round_up(size + guard, alignment)`, holds the request and has an
+  element size that is a multiple of the alignment, so every slot of every page-aligned page of
+  it is aligned (`alignedBucket_spec`, `bucketSlot_aligned`, `alignedBucket_slots_aligned`);
+  `realloc_aligned`'s bucket branch moves through that same bucket. The bucket HPHA's version of
+  that branch moves to, chosen by the size alone, need not be: for a 24-byte request every odd
+  slot is at 8 modulo 16 (`plainBucket_misaligned`).
 
 **The red-black tree insert** (`Oris/RB/Fixup.lean`):
 

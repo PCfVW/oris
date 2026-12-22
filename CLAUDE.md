@@ -33,6 +33,9 @@ gate:
   `Cpp/oracle/letopis.patch`, and `examples/traces/EVENTS.md` is updated in the same commit.
 - Records are regenerated from the oracle (`Cpp/oracle/build_trace_oracle.ps1`, Windows +
   MSVC), never from a port; both ports must then reproduce them byte for byte.
+- A deliberate departure from HPHA that changes state transitions (a fix to a defined but wrong
+  behaviour, recorded in `docs/errata/README.md`) is applied to the oracle as well, as
+  `Cpp/oracle/errata/E<n>.patch`, in the same commit as the ports' fix.
 - `benchmarks/scripts/tracegen` changes regenerate the corpus (`tracegen generate`), and
   `tracegen verify` must pass.
 - The Lean model must follow: a change to `rbtree.rs`'s tree logic updates

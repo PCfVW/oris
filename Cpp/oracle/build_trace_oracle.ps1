@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Builds trace_replay.exe: the 2007 HPHA allocator, patched with letopis.patch in a scratch
-# copy, linked with trace_replay.cpp. The reference files ../hpha.h and ../hpha.cpp are never
-# modified (see ../NOTICE.md).
+# Builds trace_replay.exe: the 2007 HPHA allocator, patched in a scratch copy with letopis.patch
+# and then with every errata/E<n>.patch in order (fixes the ports also make, recorded in
+# docs/errata/README.md), linked with trace_replay.cpp. The reference files ../hpha.h and
+# ../hpha.cpp are never modified (see ../NOTICE.md).
 #
 #   pwsh Cpp/oracle/build_trace_oracle.ps1 [-OutDir <dir>]
 #
@@ -36,10 +37,20 @@ foreach ($name in 'hpha.h', 'hpha.cpp') {
 
 Push-Location $OutDir
 try {
-    git apply --check (Join-Path $oracle 'letopis.patch')
-    if ($LASTEXITCODE -ne 0) { throw 'letopis.patch no longer applies to ../hpha.h/../hpha.cpp' }
-    git apply (Join-Path $oracle 'letopis.patch')
-    if ($LASTEXITCODE -ne 0) { throw 'git apply failed' }
+    # letopis.patch first (the hooks), then the errata patches in numeric order, each written
+    # against the result of the ones before it. core.autocrlf=false keeps every intermediate
+    # file LF: with autocrlf on, git apply would write CRLF, and the next patch's LF context
+    # would no longer match.
+    $errata = @(Get-ChildItem (Join-Path $oracle 'errata') -Filter 'E*.patch' -ErrorAction SilentlyContinue |
+        Sort-Object { [int]($_.BaseName.Substring(1)) })
+    $patches = @(Join-Path $oracle 'letopis.patch') + @($errata | ForEach-Object { $_.FullName })
+    foreach ($patch in $patches) {
+        $name = Split-Path $patch -Leaf
+        git -c core.autocrlf=false apply --check $patch
+        if ($LASTEXITCODE -ne 0) { throw "$name no longer applies to ../hpha.h/../hpha.cpp" }
+        git -c core.autocrlf=false apply $patch
+        if ($LASTEXITCODE -ne 0) { throw "git apply $name failed" }
+    }
 
     $exe = Join-Path $OutDir 'trace_replay.exe'
     # `/Fo:` names a directory by its trailing separator. It is a forward slash, not a

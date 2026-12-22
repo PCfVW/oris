@@ -80,7 +80,7 @@ pub fn isSmallAllocation(comptime config: Config, size: usize) bool {
 /// With `config.debug` false (a guard of 0) this is `max(size, MIN_ALLOCATION)`. With
 /// it (a guard of 16, already more than `MIN_ALLOCATION`) it never raises anything: the
 /// guard alone fills the smallest class, so the debug record keeps the caller's size
-/// and the guard bytes start right after it, as in HPHA (`Cpp/ERRATA.md` E10's
+/// and the guard bytes start right after it, as in HPHA (`docs/errata/README.md` E10's
 /// correction note).
 ///
 /// Two departures in form, none in value on any size HPHA's own `+` does not wrap:
@@ -492,9 +492,11 @@ pub fn Buckets(comptime config: Config) type {
         }
 
         /// Allocates `size` bytes on the bucket path, computing the bucket index from
-        /// `size` directly (used when a prior guard-byte/alignment adjustment already
-        /// produced the final target size — see `realloc`'s HPHA counterpart). Ports
-        /// `allocator::bucket_alloc`.
+        /// `size` directly. Ports `allocator::bucket_alloc`.
+        ///
+        /// Used by tests only: HPHA calls `bucket_alloc` from `bucket_realloc` alone, and
+        /// `realloc` reaches the same bucket through `reallocDirect`, which `allocDirect`
+        /// serves. (`orisnik` gates its counterpart to its test build.)
         pub fn alloc(self: *Self, size: usize) ?[*]u8 {
             std.debug.assert(size <= MAX_SMALL_ALLOCATION);
             const bi = bucketSpacingFunction(size);
@@ -532,10 +534,30 @@ pub fn Buckets(comptime config: Config) type {
         ///
         /// `ptr` must be a still-live bucket-path allocation this instance produced.
         pub fn realloc(self: *Self, ptr: [*]u8, size: usize) ?[*]u8 {
+            std.debug.assert(size <= MAX_SMALL_ALLOCATION);
+            // Bucket `bucketSpacingFunction(size)`'s element size is the smallest class
+            // that holds `size`.
+            return self.reallocDirect(ptr, size, bucketSpacingFunction(size));
+        }
+
+        /// `realloc` with the bucket to move to chosen by the caller: in place if the
+        /// current slot's element size can already accommodate `size`, otherwise a new
+        /// slot from bucket `bi`, a copy, and the old slot freed.
+        /// `Orisnitsa.bucketReallocAligned` passes the bucket of `roundUp(size,
+        /// alignment)`, so that a move keeps the alignment (`docs/errata/README.md` E11: HPHA's
+        /// `bucket_realloc` takes the bucket of `size` alone, which `realloc` keeps
+        /// doing).
+        ///
+        /// `ptr` must be a still-live bucket-path allocation this instance produced, and `bi`,
+        /// if below `NUM_BUCKETS`, must name a bucket whose element size is at least `size`
+        /// (an index past the last bucket fails `allocDirect`'s bounds check before any copy).
+        pub fn reallocDirect(self: *Self, ptr: [*]u8, size: usize, bi: usize) ?[*]u8 {
+            std.debug.assert(bi < NUM_BUCKETS and size <= bucketSpacingFunctionInverse(bi));
             const page = ptrGetPage(ptr);
             const elem_size = page.elemSize();
             if (size <= elem_size) return ptr;
-            const new_ptr = self.alloc(size) orelse return null;
+            // Bucket `bi`'s slots hold at least `size` bytes (this function's contract).
+            const new_ptr = self.allocDirect(bi) orelse return null;
             // SAFETY: `ptr` is valid for `elem_size` bytes (its slot's own size, an upper
             // bound on the live payload within it); `new_ptr` was just allocated with
             // room for at least `size > elem_size` bytes — copying `elem_size` bytes

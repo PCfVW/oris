@@ -12,6 +12,16 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the aligned bucket path** (`Lean/Oris/Arith.lean`). `alignedBucket_spec`,
+  `bucketSlot_aligned` and `alignedBucket_slots_aligned`: every slot `alloc_aligned`'s bucket
+  hands out is aligned, for every small size and alignment, which is also the arithmetic of
+  E11's fix; `plainBucket_misaligned`: E11's defect, every odd slot of the 24-byte bucket at 8
+  modulo 16.
+- **Errata CI** (`.github/workflows/errata-ci.yml`): a comment in `Rust/` or `Zig/` that calls
+  something an HPHA quirk, bug or deviation must cite its erratum, and every erratum cited must
+  be in the register. The six such comments now cite E1, E5 and E11.
+- **A handwritten trace for E11** (`examples/traces/handwritten/realloc-aligned-bucket.trace`),
+  moving aligned bucket blocks at alignments 16 to 128 with the size's own bucket partly filled.
 - **Lean: the transfer theorems** (step 4c, the last step of the heap layer,
   `Lean/docs/heap-layer.md` §4 theorem 7; `Lean/Oris/RB/Heap/Spec.lean`). `insertCounted_spec`
   and `eraseCounted_spec`: `insert_spec` and `eraseAt_spec` for `rbtree.rs`'s pointer code. On a
@@ -110,6 +120,16 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Changed
 
+- **Lean: toolchain `v4.37.0`** (was `v4.36.0-rc2`), with Batteries pinned to its tag of the same
+  name and elan `4.5.0` in `lean-ci.yml` (was `4.2.4`). The vendored `Lean/RBTree/` was taken
+  again from upstream's `v4.37.0` commit, which changes one import that Batteries `v4.37.0`
+  deprecates (`Lean/RBTree/NOTICE.md`); every proof builds unchanged. `lake exe audit` also
+  recognises an equation lemma Lean generated about a foreign constant that is private to its
+  own module, as Lean `v4.37.0` makes `RBTree.RBNode.depth`'s matcher.
+- **The errata register moved** from `Cpp/ERRATA.md` to `docs/errata/README.md`, with a new
+  section E (open defects, none today), uniform fields for new entries (status, how it was found,
+  a reproducer, the code comments and Lean theorems that cite it) and one write-up file per entry
+  that needs more than a page. Every reference to it now points there.
 - **Lean: the cross-check no longer compares `erase_fixup`'s two root readings** (the heap
   layer's decision 8). `eraseCounted_spec` covers `erase_counted`'s call to `erase_fixup` from an
   ordered, valid tree, so the model's `eraseCounted` calls `eraseFixup` as the Rust calls `erase_fixup`;
@@ -170,6 +190,23 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Fixed
 
+- **ERRATA E11: an aligned realloc that moved between buckets lost its alignment**
+  (`docs/errata/E11-aligned-bucket-realloc.md`). `realloc_aligned(p, size, alignment)`, for a
+  small size and an alignment from 16 to 256, moved a block that outgrew its slot to the bucket
+  of its inflated size alone, not of that size rounded up to the alignment, and could return a
+  pointer only 8-byte aligned (`realloc_aligned(p, 24, 16)` after `alloc_aligned(16, 16)`), on
+  every surface: the allocator's own API, `GlobalAlloc::realloc`, the nightly `Allocator`
+  trait, `std.mem.Allocator.remap` and the C ABI. A size that is a multiple of its alignment was
+  safe in a normal build, so typed Rust allocations (`Vec<T>`, `Box<T>`) were; under the debug
+  allocator, whose guard enters the bucket choice, alignments of 32 or more were hit even then.
+  Inherited from the 2007 reference. Both ports now move through the bucket `alloc_aligned`
+  picks (`bucket_realloc_aligned` / `bucketReallocAligned`, over the new
+  `Buckets::realloc_direct` / `Buckets.reallocDirect`), and the trace oracle carries the same
+  fix as `Cpp/oracle/errata/E11.patch`, which `build_trace_oracle.ps1` now applies after
+  `letopis.patch`, as it will any `errata/E<n>.patch`. The records of `synthetic-mixed` and
+  `synthetic-realloc` were regenerated from it: each has one operation that now moves to a
+  different bucket. A departure from HPHA that changes requests which already worked, so it
+  ships in a minor release, not as a fidelity patch.
 - **`Cpp/oracle/build_trace_oracle.ps1` accepts an output directory containing a space.** Its
   `"/Fo:$OutDir\"` ended in `\"`, which escapes the closing quote once PowerShell quotes the
   argument, so `cl` rejected the command line. CI's temp path has no space and never hit it.
@@ -834,7 +871,7 @@ requires; findings are numbered as in
 
 ### Added
 
-- **[`Cpp/ERRATA.md`](Cpp/ERRATA.md)** — a register of defects found in the HPHA
+- **[`Cpp/ERRATA.md`](docs/errata/README.md)** — a register of defects found in the HPHA
   reference, split by what the ports actually do about each: fixed (E1–E5), deliberately
   preserved (E6–E7), unreachable through the ports' surface (E8), and already fixed by
   the author in a later revision (E9). Every entry carries a **Trace-visible** verdict —

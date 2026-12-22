@@ -400,8 +400,8 @@ contract).
 
 `RBTree/` is copied verbatim from `leanprover-community/batteries-recycling`. Do not edit it in
 place casually: any change is recorded in `RBTree/NOTICE.md`, file by file, with its reason, the
-way `Cpp/ERRATA.md` records departures from HPHA. New lemmas about the library go in `Oris/`,
-under the `Oris` namespace, not into `RBTree/`.
+way `docs/errata/README.md` records departures from HPHA. New lemmas about the library go in
+`Oris/`, under the `Oris` namespace, not into `RBTree/`.
 
 ---
 

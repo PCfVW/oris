@@ -186,16 +186,21 @@ def lintMarkdown (path : FilePath) : IO (Array String) := do
 
 /-- An equation lemma Lean generated, on first use, about a constant defined outside the `Oris`
 modules (`RBTree.RBNode.forM.match_1.eq_1`, ...): the lemma is filed under the module that used it,
-but its name is the foreign constant's. -/
+but its name is the foreign constant's. That constant may be private to the module defining it
+(since Lean `v4.37.0`, a matcher such as `RBTree.RBNode.depth.match_1` is): it is then found under
+that module's private name for it. -/
 def generatedForeign (env : Environment) (names : Array Name) (user : Name) : Bool :=
   let isEqn := match user with
     | .str _ s => s == "eq_def" || s == "splitter" || s == "eq_unfold" ||
         (s.startsWith "eq_" && (s.drop 3).all Char.isDigit && s.length > 3)
     | _ => false
-  isEqn && match env.getModuleIdxFor? user.getPrefix with
-    | some idx => names[idx.toNat]?.map (fun m => m.components.headD .anonymous != `Oris)
-        |>.getD false
-    | none => false
+  let foreign (m : Name) : Bool := m.components.headD .anonymous != `Oris
+  let owner := user.getPrefix
+  isEqn && match env.getModuleIdxFor? owner with
+    | some idx => names[idx.toNat]?.map foreign |>.getD false
+    | none => names.any fun m =>
+        foreign m && (env.getModuleIdxFor? (mkPrivateNameCore m owner)).bind
+          (fun idx => names[idx.toNat]?) == some m
 
 /-- The root namespace of a module name. -/
 def rootOf (n : Name) : Name := n.components.headD .anonymous

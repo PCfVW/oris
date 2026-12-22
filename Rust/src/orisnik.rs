@@ -452,6 +452,42 @@ impl Orisnik {
         unsafe { self.buckets.realloc(ptr, inflated) }
     }
 
+    /// [`Orisnik::bucket_realloc`]'s aligned counterpart: in place if the slot still
+    /// holds the inflated size, otherwise a move to the bucket [`Orisnik::bucket_alloc_aligned`]
+    /// picks, `round_up(size + MEMORY_GUARD_SIZE, alignment)`, every slot of which is
+    /// `alignment`-aligned. HPHA moves to the bucket of `size + MEMORY_GUARD_SIZE` alone,
+    /// which can return a misaligned pointer (`docs/errata/README.md` E11).
+    ///
+    /// `alignment` should be a power of two, as `realloc_aligned`'s `debug_assert!` and
+    /// HPHA's own assert require; otherwise the result is not aligned to it, but memory
+    /// stays safe (see the body).
+    ///
+    /// # Safety
+    /// `ptr` must be a still-live bucket-path allocation this instance produced, and
+    /// `alignment`-aligned; `size` is the caller's already-clamped target, with
+    /// `is_small_allocation(size)`, and `alignment` is at most `MAX_SMALL_ALLOCATION`.
+    #[must_use]
+    unsafe fn bucket_realloc_aligned(
+        &self,
+        ptr: NonNull<u8>,
+        size: usize,
+        alignment: usize,
+    ) -> Option<NonNull<u8>> {
+        // `unwrap_or` is unreachable-fallback here for the reason `bucket_alloc` gives.
+        let inflated = crate::guard::inflate(size).unwrap_or(size);
+        // For a power-of-two `alignment`: `inflated <= MAX_SMALL_ALLOCATION`, a multiple
+        // of `alignment`, so rounding up to `alignment` stays at most
+        // `MAX_SMALL_ALLOCATION`. The index names one of the buckets, whose element size
+        // is at least `inflated` and a multiple of `alignment`
+        // (`Oris.Arith.alignedBucket_spec`).
+        let bi = bucket::bucket_spacing_function(round_up(inflated, alignment));
+        // SAFETY: forwarded from this function's own contract. For any `alignment`,
+        // `round_up`'s `(x + (a - 1)) & !(a - 1)` clears at most the `a - 1` it added, so
+        // it is at least `inflated`: bucket `bi`, if it is one, holds `inflated` bytes per
+        // slot, and a larger index panics in `Buckets::alloc_direct` before any copy.
+        unsafe { self.buckets.realloc_direct(ptr, inflated, bi) }
+    }
+
     /// The bucket path's `resize` counterpart. Bucket slots never actually grow — this
     /// only ever reports the slot's own fixed, deflated size.
     ///
@@ -670,17 +706,16 @@ impl Orisnik {
         if unsafe { self.buckets.ptr_in_bucket(ptr) } {
             let size = bucket::clamp_small_allocation(size);
             if bucket::is_small_allocation(size) && alignment <= MAX_SMALL_ALLOCATION {
-                // Growing in place within the bucket path here delegates to
-                // `Buckets::realloc`, which is not itself alignment-aware — exactly
-                // mirroring HPHA's own `bucket_realloc` call. Soundness relies on
-                // the *original* allocation's bucket having been chosen by
-                // `Orisnik::alloc_aligned` (whose `round_up(size, alignment)` makes
-                // every slot in that bucket's pages a multiple of `alignment` from
-                // a `PAGE_SIZE`-aligned base, hence itself `alignment`-aligned) —
-                // this call does not re-establish that guarantee if it must move to
-                // a larger bucket, an inherited HPHA quirk, not a new one.
-                // SAFETY: `ptr` is a live bucket-path allocation.
-                let new_ptr = unsafe { self.bucket_realloc(ptr, size) };
+                // Deliberate deviation from HPHA (`docs/errata/README.md` E11): HPHA
+                // calls its unaligned `bucket_realloc` here, which, when the block
+                // outgrows its slot, moves it to the bucket of the size alone and can
+                // return a pointer that is not `alignment`-aligned. This port moves
+                // through the bucket `alloc_aligned` would pick, every slot of which
+                // is aligned; in place, the slot is aligned already (checked above).
+                // SAFETY: `ptr` is a live, `alignment`-aligned bucket-path allocation
+                // (checked above); `size` is clamped and small, and `alignment` is at most
+                // `MAX_SMALL_ALLOCATION` (both checked just above).
+                let new_ptr = unsafe { self.bucket_realloc_aligned(ptr, size, alignment) };
                 self.debug_replace(ptr, new_ptr, size, DebugSource::Buckets);
                 return new_ptr;
             }
@@ -701,7 +736,8 @@ impl Orisnik {
             // port preserves — capping at `size` is a correctness fix, not a
             // cross-port deviation the invariant cares about (it only changes what
             // stale bytes beyond the caller's own requested `size` end up copied,
-            // never any tree/bucket state transition).
+            // never any tree/bucket state transition). Recorded as
+            // `docs/errata/README.md` E5.
             // The payload length is `elem_size - MEMORY_GUARD_SIZE` (HPHA's own
             // `memcpy` length, see the plain `realloc` crossover above), capped at
             // `size` as described.
@@ -838,7 +874,7 @@ impl Orisnik {
     /// combined with the routing rule above, a sized free is only ever correct for a block
     /// that was never reallocated — one more reason to prefer [`Orisnik::free`]. The record
     /// holds the size asked for, sizes below the minimum allocation included, as in HPHA
-    /// (`Cpp/ERRATA.md` E10's correction note).
+    /// (`docs/errata/README.md` E10's correction note).
     ///
     /// # Safety
     /// `ptr`, if `Some`, must be a still-live allocation this instance produced with
@@ -1273,6 +1309,113 @@ mod tests {
             0,
             "purge must reclaim every page this test used"
         );
+    }
+
+    /// `docs/errata/README.md` E11's reproducer: with slot 0 of the 24-byte bucket
+    /// taken, HPHA's `realloc(p, 24, 16)` of a 16-byte aligned block moves it to slot 1
+    /// of that bucket, at 8 modulo 16. The port moves through the aligned bucket.
+    #[test]
+    fn realloc_aligned_bucket_move_keeps_the_alignment() {
+        let orisnik = Orisnik::new();
+        let other = orisnik.alloc(24).expect("OS map failed");
+        let ptr = orisnik.alloc_aligned(16, 16).expect("OS map failed");
+        // SAFETY: `ptr` is a live allocation of at least 16 bytes.
+        unsafe { ptr.as_ptr().write_bytes(0xA5, 16) };
+        // SAFETY: `ptr` is a live, 16-aligned allocation `orisnik` produced.
+        let moved = unsafe { orisnik.realloc_aligned(Some(ptr), 24, 16) }
+            .expect("growth within buckets never fails here");
+        assert_eq!(
+            moved.addr().get() % 16,
+            0,
+            "E11: the move lost the alignment"
+        );
+        // SAFETY: `moved` is a live allocation of at least 24 bytes, whose first 16 were
+        // written to `ptr` and copied by the move.
+        let preserved = unsafe { core::slice::from_raw_parts(moved.as_ptr(), 16) };
+        assert!(preserved.iter().all(|&b| b == 0xA5));
+        // SAFETY: `moved` is a live allocation `orisnik` produced, not used again.
+        unsafe { orisnik.free(Some(moved)) };
+        // SAFETY: `other` is a live allocation `orisnik` produced, not used again.
+        unsafe { orisnik.free(Some(other)) };
+        orisnik.purge();
+        assert_eq!(
+            orisnik.allocated(),
+            0,
+            "purge must reclaim every page this test used"
+        );
+    }
+
+    /// E11 across alignments and sizes: every `realloc_aligned` of an aligned small
+    /// block, growing or shrinking, in place or moved, returns an aligned pointer and
+    /// keeps the payload. A block of the target size is allocated first, so the plain
+    /// bucket the unfixed code moved to is partly filled.
+    #[test]
+    fn realloc_aligned_on_the_bucket_path_always_returns_an_aligned_pointer() {
+        const SIZES: [usize; 14] = [1, 8, 15, 16, 24, 33, 40, 64, 100, 127, 128, 200, 248, 256];
+        let orisnik = Orisnik::new();
+        for alignment in [16usize, 32, 64, 128, 256] {
+            for old_size in SIZES {
+                for new_size in SIZES {
+                    let filler = orisnik.alloc(new_size).expect("OS map failed");
+                    let ptr = orisnik
+                        .alloc_aligned(old_size, alignment)
+                        .expect("OS map failed");
+                    // SAFETY: `ptr` is a live allocation of at least `old_size` bytes.
+                    unsafe { ptr.as_ptr().write_bytes(0x3C, old_size) };
+                    // SAFETY: `ptr` is a live, `alignment`-aligned allocation `orisnik`
+                    // produced.
+                    let moved = unsafe { orisnik.realloc_aligned(Some(ptr), new_size, alignment) }
+                        .expect("OS map failed");
+                    assert_eq!(
+                        moved.addr().get() % alignment,
+                        0,
+                        "realloc_aligned({old_size} -> {new_size}, {alignment})"
+                    );
+                    let kept = old_size.min(new_size);
+                    // SAFETY: `moved` is a live allocation of at least `new_size >= kept`
+                    // bytes, whose first `kept` were written to `ptr` and kept or copied.
+                    let preserved = unsafe { core::slice::from_raw_parts(moved.as_ptr(), kept) };
+                    assert!(preserved.iter().all(|&b| b == 0x3C));
+                    // SAFETY: `moved` is a live allocation `orisnik` produced, not used again.
+                    unsafe { orisnik.free(Some(moved)) };
+                    // SAFETY: `filler` is a live allocation `orisnik` produced, not used again.
+                    unsafe { orisnik.free(Some(filler)) };
+                }
+            }
+        }
+        orisnik.purge();
+        assert_eq!(
+            orisnik.allocated(),
+            0,
+            "purge must reclaim every page this test used"
+        );
+    }
+
+    /// E11 under the debug allocator: its 16-byte guard enters the bucket choice, so even
+    /// a size that is a multiple of the alignment moved to the wrong bucket. With slot 0
+    /// of the 80-byte bucket taken, HPHA's `realloc(p, 64, 32)` of a 32-byte aligned block
+    /// returns 16 modulo 32; the port keeps the alignment and the guard ramp.
+    #[test]
+    #[cfg(feature = "debug-allocator")]
+    fn realloc_aligned_bucket_move_keeps_the_alignment_past_the_guard() {
+        let orisnik = Orisnik::new();
+        let other = orisnik.alloc(64).expect("OS map failed");
+        let ptr = orisnik.alloc_aligned(32, 32).expect("OS map failed");
+        // SAFETY: `ptr` is a live, 32-aligned allocation `orisnik` produced.
+        let moved = unsafe { orisnik.realloc_aligned(Some(ptr), 64, 32) }
+            .expect("growth within buckets never fails here");
+        assert_eq!(
+            moved.addr().get() % 32,
+            0,
+            "E11: the move lost the alignment"
+        );
+        // SAFETY: `moved` is a live bucket-path allocation of exactly 64 bytes.
+        assert!(unsafe { crate::spomen::guard::check_guard(moved, 64) });
+        // SAFETY: `moved` is a live allocation `orisnik` produced, not used again.
+        unsafe { orisnik.free(Some(moved)) };
+        // SAFETY: `other` is a live allocation `orisnik` produced, not used again.
+        unsafe { orisnik.free(Some(other)) };
+        orisnik.purge();
     }
 
     #[test]

@@ -42,7 +42,7 @@ v0.3.0 additions, as of PR #8 (the v0.3.0 branch), CI run on the hosted runners:
 | Rust `--features trace`: clippy, tests (MSRV 1.85 and stable) | CI | CI | CI |
 | Miri, `nightly` + `trace` features, doc tests included | — | CI — after a fix, see below | — (host-agnostic) |
 | Zig `zig build test` incl. the `.trace = true` instantiation (Debug / ReleaseSafe / ReleaseFast) | CI | CI | CI |
-| Trace corpus (19 traces): `orisnik` and `orisnitsa` reproduce every record; the 12 rejected traces are refused with their message | CI | CI | CI |
+| Trace corpus (20 traces): `orisnik` and `orisnitsa` reproduce every record; the 12 rejected traces are refused with their message | CI | CI | CI |
 | Trace corpus: HPHA oracle (patched scratch copy, MSVC) writes every record and refuses every rejected trace | CI | n/a (Win32-only) | n/a |
 | `tracegen verify` (corpus + bench checksums) | CI | CI | CI |
 | Benchmark tools build (`bench-rust`, `aggregate`, the two shims, `bench-zig`) | — | CI | — |

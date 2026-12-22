@@ -6,7 +6,7 @@ the transition (the specification) and the function in each port that emits it. 
 performs a transition somewhere else — or performs it without emitting — breaks the gate.
 
 Functions are named rather than given by line, so the table survives line drift (the same
-convention as [`Cpp/ERRATA.md`](../../Cpp/ERRATA.md)). The C++ events come from
+convention as [`docs/errata/README.md`](../../docs/errata/README.md)). The C++ events come from
 [`Cpp/oracle/letopis.patch`](../../Cpp/oracle/letopis.patch), applied to a scratch copy of
 `hpha.h`/`hpha.cpp` at build time; the reference files themselves are never modified.
 
