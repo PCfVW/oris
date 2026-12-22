@@ -63,6 +63,11 @@ axioms (`propext`, `Classical.choice`, `Quot.sound`). Concretely, never commit:
 is too slow for the kernel is a sign to restate the lemma (prove it for a symbolic `k`, as
 `and_not_two_pow_sub_one` does), not to switch to `native_decide`.
 
+A definition that only the kernel evaluates (a run the model is checked against by
+`decide +kernel`, as in `Mem/Smoke.lean`) is `noncomputable`. Compiled, a closed definition is
+evaluated when any program importing `Oris` starts, and `Tools/XCheck.lean` imports all of it:
+the smoke runs, compiled, made `lake exe xcheck` hang at startup (PR #42).
+
 **Enforced by** two checks, both run by `lean-ci.yml` on every pull request:
 
 - **The audit**, `lake exe audit` (`Tools/Audit.lean`). It runs after the build, as a separate
@@ -147,8 +152,15 @@ settles it. The current ones (update this table with the module docs):
 |---|---|---|
 | `Fixup.lean` | `erase_fixup`'s root: the model re-reads it, as HPHA does; the Rust reads it once | `eraseFixup_cached_eq` (step 3d): the two readings return the same heap on a tree with a black root (on a red root they can differ); at `erase_counted`'s call, the Rust's reading is proven correct from any ordered, valid tree (`eraseCounted_spec`, step 4c) |
 | `Fixup.lean` | `paint`, `setBlack`, `setRed` leave `nil` alone where the Rust's `make_black` writes the sentinel's colour bit | harmless: reachable only when an erase empties the tree, black over black |
-| `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); `insertDescent_refines` and `successorDescent_refines` (the descents); `insertCounted_refines` and `eraseCounted_refines` (`insert_counted`, and `erase_counted`'s `Node` branch); `eraseCounted_link` and `eraseCounted_promote` (the `Link` and `Promote` branches, which run no loop: any fuel); `insertCounted_spec` and `eraseCounted_spec` (from an ordered, valid tree, with the same bounds) |
+| `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); `insertDescent_refines` and `successorDescent_refines` (the descents); `insertCounted_refines` and `eraseCounted_refines` (`insert_counted`, and `erase_counted`'s `Node` branch); `eraseCounted_link` and `eraseCounted_promote` (the `Link` and `Promote` branches, which run no loop: any fuel); `insertCounted_spec` and `eraseCounted_spec` (from an ordered, valid tree, with the same bounds); the searches' loops (`lowerBound`, `upperBound`, `predOrSucc`), not yet: the memory layer's step 5 |
 | `Heap/Model.lean` | `eraseFixupHpha` reads the root before testing `cur`'s colour, where HPHA's `&&` short-circuits | harmless: a read |
+| `Mem/Block.lean` | addresses are `Nat`, and `ofAddr` keeps a pointer's low 64 bits | equal to the Rust's wherever no sum wraps: `Arith.lean`'s theorems, from the address bound; composed into the model at step 3 |
+| `Mem/Block.lean` | `set_next`'s subtraction truncates at 0 | the Rust's `debug_assert!` rules the case out; step 3's tiling shows it unreachable |
+| `Mem/Block.lean` | `headerOf`'s subtraction truncates at 0 | the Rust's contract (a live payload) rules the case out; step 3's invariant shows it unreachable |
+| `Mem/View.lean` | the write-back writes every word of its list's records, changed or not | step 4: `InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack` |
+| `Mem/Tree.lean` | the loops' fuel (with the searches') | not yet: steps 5 and 6 (the tree's and `extract_aligned`'s walks), step 7 (`purge`'s) |
+| `Mem/Tree.lean` | the copies are word copies in ascending order | sizes are multiples of 16, and the overlapping copy moves data down (`Arith.lean`'s `prevMove_below`); proven at step 6b |
+| `Mem/Tree.lean` | the OS's zeroing is an effect of the model; `os::unmap`'s is not modelled | the OS is an input (§2); nothing reads an unmapped word again, which step 7 shows |
 
 Lean's unused-variable linter does not see instance arguments: check by hand, by deleting it in
 a scratch copy, that every `[Std.TransCmp cmp]` a theorem takes is needed.
@@ -425,6 +437,11 @@ contract).
 | `Oris/RB/Heap/Footprint.lean` | What the tree's pointer code leaves alone (`Footprint`, `LinksClosed`) |
 | `Oris/RB/Heap/Chains.lean` | The equal-key chains (`Groups`, `Stored`, `Keyed`): every branch of the counted operations, with the chains |
 | `Oris/RB/Heap/Spec.lean` | The transfer theorems: `insert_spec` and `eraseAt_spec` for the pointer code, and order and validity across a `Promote`; `Tree.located_of_mem` |
+| `Oris/Mem.lean` | The memory layer's overview: imports its parts, says what each holds |
+| `Oris/Mem/Block.lean` | The word memory; `block.rs`'s header accessors and `list.rs`'s list, with their departures |
+| `Oris/Mem/View.lean` | The tree as a view of memory, the write-back, and §2's obligations, stated |
+| `Oris/Mem/Tree.lean` | `tree.rs`: the events, the state and every function of `docs/memory-layer.md` §1, with their departures |
+| `Oris/Mem/Smoke.lean` | Kernel-checked runs of the model against corpus records |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer) |
 | `docs/` | Design notes (`heap-layer.md`, `memory-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
 | `RBTree/` | Vendored, verbatim |
@@ -455,6 +472,14 @@ fails on any difference (the `xcheck` job of `lean-ci.yml`).
   write by write, and the cross-check runs it.
 - A change to `tree.rs`'s, `bucket.rs`'s or `align.rs`'s size arithmetic must update
   `Oris/Arith.lean` in the same commit.
+- A change to `tree.rs`'s, `block.rs`'s or `list.rs`'s memory code (any read or write of a
+  header, a list link or a payload word, any `chronicle!`, or their order), or to a constant
+  `Mem/` copies (`bucket.rs`'s `MAX_SMALL_ALLOCATION`), must update `Oris/Mem/Tree.lean` or
+  `Oris/Mem/Block.lean` in the same commit. A change to a tree node's layout (`NodeBase`'s fields,
+  `tag.rs`'s bits) or to `rbtree.rs`'s `head_ptr` must update `Oris/Mem/View.lean`. Either way
+  `Oris/Mem/Smoke.lean` must still build (and, from step 2b, the corpus replay must pass).
+- A regenerated record that `Oris/Mem/Smoke.lean` copies (`alloc-aligned.record`,
+  `tree-coalesce.record`) must update Smoke's expected events and results in the same commit.
 - A change to the trace format must change both the Rust producer and `Tools/XCheck.lean`.
 
 ## Toolchain

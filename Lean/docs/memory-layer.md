@@ -1,7 +1,7 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
-decisions. Step 1 done (2026-12-22). Next: step 2a.*
+decisions. Steps 1 and 2a done (2026-12-22; §9 for 2a, as built). Next: step 2b.*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -326,7 +326,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 |---|---|---|
 | 0 | This note, agreed (§7) | Decisions recorded |
 | 1 ✅ | Theorem 1, in `Arith.lean`; the address bound (§6, question 5) (2026-12-22) | `Arith.lean`'s "not modelled yet" list loses the tree path's items |
-| 2a | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) | `lake build --wfail` and the audit pass |
+| 2a ✅ | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) (2026-12-22) | `lake build --wfail` and the audit pass |
 | 2b | The cross-check (§6, question 2), in CI | Every trace of the corpus replays to its record's tree lines |
 | 3 | `Inv`'s layout parts; theorems 2 and 3 | — |
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
@@ -445,3 +445,106 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 - **The OS**: `os::map` and `os::unmap` are inputs and effects, not modelled code.
 - **`orisnitsa`**: as for the heap layer, the theorems carry over through the cross-port
   invariant, which the trace gate checks and nothing proves.
+
+## 9. Step 2a: plan and as built
+
+*Planned and built 2026-12-22, in PR #42. The plan as agreed, then "As built" at the end of the
+section.*
+
+Step 2a writes the executable model that steps 3 to 7 prove things about. It follows §2. These
+choices were made on 2026-12-22, when the step was planned:
+
+- **The tree's write-back covers a ghost list of the indexed nodes.** The model's state keeps
+  the list of tree nodes, which the Rust does not keep (`CONVENTIONS.md` § *Proof devices*,
+  ghost state), updated at each `tree+` and `tree-`. A tree operation runs the heap layer's
+  `insertCounted` or `eraseCounted` on the view `nodes m`, then writes all five words of every
+  node of `head :: node :: list` back into memory. Writing unchanged words is a departure that
+  step 4's obligations settle.
+- **`rbtree.rs`'s four searches go in `Oris/RB/Heap/Model.lean`**, with the rest of its pointer
+  code: `lower_bound`, `upper_bound`, `succ` (`pred_or_succ`) and `next`. They only read, apart
+  from the sentinel's lazy initialization.
+- **A few runs of the model are checked by the kernel** (`rfl` or `decide`): small sequences
+  whose memory and events are known from the corpus. They catch a transcription slip before
+  step 2b's replay; if the kernel's reduction proves too slow, they are dropped and the
+  decision recorded here.
+
+**Files.** A new directory `Oris/Mem/`, with an overview module `Oris/Mem.lean`, in the namespace
+`Oris.Mem`:
+
+| File | Content |
+|---|---|
+| `Mem/Block.lean` | The memory, `Mem := Addr → Word`, addressed by byte with words at multiples of 8; `block.rs`'s header accessors, in the Rust's read and write order, built on `Arith.lean`'s header-word functions; `list.rs`'s `ListLink` and `IntrusiveList` (`link_before`, `unlink`, `push_back`, `unlink_node`, the lazy `head_ptr`) |
+| `Mem/View.lean` | A node's five words (the parent word's colour in bit 0 and side in bit 1, as `tag.rs`); the view `nodes : Mem → Heap`; the key, a block's size read from memory; the write-back; §2's two obligations, stated as propositions for step 4 to prove |
+| `Mem/Tree.lean` | The events; the state (the cached block, `allocated_bytes`, the ghost node list); every `tree.rs` function of §1, one memory write per Rust write and one event per `chronicle!`; the program's write |
+| `Mem/Smoke.lean` | The kernel-checked runs |
+
+Each public operation takes as input the OS's answer to its one possible `os::map` call: a base,
+or none. The model zeroes the mapped words, which is the OS's effect, and `add_block`'s
+read-modify-writes rely on it. `realloc`'s and `realloc_aligned`'s copies are word copies, in
+ascending order when growing into the previous block (§2).
+
+**Departures to list** (the module docs and `CONVENTIONS.md`'s table):
+- the fuel of the loops: `none` when it runs out;
+- addresses as `Nat`: equal to the Rust's wherever no sum wraps, which `Arith.lean`'s theorems
+  give from the address bound;
+- `set_next`'s subtraction, truncated where the Rust's `debug_assert!` rules it out;
+- the OS's zeroing, as an effect of the model;
+- the write-back's unchanged words.
+
+The `debug_assert!`s are not modelled. `Drop`, `release_idle_on_drop` and `orisnik.rs`'s routing
+stay out; the routing is step 2b's replay.
+
+**Commits**, on the branch `lean/memory-step-2a`:
+1. this plan;
+2. the searches in the heap model;
+3. the memory, `block.rs` and `list.rs`;
+4. the view, its write-back and the obligations;
+5. `tree.rs`, with events;
+6. the kernel-checked runs;
+7. the step's documentation (`CONVENTIONS.md` § *Finishing a step*);
+8. a consistency pass by a fresh reviewer.
+
+**Verification.** Every commit passes `lake build --wfail`, `lake exe audit` and
+`lake env leanchecker --fresh Oris`, chained so that a failure stops the commit. Commit 2 changes
+`Oris/RB/`, so the Rust-against-Lean cross-check also runs: 20,000 operations, 0 mismatches.
+
+**Found on the way.** `block.rs`'s doc on `size_and_flags` says the size includes the header;
+the code (`next = mem + size`) and `examples/traces/GRAMMAR.md` say it is the payload's. That is
+a Rust doc fix, for a separate pull request.
+
+**As built.** The files, commits and checks are as planned, with an overview module,
+`Oris/Mem.lean`; the consistency pass is its own commit (commit 8). What the plan did not spell
+out:
+- An erase writes back over `treeHead :: L`, not `treeHead :: node :: L`: the erased node is
+  already in `L`, and a list naming it twice could never meet the second obligation's "records
+  apart". So `EraseWritesWithin` is stated over `treeHead :: L`.
+- The model runs in `StateT State Option`: the state is the memory, the cached block,
+  `allocated_bytes`, the ghost list and the log; the `Option` fails only when the fuel runs out,
+  and each function gives its one fuel to every loop it runs.
+- Code the Rust writes out in full in several functions (`realloc`'s, `realloc_aligned`'s and
+  `resize`'s shrink, and their remainder splits) is written out in full here too, as
+  `CONVENTIONS.md`'s transcription rule 4 asks.
+- The searches return the sentinel for the Rust's `None` in `Heap/Model.lean`, and `Mem/View.lean`
+  turns it into `none` (`ofSearch`).
+- The kernel-checked runs (`Mem/Smoke.lean`) cover `alloc-aligned.record`'s records #0 and #1
+  (the 32-byte shift into the front fence, the padding split off, `tree+`) and the whole of
+  `tree-coalesce.record` (merges in both directions, `tree+` and `tree-`, `purge`'s unmap), each
+  in about a second. They use `decide +kernel`: the elaborator's own evaluation timed out on the
+  eleven-operation run, while the kernel's took a second. A deliberately wrong expectation
+  fails, so the checks are not vacuous.
+
+**Found by CI.** The smoke runs, compiled, made `lake exe xcheck` hang: it imports all of
+`Oris`, and a program evaluates its compiled closed definitions when it starts. They are
+`noncomputable` now (only the kernel evaluates them), and `CONVENTIONS.md` says so for future
+runs; `xcheck` was not rerun after the commits that added `Oris/Mem/`, and `Lean/CLAUDE.md` now
+asks for it when a module is added.
+
+**Review.** A fresh reviewer read the diff against the Rust and `CONVENTIONS.md`. It found the
+transcription faithful but for one read: `realloc` and `realloc_aligned` read a neighbour's size
+even when the neighbour is used, where the Rust reads it only when it is free. That is fixed.
+Its other findings were applied: `headerOf`'s truncating subtraction listed as a departure;
+`purge`'s fuel owed at step 7; the smoke runs' claims narrowed (three runs, five theorems); the
+keeping-in-step rule extended to the node layout (`NodeBase`, `tag.rs`), `MAX_SMALL_ALLOCATION`
+and the records `Smoke.lean` copies; unproven facts in module docs worded as what the model
+relies on. One was declined: `Heap/Model.lean`'s "this file's one departure" (from the Rust's
+behaviour) predates this step and stays true, since the other listed departure there is a read.

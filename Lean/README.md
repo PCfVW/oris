@@ -40,11 +40,12 @@ CI runs all four (`../.github/workflows/lean-ci.yml`).
 | `Oris/Arith.lean` | Size arithmetic: `round_up`, `normalize_size`, `MAX_ALLOCATION`, `Tree::grow`, `alloc_aligned`'s guard, the bucket size classes, the tree path's block arithmetic (the memory layer's step 1) |
 | `Oris/RB/Fixup.lean` | `rbtree.rs`'s `insert_fixup`, `insert_counted`, `erase_fixup` and `erase_counted` (its `Node` branch), on zippers |
 | `Oris/RB/Heap.lean`, `Oris/RB/Heap/` | The same functions as pointer code on a model heap, one write per Rust write (`Heap/Model.lean`); the abstraction relation to zippers (`Heap/Rep.lean`), and refinement proofs for `rotate`, `attach_to`, `substitute_with`, `switch_with` (`Heap/Structural.lean`), `insert_fixup` (`Heap/InsertFixup.lean`) and `erase_fixup` (`Heap/EraseFixup.lean`), the agreement of `erase_fixup`'s two root readings (`Heap/CachedRoot.lean`), the counted operations' descents and `Node` branches (`Heap/Counted.lean`), what the tree's pointer code leaves alone (`Heap/Footprint.lean`), the equal-key chains, every branch of the counted operations (`Heap/Chains.lean`), and the transfer theorems, `insert_spec` and `eraseAt_spec` for the pointer code, and order and validity across a `Promote` (`Heap/Spec.lean`); `Heap.lean` gives the overview (the plan: `docs/heap-layer.md`) |
+| `Oris/Mem.lean`, `Oris/Mem/` | The memory layer's model (`docs/memory-layer.md`, step 2a): one word memory, `block.rs` and `list.rs` (`Mem/Block.lean`), the tree as a view of it with the write-back's obligations (`Mem/View.lean`), `tree.rs` with its events (`Mem/Tree.lean`), and kernel-checked runs against corpus records (`Mem/Smoke.lean`) |
 | `Oris.lean` | Imports every proof module (what the kernel replay checks) |
 | `Tools/Audit.lean` | `lake exe audit`: the axiom audit, the import and namespace checks, and the lint, run outside the build |
 | `Tools/XCheck.lean` | `lake exe xcheck`: replays `rbtree.rs`'s cross-check trace through both models |
 | `docs/heap-layer.md` | The design note for the pointer layer: the model, the theorems, the plan (every step done) |
-| `docs/memory-layer.md` | The design note for the memory layer (`tree.rs`): the model, the invariant, the theorems, the plan (agreed 2026-12-22) |
+| `docs/memory-layer.md` | The design note for the memory layer (`tree.rs`): the model, the invariant, the theorems, the plan (agreed 2026-12-22; steps 1 and 2a done) |
 | `docs/audits/` | Audit records: the findings, verdicts and scratch files of each full audit |
 | `CONVENTIONS.md`, `CLAUDE.md` | How proofs here are written, and the pre-commit checks |
 
@@ -251,7 +252,12 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
   erase) is `tree.rs`'s side. `eraseCounted_promote`'s `head ≠ null` says that the sentinel is a
   real address, as the Rust's is: it lives inside the tree object (`rbtree.rs`, "Sentinel design").
 - **Memory management** (`tree.rs`'s invariants): planned in `docs/memory-layer.md` (agreed
-  2026-12-22). Step 1, the size arithmetic, is done (above); next: step 2a, the model.
+  2026-12-22). Step 1, the size arithmetic, is done (above). Step 2a, the model, is written
+  (`Oris/Mem/`): `tree.rs`, `block.rs` and `list.rs` on one word memory, with the tree as a view
+  run through the heap layer's operations. Nothing is proven about it yet beyond five
+  kernel-checked theorems about three runs, which match the events and results of
+  `tree-coalesce.record` and of two records of `alloc-aligned.record` (`Mem/Smoke.lean`); next:
+  step 2b, the replay of the whole corpus.
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.
 - **`orisnitsa`.** The theorems are about `orisnik`; they carry over to `orisnitsa` to the extent

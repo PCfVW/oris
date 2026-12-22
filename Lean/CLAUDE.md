@@ -4,9 +4,9 @@
 
 Always apply the rules in `CONVENTIONS.md` (this directory). Kernel-only proofs, the
 transcription rules, the listing of departures and statement honesty are mandatory. The repo-root
-`CLAUDE.md` holds the shared **cross-port invariant**; a change to the tree logic or the size
-arithmetic of the Rust port must be mirrored in the model here (`CONVENTIONS.md` § *Keeping the
-model in step with the Rust*).
+`CLAUDE.md` holds the shared **cross-port invariant**; a change to the tree logic, the size
+arithmetic or the memory code (`tree.rs`, `block.rs`, `list.rs`) of the Rust port must be
+mirrored in the model here (`CONVENTIONS.md` § *Keeping the model in step with the Rust*).
 
 Every `.lean` file begins with `-- SPDX-License-Identifier: MIT OR Apache-2.0` as its first line
 (the vendored `RBTree/` files and `RBTree.lean` keep their upstream headers, or lack of one).
@@ -26,8 +26,10 @@ Run from `Lean/`, in bash (on Windows, Git Bash; elan installs the pinned toolch
    (`| tail`) hides that exit code: run `set -o pipefail` first, or don't pipe.
 3. `lake env leanchecker --fresh Oris` — replays every declaration through the kernel from
    scratch (about a minute); it must exit 0.
-4. When `Oris/RB/`, `Tools/XCheck.lean` or `../Rust/src/rbtree.rs` changes, the cross-check
-   (with `pipefail` on, so a failure anywhere in the pipe fails the command):
+4. When `Oris/RB/`, `Tools/XCheck.lean` or `../Rust/src/rbtree.rs` changes, or a module is
+   added under `Oris/` (`xcheck` imports all of `Oris`, and starts by evaluating every compiled
+   closed definition in it), the cross-check (with `pipefail` on, so a failure anywhere in the
+   pipe fails the command):
 
    ```
    set -o pipefail
