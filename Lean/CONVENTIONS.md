@@ -340,16 +340,16 @@ a computation that adds or subtracts come in two halves: **the operation does no
 constants; the module doc names them.
 
 **Addresses**, in `Arith.lean`, are words too (the memory layer's models use `Addr := Nat`,
-`docs/memory-layer.md` §2, where the same sums must be shown not to wrap). A pointer offset (`byte_add`,
-`byte_sub`) is an addition or subtraction on the address, and its theorem shows that it does not
-overflow: unlike `+` on `usize`, an offset that overflows is undefined behaviour in every build,
-not a wrap. No overflow is necessary for the transcription to be faithful, not sufficient for
+`docs/memory-layer.md` §2, where the same sums must be shown not to wrap). A pointer offset
+(`byte_add`, `byte_sub`) is an addition or subtraction on the address, and its theorem shows that it
+does not overflow: unlike `+` on `usize`, an offset that overflows is undefined behaviour in every
+build, not a wrap. No overflow is necessary for the transcription to be faithful, not sufficient for
 the offset to be defined: staying inside the allocation is the memory layer's concern. The
-hypotheses that rule overflow out follow from the address bound (`docs/memory-layer.md`,
-decision 6: every arena lies below `2^63`); they are usually stated as "the block ends below
-`2^64`", which every block inside such an arena meets. Where an address is summed as a `usize`
-(`round_up` in `align_up`) and a value is right even when the sum wraps (`alignmentOffs_spec`),
-say so, and say that a debug build panics there.
+hypotheses that rule overflow out follow from the address bound (`docs/memory-layer.md`, decision 6:
+every arena lies below `2^63`); they are usually stated as "the block ends below `2^64`", which
+every block inside such an arena meets. Where an address is summed as a `usize` (`round_up` in
+`align_up`) and a value is right even when the sum wraps (`alignmentOffs_spec`), say so, and say
+that a debug build panics there.
 
 ---
 
