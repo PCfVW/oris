@@ -22,7 +22,8 @@ Run from `Lean/`, in bash (on Windows, Git Bash; elan installs the pinned toolch
    `Oris.lean` imports every module under `Oris/`, every Oris declaration is in the `Oris`
    namespace, no proof module uses a banned construct (`CONVENTIONS.md` § *Kernel-only
    proofs*), and the proof modules and the Markdown files under `Lean/` stay within 100 columns
-   (§ *Doc comments*). It must print `standard axioms only` and `clean`, and exit 0.
+   (§ *Doc comments*). It must print `standard axioms only` and `clean`, and exit 0. Piping it
+   (`| tail`) hides that exit code: run `set -o pipefail` first, or don't pipe.
 3. `lake env leanchecker --fresh Oris` — replays every declaration through the kernel from
    scratch (about a minute); it must exit 0.
 4. When `Oris/RB/`, `Tools/XCheck.lean` or `../Rust/src/rbtree.rs` changes, the cross-check
