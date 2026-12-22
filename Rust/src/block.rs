@@ -76,9 +76,9 @@ pub(crate) struct BlockHeader {
     /// (`DEFAULT_ALIGNMENT`)-aligned there since every `BlockHeader` position is
     /// itself 8-aligned (the layout guards below).
     prev: *mut BlockHeader,
-    /// Low 2 bits: flags (`BL_USED`, bit 1 unused). Remaining bits: this block's size
-    /// in bytes, header included, i.e. the byte distance from `mem()` to the next
-    /// block header. Byte offset 8 (64-bit), 8-byte aligned for the same reason as
+    /// Low 2 bits: flags (`BL_USED`, bit 1 unused). Remaining bits: this block's
+    /// payload size in bytes, header excluded, i.e. the byte distance from `mem()` to
+    /// the next block header. Byte offset 8 (64-bit), 8-byte aligned for the same reason as
     /// `prev` above.
     size_and_flags: usize,
 }
@@ -121,7 +121,7 @@ impl BlockHeader {
 
     // ---- derived accessors ----
 
-    /// This block's size in bytes (header included), with the flag bits masked off.
+    /// This block's payload size in bytes (header excluded), with the flag bits masked off.
     ///
     /// # Safety
     /// `this` must be live.
@@ -408,7 +408,7 @@ mod tests {
         }
     }
 
-    /// Installs a fresh, unused block header of `size` bytes (header included) at
+    /// Installs a fresh, unused block header with a `size`-byte payload (header excluded) at
     /// `header`, with `prev` as its physical predecessor.
     ///
     /// # Safety
