@@ -4,9 +4,9 @@
 
 Always apply the rules in `CONVENTIONS.md` (this directory). Kernel-only proofs, the
 transcription rules, the listing of departures and statement honesty are mandatory. The repo-root
-`CLAUDE.md` holds the shared **cross-port invariant**; a change to the tree logic or the size
-arithmetic of the Rust port must be mirrored in the model here (`CONVENTIONS.md` § *Keeping the
-model in step with the Rust*).
+`CLAUDE.md` holds the shared **cross-port invariant**; a change to the tree logic, the size
+arithmetic or the memory code (`tree.rs`, `block.rs`, `list.rs`) of the Rust port must be
+mirrored in the model here (`CONVENTIONS.md` § *Keeping the model in step with the Rust*).
 
 Every `.lean` file begins with `-- SPDX-License-Identifier: MIT OR Apache-2.0` as its first line
 (the vendored `RBTree/` files and `RBTree.lean` keep their upstream headers, or lack of one).

@@ -32,6 +32,9 @@ it.
   `2^64`.
 - **`set_next`'s subtraction** `next - mem` is `Nat`'s, which truncates at 0 where the Rust's
   `debug_assert!` (next at or after `mem`) rules the case out (`setNext`).
+- **`headerOf`'s subtraction** `p - 16` is `Nat`'s, which truncates at 0 where the Rust's
+  `byte_sub` below an allocation's start would be undefined behaviour; its contract (`p` is a
+  live block's payload) rules the case out.
 
 ## Not modelled
 
@@ -123,7 +126,8 @@ def linkAfter (m : Mem) (this link : Addr) : Mem :=
   setNext m thisPrev this
 
 /-- `block.rs` `ptr_get_block_header` and `FreeNode::get_block`:
-`ptr.byte_sub(size_of::<BlockHeader>())`. No memory access. -/
+`ptr.byte_sub(size_of::<BlockHeader>())`. No memory access. `Nat`'s subtraction, which truncates
+at 0 (see the module doc's departures). -/
 def headerOf (p : Addr) : Addr := p - BLOCK_HEADER.toNat
 
 /-! ## `list.rs` -/
@@ -155,8 +159,8 @@ def linkBefore (m : Mem) (this before : Addr) : Mem :=
   wr m (linkNextAddr pv) (ofAddr this)
 
 /-- The address standing for `Tree::small_free_list`'s sentinel (`IntrusiveList::head`), outside
-every arena (`docs/memory-layer.md` §2: arenas are page-aligned and non-null, so they start at
-`65536` or above). -/
+every arena: arenas are page-aligned (`docs/memory-layer.md` §2) and non-null (`os::map`
+returns a `NonNull`), so they start at `65536` or above. -/
 def listHead : Addr := 8
 
 /-- `IntrusiveList::head_ptr`: on the first touch (`(*head).prev` null), `(*head).prev = head`

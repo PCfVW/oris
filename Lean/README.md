@@ -255,7 +255,8 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
   2026-12-22). Step 1, the size arithmetic, is done (above). Step 2a, the model, is written
   (`Oris/Mem/`): `tree.rs`, `block.rs` and `list.rs` on one word memory, with the tree as a view
   run through the heap layer's operations. Nothing is proven about it yet beyond five
-  kernel-checked runs that reproduce corpus records event for event (`Mem/Smoke.lean`); next:
+  kernel-checked theorems about three runs, which match the events and results of
+  `tree-coalesce.record` and of two records of `alloc-aligned.record` (`Mem/Smoke.lean`); next:
   step 2b, the replay of the whole corpus.
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.

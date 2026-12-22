@@ -512,7 +512,8 @@ the code (`next = mem + size`) and `examples/traces/GRAMMAR.md` say it is the pa
 a Rust doc fix, for a separate pull request.
 
 **As built.** The files, commits and checks are as planned, with an overview module,
-`Oris/Mem.lean`. What the plan did not spell out:
+`Oris/Mem.lean`; the consistency pass is its own commit (commit 8). What the plan did not spell
+out:
 - An erase writes back over `treeHead :: L`, not `treeHead :: node :: L`: the erased node is
   already in `L`, and a list naming it twice could never meet the second obligation's "records
   apart". So `EraseWritesWithin` is stated over `treeHead :: L`.
@@ -530,3 +531,13 @@ a Rust doc fix, for a separate pull request.
   in about a second. They use `decide +kernel`: the elaborator's own evaluation timed out on the
   eleven-operation run, while the kernel's took a second. A deliberately wrong expectation
   fails, so the checks are not vacuous.
+
+**Review.** A fresh reviewer read the diff against the Rust and `CONVENTIONS.md`. It found the
+transcription faithful but for one read: `realloc` and `realloc_aligned` read a neighbour's size
+even when the neighbour is used, where the Rust reads it only when it is free. That is fixed.
+Its other findings were applied: `headerOf`'s truncating subtraction listed as a departure;
+`purge`'s fuel owed at step 7; the smoke runs' claims narrowed (three runs, five theorems); the
+keeping-in-step rule extended to the node layout (`NodeBase`, `tag.rs`), `MAX_SMALL_ALLOCATION`
+and the records `Smoke.lean` copies; unproven facts in module docs worded as what the model
+relies on. One was declined: `Heap/Model.lean`'s "this file's one departure" (from the Rust's
+behaviour) predates this step and stays true, since the other listed departure there is a read.

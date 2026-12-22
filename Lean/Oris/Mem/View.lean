@@ -30,10 +30,10 @@ records it may have written are written back (`writeBack`).
 ## Departures
 
 - **The write-back writes every word of every record of its list, changed or not**, where the
-  Rust writes only the words it changes, one at a time. The two agree when the heap layer's
-  operation writes nothing outside that list and the records do not overlap: §2's two
-  obligations, stated here (`InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack`) and
-  proven at step 4.
+  Rust writes only the words it changes, one at a time. The model relies on the heap layer's
+  operation writing nothing outside that list and on the records not overlapping, so that the
+  words it rewrites unchanged keep their values: §2's two obligations, stated here
+  (`InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack`) and proven at step 4.
 - The heap layer's own departures (its loops' fuel) carry over.
 -/
 

@@ -19,8 +19,8 @@ invariant and theorems.
   and searches run on it, the write-back over a ghost list of indexed nodes, and §2's two
   obligations, stated for step 4 (`InsertWritesWithin`, `EraseWritesWithin`,
   `WriteBackReadsBack`).
-- `Mem/Tree.lean`: the events, the state, and every `tree.rs` function, one write per Rust write
-  and one event per `chronicle!`.
+- `Mem/Tree.lean`: the events, the state, and every `tree.rs` function of §1, one write per Rust
+  write and one event per `chronicle!`.
 - `Mem/Smoke.lean`: runs against records of the trace corpus, checked by the kernel
   (`allocAligned_record0`, `allocAligned_record1`, `treeCoalesce_log`, `treeCoalesce_ptrs`,
   `treeCoalesce_end`).

@@ -23,7 +23,9 @@ order, and one event per `chronicle!`**, built on `Mem/Block.lean` (`block.rs`, 
   OS's effect (`os::map`'s memory is zero-filled, and `add_block`'s read-modify-writes keep
   flag bits from it).
 - Sizes and offsets are `usize` words, computed with the Rust's operators (`Arith.lean`'s
-  `normalizeSize`, `roundUp`, `alignmentOffs`, `neighbourSize`, `minPurgeable`).
+  `normalizeSize`, `roundUp`, `alignmentOffs`, `neighbourSize`, `minPurgeable`). `BitVec`'s `+`
+  wraps where a debug build of the Rust panics; the two agree wherever no sum overflows, which
+  `Arith.lean`'s theorems give from their hypotheses.
 
 ## Departures
 
@@ -32,10 +34,12 @@ order, and one event per `chronicle!`**, built on `Mem/Block.lean` (`block.rs`, 
   loop it runs.
 - **Addresses are `Nat`** (`Mem/Block.lean`'s module doc).
 - **The copies** (`copy_from`, `copy_from_nonoverlapping`) copy whole words, in ascending order
-  (`copyWords`). A payload's size is a multiple of 16, so the bytes copied are whole words, and a
-  memmove whose destination is at or below its source is exact in ascending order (§2).
+  (`copyWords`). This relies on a payload's size being a multiple of 16, so that the bytes
+  copied are whole words, and on a memmove's destination being at or below its source, where an
+  ascending copy is exact (§2; `Arith.lean`'s `prevMove_below`; proven of the model at step 6b).
 - **The OS's zeroing** is an effect of the model (`systemAlloc`); `os::unmap`'s effect is not
-  modelled (`systemFree` leaves the words; nothing reads them again).
+  modelled (`systemFree` leaves the words). This relies on nothing reading an unmapped word
+  again (step 7).
 - The tree's write-back (`Mem/View.lean`).
 
 ## Not modelled
@@ -53,7 +57,8 @@ open Oris.RB (InsertKind EraseKind)
 open Oris.RB.Heap (Addr null)
 
 /-- `bucket.rs` `MAX_SMALL_ALLOCATION`: blocks up to this size go to the list, larger ones to
-the tree. -/
+the tree. A copy of the Rust's constant: a change to it updates this definition
+(`CONVENTIONS.md` § *Keeping the model in step with the Rust*). -/
 def MAX_SMALL_ALLOCATION : Usize := 256
 
 /-- `letopis::Event`, the variants `tree.rs` emits (`examples/traces/GRAMMAR.md` §2.1). -/
@@ -317,7 +322,8 @@ def extractAligned (fuel : Nat) (sz align : Usize) : M (Option Addr) := do
 /-! ## The public operations -/
 
 /-- `Tree::alloc`: normalize; `extract`, else `grow`; split off a remainder of at least
-`SPLIT_REMAINDER_MIN` (attached as it is, its neighbours being used); `set_used`; the payload. -/
+`SPLIT_REMAINDER_MIN` (attached as it is, without coalescing: the Rust relies on its neighbours
+being used, theorem 5 of §4); `set_used`; the payload. -/
 def alloc (fuel : Nat) (os : Option Addr) (size0 : Usize) : M (Option Addr) := do
   let some sz := normalizeSize size0 | return none
   let found ← extract fuel sz
@@ -332,8 +338,8 @@ def alloc (fuel : Nat) (os : Option Addr) (size0 : Usize) : M (Option Addr) := d
   return some (mem newBl)
 
 /-- `Tree::alloc_aligned`: normalize and guard; `extract_aligned`, else `grow(size + alignment)`;
-the alignment gap split off (at least `SPLIT_REMAINDER_MIN`) or shifted (16, 32 or 48); then as
-`alloc`. -/
+the alignment gap split off (at least `SPLIT_REMAINDER_MIN`) or shifted (16, 32 or 48:
+`Arith.lean`'s `alignedShift_spec`); then as `alloc`. -/
 def allocAligned (fuel : Nat) (os : Option Addr) (size0 align : Usize) : M (Option Addr) := do
   let some sz := normalizeSize size0 | return none
   if align > MAX_ALLOCATION ∨ sz > MAX_ALLOCATION - align then return none
@@ -385,7 +391,8 @@ def realloc (fuel : Nat) (os : Option Addr) (ptr : Addr) (size0 : Usize) :
     return some ptr
   let nx := next (← getMem) bl
   let nextUsed := used (← getMem) nx
-  let nextSize := neighbourSize nextUsed (size (← getMem) nx)
+  let nextSize ← if nextUsed then pure 0 else do
+    pure (neighbourSize false (size (← getMem) nx))
   if blSize + nextSize ≥ sz then
     detach fuel nx
     merge nx
@@ -396,7 +403,8 @@ def realloc (fuel : Nat) (os : Option Addr) (ptr : Addr) (size0 : Usize) :
     return some ptr
   let pv := prev (← getMem) bl
   let prevUsed := used (← getMem) pv
-  let prevSize := neighbourSize prevUsed (size (← getMem) pv)
+  let prevSize ← if prevUsed then pure 0 else do
+    pure (neighbourSize false (size (← getMem) pv))
   if blSize + prevSize + nextSize ≥ sz then
     detach fuel pv
     merge bl
@@ -435,7 +443,8 @@ def reallocAligned (fuel : Nat) (os : Option Addr) (ptr : Addr) (size0 align : U
     return some ptr
   let nx := next (← getMem) bl
   let nextUsed := used (← getMem) nx
-  let nextSize := neighbourSize nextUsed (size (← getMem) nx)
+  let nextSize ← if nextUsed then pure 0 else do
+    pure (neighbourSize false (size (← getMem) nx))
   if blSize + nextSize ≥ sz then
     detach fuel nx
     merge nx
@@ -446,7 +455,8 @@ def reallocAligned (fuel : Nat) (os : Option Addr) (ptr : Addr) (size0 align : U
     return some ptr
   let pv := prev (← getMem) bl
   let prevUsed := used (← getMem) pv
-  let prevSize := neighbourSize prevUsed (size (← getMem) pv)
+  let prevSize ← if prevUsed then pure 0 else do
+    pure (neighbourSize false (size (← getMem) pv))
   let offs : Usize := if prevUsed then 0 else alignmentOffs (ofAddr (mem pv)) align
   if blSize + prevSize + nextSize ≥ sz + offs then
     detach fuel pv

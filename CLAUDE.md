@@ -42,9 +42,10 @@ gate:
   `Lean/Oris/RB/Fixup.lean`, a change to its pointer code (any `NodeBase` read or write, or
   their order) updates `Lean/Oris/RB/Heap/Model.lean`, a change to the size arithmetic (`tree.rs`, `bucket.rs`,
   `align.rs`) updates `Lean/Oris/Arith.lean`, and a change to `tree.rs`'s, `block.rs`'s or `list.rs`'s
-  memory code (any header, list-link or payload read or write, any `chronicle!`, or their order) updates
-  `Lean/Oris/Mem/`, in the same commit, so that `lake build` and the
-  Rust-against-Lean cross-check (`lean-ci.yml`; `Lean/CLAUDE.md`) pass.
+  memory code (any header, list-link or payload read or write, any `chronicle!`, or their order) or a
+  tree node's layout (`NodeBase`, `tag.rs`) updates `Lean/Oris/Mem/`, in the same commit, so that
+  `lake build` (which checks `Lean/Oris/Mem/Smoke.lean`'s runs) and the Rust-against-Lean cross-check
+  (`lean-ci.yml`; `Lean/CLAUDE.md`) pass. A regenerated record that `Smoke.lean` copies updates it too.
 
 The invariant covers the allocator's own state. Debug-only diagnostic storage (the record-book
 pages, callstack contents) is outside it: record size and page capacity differ between the
