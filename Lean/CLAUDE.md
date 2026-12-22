@@ -42,5 +42,5 @@ Run from `Lean/`, in bash (on Windows, Git Bash; elan installs the pinned toolch
 
 ## Toolchain
 
-`lean-toolchain` pins `leanprover/lean4:v4.36.0-rc2`, and `lakefile.toml` pins Batteries to the
+`lean-toolchain` pins `leanprover/lean4:v4.37.0`, and `lakefile.toml` pins Batteries to the
 release tag of the same name. Bump both together (`CONVENTIONS.md` § *Toolchain*).

@@ -129,6 +129,12 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Changed
 
+- **Lean: toolchain `v4.37.0`** (was `v4.36.0-rc2`), with Batteries pinned to its tag of the same
+  name and elan `4.5.0` in `lean-ci.yml` (was `4.2.4`). The vendored `Lean/RBTree/` was taken
+  again from upstream's `v4.37.0` commit, which changes one import that Batteries `v4.37.0`
+  deprecates (`Lean/RBTree/NOTICE.md`); every proof builds unchanged. `lake exe audit` also
+  recognises an equation lemma Lean generated about a foreign constant that is private to its
+  own module, as Lean `v4.37.0` makes `RBTree.RBNode.depth`'s matcher.
 - **The errata register moved** from `Cpp/ERRATA.md` to `docs/errata/README.md`, with a new
   section E (open defects), uniform fields for new entries (status, how it was found, a
   reproducer, the code comments and Lean theorems that cite it) and one write-up file per entry
