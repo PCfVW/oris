@@ -43,6 +43,8 @@ open Oris.Arith (Usize)
 open Oris.RB (Side InsertKind EraseKind)
 open Oris.RB.Heap (Addr null NodeRec Heap insertCounted eraseCounted lowerBound upperBound succ)
 
+variable {σ : Type} [WordMem σ]
+
 /-- The address standing for `Tree::free_tree`'s sentinel (`IntrusiveMultiRbTree::head`), a
 five-word `NodeBase`, outside every arena and after `listHead`'s two words. -/
 def treeHead : Addr := 24
@@ -74,7 +76,7 @@ def tagWord (p : Addr) (red : Bool) (s : Side) : Word :=
   ofAddr p ||| (if red then 1 else 0) ||| (match s with | .left => 0 | .right => 2)
 
 /-- The record a node's five words hold. -/
-def readRec (m : Mem) (a : Addr) : NodeRec where
+def readRec (m : σ) (a : Addr) : NodeRec where
   left := toAddr (rd m (childAddr a .left))
   right := toAddr (rd m (childAddr a .right))
   prev := toAddr (rd m (neighbourAddr a .left))
@@ -84,10 +86,10 @@ def readRec (m : Mem) (a : Addr) : NodeRec where
   side := tagSide (rd m (parentAddr a))
 
 /-- The view: the heap of node records the memory holds, at every address. -/
-def nodes (m : Mem) : Heap := readRec m
+def nodes (m : σ) : Heap := readRec m
 
 /-- A record written as its five words, in `NodeBase`'s field order. -/
-def writeRec (m : Mem) (a : Addr) (r : NodeRec) : Mem :=
+def writeRec (m : σ) (a : Addr) (r : NodeRec) : σ :=
   let m := wr m (childAddr a .left) (ofAddr r.left)
   let m := wr m (childAddr a .right) (ofAddr r.right)
   let m := wr m (neighbourAddr a .left) (ofAddr r.prev)
@@ -95,12 +97,12 @@ def writeRec (m : Mem) (a : Addr) (r : NodeRec) : Mem :=
   wr m (parentAddr a) (tagWord r.parent r.red r.side)
 
 /-- The write-back: the records of `h` at the addresses of `L`, in order, into `m`. -/
-def writeBack (m : Mem) (L : List Addr) (h : Heap) : Mem :=
+def writeBack (m : σ) (L : List Addr) (h : Heap) : σ :=
   L.foldl (fun m a => writeRec m a (h a)) m
 
 /-- A tree node's key: `FreeNode::cmp`'s and `cmp_key`'s `BlockHeader::size(get_block(this))`,
 the size in the header 16 bytes before the node. -/
-def key (m : Mem) (a : Addr) : Usize := size m (headerOf a)
+def key (m : σ) (a : Addr) : Usize := size m (headerOf a)
 
 /-- `usize`'s order (`Ord for usize`), on words: their values compared. -/
 def cmpWord (x y : Usize) : Ordering := compare x.toNat y.toNat
@@ -108,7 +110,7 @@ def cmpWord (x y : Usize) : Ordering := compare x.toNat y.toNat
 /-- `IntrusiveMultiRbTree::head_ptr`: on the first touch (`raw_child(head, Right)` null), the
 sentinel is self-linked in its four link words, then its `parent` word is
 `TaggedPtr::new(head, 0)` (black, left), written whole by `raw_set_parent`. -/
-def treeHeadPtr (m : Mem) : Mem :=
+def treeHeadPtr (m : σ) : σ :=
   if toAddr (rd m (childAddr treeHead .right)) == null then
     let m := wr m (childAddr treeHead .left) (ofAddr treeHead)
     let m := wr m (childAddr treeHead .right) (ofAddr treeHead)
@@ -120,16 +122,16 @@ def treeHeadPtr (m : Mem) : Mem :=
 /-- `IntrusiveMultiRbTree::insert_counted` on memory: `head_ptr`, then the heap layer's
 `insertCounted` on the view with `key` and `cmpWord`, its result written back over
 `treeHead :: node :: L` (a departure, module doc). `none` when the fuel runs out. -/
-def treeInsert (fuel : Nat) (m : Mem) (L : List Addr) (node : Addr) :
-    Option (Mem × InsertKind × Nat) :=
+def treeInsert (fuel : Nat) (m : σ) (L : List Addr) (node : Addr) :
+    Option (σ × InsertKind × Nat) :=
   let m := treeHeadPtr m
   (insertCounted cmpWord (key m) fuel (nodes m) treeHead node).map fun (h, kind, rot) =>
     (writeBack m (treeHead :: node :: L) h, kind, rot)
 
 /-- `IntrusiveMultiRbTree::erase_counted` on memory, as `treeInsert`, except that the
 write-back covers `treeHead :: L`: the erased node is one of the indexed nodes `L`. -/
-def treeErase (fuel : Nat) (m : Mem) (L : List Addr) (node : Addr) :
-    Option (Mem × EraseKind × Nat) :=
+def treeErase (fuel : Nat) (m : σ) (L : List Addr) (node : Addr) :
+    Option (σ × EraseKind × Nat) :=
   let m := treeHeadPtr m
   (eraseCounted fuel (nodes m) treeHead node).map fun (h, kind, rot) =>
     (writeBack m (treeHead :: L) h, kind, rot)
@@ -139,22 +141,22 @@ def ofSearch (a : Addr) : Option Addr := if a == treeHead then none else some a
 
 /-- `IntrusiveMultiRbTree::lower_bound(&key)` on memory: `head_ptr`, then the heap layer's
 `lowerBound`. The outer `none` is fuel. -/
-def treeLowerBound (fuel : Nat) (m : Mem) (k : Usize) : Option (Mem × Option Addr) :=
+def treeLowerBound (fuel : Nat) (m : σ) (k : Usize) : Option (σ × Option Addr) :=
   let m := treeHeadPtr m
   (lowerBound cmpWord (key m) fuel (nodes m) treeHead k).map fun a => (m, ofSearch a)
 
 /-- `IntrusiveMultiRbTree::upper_bound(&key)` on memory, as `treeLowerBound`. -/
-def treeUpperBound (fuel : Nat) (m : Mem) (k : Usize) : Option (Mem × Option Addr) :=
+def treeUpperBound (fuel : Nat) (m : σ) (k : Usize) : Option (σ × Option Addr) :=
   let m := treeHeadPtr m
   (upperBound cmpWord (key m) fuel (nodes m) treeHead k).map fun a => (m, ofSearch a)
 
 /-- `IntrusiveMultiRbTree::succ(node)` on memory, as `treeLowerBound`. -/
-def treeSucc (fuel : Nat) (m : Mem) (node : Addr) : Option (Mem × Option Addr) :=
+def treeSucc (fuel : Nat) (m : σ) (node : Addr) : Option (σ × Option Addr) :=
   let m := treeHeadPtr m
   (succ fuel (nodes m) node).map fun a => (m, ofSearch a)
 
 /-- `rbtree.rs` `next(node)` on memory: the node's right chain neighbour. -/
-def treeNext (m : Mem) (node : Addr) : Addr := Oris.RB.Heap.next (nodes m) node
+def treeNext (m : σ) (node : Addr) : Addr := Oris.RB.Heap.next (nodes m) node
 
 /-! ## §2's two obligations, stated for step 4
 
@@ -163,13 +165,13 @@ These are propositions, not theorems: step 4 proves them under the invariant (`I
 
 /-- Obligation 1, for `insert_counted`: every record the heap layer's operation changes is in
 `treeHead :: node :: L`. -/
-def InsertWritesWithin (fuel : Nat) (m : Mem) (L : List Addr) (node : Addr) : Prop :=
+def InsertWritesWithin (fuel : Nat) (m : σ) (L : List Addr) (node : Addr) : Prop :=
   ∀ H kind rot, insertCounted cmpWord (key m) fuel (nodes m) treeHead node = some (H, kind, rot) →
     ∀ a, a ∉ treeHead :: node :: L → H a = nodes m a
 
 /-- Obligation 1, for `erase_counted`, whose node is in `L`: every record it changes is in
 `treeHead :: L`. -/
-def EraseWritesWithin (fuel : Nat) (m : Mem) (L : List Addr) (node : Addr) : Prop :=
+def EraseWritesWithin (fuel : Nat) (m : σ) (L : List Addr) (node : Addr) : Prop :=
   ∀ H kind rot, eraseCounted fuel (nodes m) treeHead node = some (H, kind, rot) →
     ∀ a, a ∉ treeHead :: L → H a = nodes m a
 
@@ -180,8 +182,8 @@ def RecordsApart (a b : Addr) : Prop := a + 40 ≤ b ∨ b + 40 ≤ a
 hold is a multiple of 8 below `2^64` (so the tag bits and `ofAddr` lose nothing), the view of
 the written memory is the written heap on `L`, and every word outside `L`'s records is
 unchanged. -/
-def WriteBackReadsBack (L : List Addr) : Prop :=
-  ∀ (m : Mem) (h : Heap), L.Pairwise RecordsApart →
+def WriteBackReadsBack (σ : Type) [WordMem σ] (L : List Addr) : Prop :=
+  ∀ (m : σ) (h : Heap), L.Pairwise RecordsApart →
     (∀ a ∈ L, ∀ b ∈ [(h a).left, (h a).right, (h a).prev, (h a).next, (h a).parent],
       b % 8 = 0 ∧ b < 2 ^ 64) →
     (∀ a ∈ L, nodes (writeBack m L h) a = h a) ∧

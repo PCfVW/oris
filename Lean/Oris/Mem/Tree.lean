@@ -56,6 +56,8 @@ open Oris.Arith (Usize BLOCK_HEADER PAGE_SIZE MAX_ALLOCATION SPLIT_REMAINDER_MIN
 open Oris.RB (InsertKind EraseKind)
 open Oris.RB.Heap (Addr null)
 
+variable {σ : Type} [WordMem σ]
+
 /-- `bucket.rs` `MAX_SMALL_ALLOCATION`: blocks up to this size go to the list, larger ones to
 the tree. A copy of the Rust's constant: a change to it updates this definition
 (`CONVENTIONS.md` § *Keeping the model in step with the Rust*). -/
@@ -87,9 +89,9 @@ inductive Event where
 
 /-- The model's state: the memory, `Tree`'s fields that the model needs, the ghost list of
 indexed tree nodes, and the event log. -/
-structure State where
+structure State (σ : Type) where
   /-- The memory. -/
-  m : Mem
+  m : σ
   /-- `Tree::mr_free_block`. -/
   mr : Option Addr
   /-- `Tree::allocated_bytes`. -/
@@ -100,38 +102,38 @@ structure State where
   log : List Event
 
 /-- `Tree::new()`: an empty cache, no bytes mapped, both sentinels unlinked (all-zero words). -/
-def State.empty : State := ⟨fun _ => 0, none, 0, [], []⟩
+def State.empty : State σ := ⟨WordMem.empty, none, 0, [], []⟩
 
 /-- A computation on the state, failing only when the fuel runs out. -/
-abbrev M := StateT State Option
+abbrev M (σ : Type) := StateT (State σ) Option
 
 /-- A fallible result (fuel) as a computation. -/
-def liftOpt {α : Type} (o : Option α) : M α := fun s => o.map fun a => (a, s)
+def liftOpt {α : Type} (o : Option α) : M σ α := fun s => o.map fun a => (a, s)
 
 /-- The current memory. -/
-def getMem : M Mem := do return (← get).m
+def getMem : M σ σ := do return (← get).m
 
 /-- Replaces the memory. -/
-def setMem (m : Mem) : M Unit := modify fun s => { s with m := m }
+def setMem (m : σ) : M σ Unit := modify fun s => { s with m := m }
 
 /-- Applies one memory update. -/
-def withMem (f : Mem → Mem) : M Unit := modify fun s => { s with m := f s.m }
+def withMem (f : σ → σ) : M σ Unit := modify fun s => { s with m := f s.m }
 
 /-- `chronicle!`: appends an event to the log. -/
-def emit (e : Event) : M Unit := modify fun s => { s with log := s.log ++ [e] }
+def emit (e : Event) : M σ Unit := modify fun s => { s with log := s.log ++ [e] }
 
 /-! ## The free functions and the event wrappers -/
 
 /-- `tree.rs` `split_block`: `split_point = bl.byte_add(size + size_of::<BlockHeader>())`,
 `link_after(new_bl, bl)`, `set_unused(new_bl)`. -/
-def splitBlock (bl : Addr) (sz : Usize) : M Unit := do
+def splitBlock (bl : Addr) (sz : Usize) : M σ Unit := do
   let newBl := bl + (sz + BLOCK_HEADER).toNat
   withMem fun m => linkAfter m newBl bl
   withMem fun m => setUnused m newBl
 
 /-- `tree.rs` `shift_block`: `prev = prev(bl)`, `unlink(bl)`, `bl = bl.byte_add(offs)`,
 `link_after(bl, prev)`, `set_unused(bl)`; returns the moved header. -/
-def shiftBlock (bl : Addr) (offs : Usize) : M Addr := do
+def shiftBlock (bl : Addr) (offs : Usize) : M σ Addr := do
   let pv := prev (← getMem) bl
   withMem fun m => unlink m bl
   let bl := bl + offs.toNat
@@ -140,17 +142,17 @@ def shiftBlock (bl : Addr) (offs : Usize) : M Addr := do
   return bl
 
 /-- `Tree::split`: the `split` event, then `split_block`. -/
-def split (bl : Addr) (sz : Usize) : M Unit := do
+def split (bl : Addr) (sz : Usize) : M σ Unit := do
   emit (.split bl sz)
   splitBlock bl sz
 
 /-- `Tree::shift`: the `shift` event (the header before the move), then `shift_block`. -/
-def shift (bl : Addr) (offs : Usize) : M Addr := do
+def shift (bl : Addr) (offs : Usize) : M σ Addr := do
   emit (.shift bl offs)
   shiftBlock bl offs
 
 /-- `Tree::merge`: the `merge` event, then `BlockHeader::unlink(bl)`. -/
-def merge (bl : Addr) : M Unit := do
+def merge (bl : Addr) : M σ Unit := do
   emit (.merge bl)
   withMem fun m => unlink m bl
 
@@ -159,7 +161,7 @@ def merge (bl : Addr) : M Unit := do
 /-- `Tree::attach`: if a block is cached, it goes to the tree (size above
 `MAX_SMALL_ALLOCATION`, `tree+`) or the list (`list+`); then `bl` is cached and `mr` emitted,
 `mr -` for `none`. -/
-def attach (fuel : Nat) (bl : Option Addr) : M Unit := do
+def attach (fuel : Nat) (bl : Option Addr) : M σ Unit := do
   if let some last := (← get).mr then
     let sz := size (← getMem) last
     let node := mem last
@@ -176,7 +178,7 @@ def attach (fuel : Nat) (bl : Option Addr) : M Unit := do
 
 /-- `Tree::detach`: the cached block is uncached (`mr -`); any other block is erased from the
 tree or the list, chosen by the size its header holds now (`tree-`, `list-`). -/
-def detach (fuel : Nat) (bl : Addr) : M Unit := do
+def detach (fuel : Nat) (bl : Addr) : M σ Unit := do
   if (← get).mr == some bl then
     modify fun s => { s with mr := none }
     emit (.mr none)
@@ -194,7 +196,7 @@ def detach (fuel : Nat) (bl : Addr) : M Unit := do
 
 /-- `Tree::coalesce_block`: absorbs a free next neighbour (`detach`, `merge(next)`), then merges
 into a free previous one (`detach(prev)`, `merge(bl)`); returns the block covering the run. -/
-def coalesceBlock (fuel : Nat) (bl : Addr) : M Addr := do
+def coalesceBlock (fuel : Nat) (bl : Addr) : M σ Addr := do
   let nx := next (← getMem) bl
   if !used (← getMem) nx then
     detach fuel nx
@@ -208,25 +210,20 @@ def coalesceBlock (fuel : Nat) (bl : Addr) : M Addr := do
 
 /-! ## Arenas -/
 
-/-- The OS's zero-filled mapping: the words of `[base, base + n)` are 0 (an effect of the
-model, module doc). -/
-def zeroRegion (m : Mem) (base n : Nat) : Mem :=
-  fun a => if base ≤ a ∧ a < base + n then 0 else m a
-
 /-- `Tree::system_alloc`: `os::map(size)?` (the input `os`), `allocated_bytes += size`, then
 `map t`. -/
-def systemAlloc (os : Option Addr) (sz : Usize) : M (Option Addr) := do
+def systemAlloc (os : Option Addr) (sz : Usize) : M σ (Option Addr) := do
   match os with
   | none => return none
   | some base =>
-    withMem fun m => zeroRegion m base sz.toNat
+    withMem fun m => zero m base sz.toNat
     modify fun s => { s with allocated := s.allocated + sz }
     emit (.map base sz)
     return some base
 
 /-- `Tree::system_free`: `unmap`, then `os::unmap` (not modelled), then
 `allocated_bytes -= size`. -/
-def systemFree (base : Addr) (sz : Usize) : M Unit := do
+def systemFree (base : Addr) (sz : Usize) : M σ Unit := do
   emit (.unmap base sz)
   modify fun s => { s with allocated := s.allocated - sz }
 
@@ -234,7 +231,7 @@ def systemFree (base : Addr) (sz : Usize) : M Unit := do
 after it (`prev` the fence, size 0, used), the end fence at `mem + (size - 16)` (size 0, used),
 then the real block unused and sized to the end fence, the end fence's `prev`, and
 `coalesce_block(real_front)`. -/
-def addBlock (fuel : Nat) (base : Addr) (sz : Usize) : M Addr := do
+def addBlock (fuel : Nat) (base : Addr) (sz : Usize) : M σ Addr := do
   let fence0 := base
   withMem fun m => setPrev m fence0 null
   withMem fun m => setSize m fence0 0
@@ -253,7 +250,7 @@ def addBlock (fuel : Nat) (base : Addr) (sz : Usize) : M Addr := do
 
 /-- `Tree::grow`: `size + 3 * size_of::<BlockHeader>()`, rounded up to `PAGE_SIZE`, mapped
 (`system_alloc`) and laid out (`add_block`). -/
-def grow (fuel : Nat) (os : Option Addr) (sz : Usize) : M (Option Addr) := do
+def grow (fuel : Nat) (os : Option Addr) (sz : Usize) : M σ (Option Addr) := do
   let sz := sz + 3 * BLOCK_HEADER
   let sz := roundUp sz PAGE_SIZE
   match ← systemAlloc os sz with
@@ -264,7 +261,7 @@ def grow (fuel : Nat) (os : Option Addr) (sz : Usize) : M (Option Addr) := do
 
 /-- `Tree::extract`: the cached block if its size covers `size`; otherwise the chain neighbour
 (`rbtree::next`) of `lower_bound(size)`, detached, or `None`. -/
-def extract (fuel : Nat) (sz : Usize) : M (Option Addr) := do
+def extract (fuel : Nat) (sz : Usize) : M σ (Option Addr) := do
   if let some best := (← get).mr then
     if size (← getMem) best ≥ sz then
       detach fuel best
@@ -284,7 +281,7 @@ the first node whose block covers `size` plus its own alignment offset
 (`round_up(addr, alignment) - addr`, which is `alignmentOffs` on the node's address); otherwise
 step to `succ(node)`. Returns `cur` at the exit. -/
 def extractAlignedLoop (fuel : Nat) (sz align : Usize) (last : Option Addr) :
-    Nat → Option Addr → M (Option Addr)
+    Nat → Option Addr → M σ (Option Addr)
   | 0, _ => liftOpt none
   | _ + 1, none => return none
   | n + 1, some node => do
@@ -298,7 +295,7 @@ def extractAlignedLoop (fuel : Nat) (sz align : Usize) (last : Option Addr) :
 /-- `Tree::extract_aligned`: the cached block if it covers `size` plus its alignment offset;
 otherwise the walk from `lower_bound(size)` to `upper_bound(size + alignment)`, taking the chain
 neighbour of the upper bound when the walk reaches it; detached, or `None`. -/
-def extractAligned (fuel : Nat) (sz align : Usize) : M (Option Addr) := do
+def extractAligned (fuel : Nat) (sz align : Usize) : M σ (Option Addr) := do
   if let some best := (← get).mr then
     let offs := alignmentOffs (ofAddr (mem best)) align
     if size (← getMem) best ≥ sz + offs then
@@ -324,7 +321,7 @@ def extractAligned (fuel : Nat) (sz align : Usize) : M (Option Addr) := do
 /-- `Tree::alloc`: normalize; `extract`, else `grow`; split off a remainder of at least
 `SPLIT_REMAINDER_MIN` (attached as it is, without coalescing: the Rust relies on its neighbours
 being used, theorem 5 of §4); `set_used`; the payload. -/
-def alloc (fuel : Nat) (os : Option Addr) (size0 : Usize) : M (Option Addr) := do
+def alloc (fuel : Nat) (os : Option Addr) (size0 : Usize) : M σ (Option Addr) := do
   let some sz := normalizeSize size0 | return none
   let found ← extract fuel sz
   let some newBl ← (match found with
@@ -340,7 +337,7 @@ def alloc (fuel : Nat) (os : Option Addr) (size0 : Usize) : M (Option Addr) := d
 /-- `Tree::alloc_aligned`: normalize and guard; `extract_aligned`, else `grow(size + alignment)`;
 the alignment gap split off (at least `SPLIT_REMAINDER_MIN`) or shifted (16, 32 or 48:
 `Arith.lean`'s `alignedShift_spec`); then as `alloc`. -/
-def allocAligned (fuel : Nat) (os : Option Addr) (size0 align : Usize) : M (Option Addr) := do
+def allocAligned (fuel : Nat) (os : Option Addr) (size0 align : Usize) : M σ (Option Addr) := do
   let some sz := normalizeSize size0 | return none
   if align > MAX_ALLOCATION ∨ sz > MAX_ALLOCATION - align then return none
   let found ← extractAligned fuel sz align
@@ -363,7 +360,7 @@ def allocAligned (fuel : Nat) (os : Option Addr) (size0 align : Usize) : M (Opti
   return some (mem newBl)
 
 /-- `Tree::free`: `set_unused`, `coalesce_block`, `attach`. -/
-def free (fuel : Nat) (ptr : Addr) : M Unit := do
+def free (fuel : Nat) (ptr : Addr) : M σ Unit := do
   let bl := headerOf ptr
   withMem fun m => setUnused m bl
   let bl ← coalesceBlock fuel bl
@@ -371,14 +368,14 @@ def free (fuel : Nat) (ptr : Addr) : M Unit := do
 
 /-- `ptr::copy` and `ptr::copy_nonoverlapping` of `n` words from `src` to `dst`, in ascending
 order (a departure, module doc). -/
-def copyWords (m : Mem) (dst src n : Nat) : Mem :=
+def copyWords (m : σ) (dst src n : Nat) : σ :=
   (List.range n).foldl (fun m i => wr m (dst + 8 * i) (rd m (src + 8 * i))) m
 
 /-- `Tree::realloc`: shrink in place; else grow into a free next block; else into a free
 previous block (with the next one if free), moving the data down (a memmove); else allocate,
 copy and free. `None` with nothing changed when the size is too large or the OS refuses. -/
 def realloc (fuel : Nat) (os : Option Addr) (ptr : Addr) (size0 : Usize) :
-    M (Option Addr) := do
+    M σ (Option Addr) := do
   let some sz := normalizeSize size0 | return none
   let bl := headerOf ptr
   let blSize := size (← getMem) bl
@@ -429,7 +426,7 @@ def realloc (fuel : Nat) (os : Option Addr) (ptr : Addr) (size0 : Usize) :
 offset, the gap split off or shifted after the merges, and the size compared before the copy;
 the fallback through `alloc_aligned`. -/
 def reallocAligned (fuel : Nat) (os : Option Addr) (ptr : Addr) (size0 align : Usize) :
-    M (Option Addr) := do
+    M σ (Option Addr) := do
   let some sz := normalizeSize size0 | return none
   if align > MAX_ALLOCATION ∨ sz > MAX_ALLOCATION - align then return none
   let bl := headerOf ptr
@@ -489,7 +486,7 @@ def reallocAligned (fuel : Nat) (os : Option Addr) (ptr : Addr) (size0 align : U
 /-- `Tree::resize`: shrink in place, or grow into a free next block
 (`bl_size + next_size + size_of::<BlockHeader>() >= size`); never moves; returns the block's
 resulting size. -/
-def resize (fuel : Nat) (ptr : Addr) (size0 : Usize) : M Usize := do
+def resize (fuel : Nat) (ptr : Addr) (size0 : Usize) : M σ Usize := do
   let bl := headerOf ptr
   let some sz := normalizeSize size0 | return size (← getMem) bl
   let blSize := size (← getMem) bl
@@ -517,7 +514,7 @@ def resize (fuel : Nat) (ptr : Addr) (size0 : Usize) : M Usize := do
 /-- `Tree::whole_arena`: when `bl`'s previous block is a front fence (`prev` null) and its next
 block an end fence (size 0), the arena's base and size `mem_end - mem_start`; otherwise
 `None`. Reads only. -/
-def wholeArena (m : Mem) (bl : Addr) : Option (Addr × Usize) :=
+def wholeArena (m : σ) (bl : Addr) : Option (Addr × Usize) :=
   let pv := prev m bl
   let nx := next m bl
   let prevPrev := prev m pv
@@ -530,14 +527,14 @@ def wholeArena (m : Mem) (bl : Addr) : Option (Addr × Usize) :=
     some (memStart, ofAddr memEnd - ofAddr memStart)
 
 /-- `Tree::purge_block`: if `bl` is a whole arena, `detach` it and `system_free` the arena. -/
-def purgeBlock (fuel : Nat) (bl : Addr) : M Unit := do
+def purgeBlock (fuel : Nat) (bl : Addr) : M σ Unit := do
   let some (memStart, sz) := wholeArena (← getMem) bl | return ()
   detach fuel bl
   systemFree memStart sz
 
 /-- `Tree::purge`'s walk, from its `while let Some(cur) = node`: the successor is read before
 `purge_block` erases the current node. -/
-def purgeLoop (fuel : Nat) : Nat → Option Addr → M Unit
+def purgeLoop (fuel : Nat) : Nat → Option Addr → M σ Unit
   | 0, _ => liftOpt none
   | _ + 1, none => pure ()
   | n + 1, some cur => do
@@ -549,7 +546,7 @@ def purgeLoop (fuel : Nat) : Nat → Option Addr → M Unit
 
 /-- `Tree::purge`: flush the cached block (`attach(None)`), walk the tree from
 `lower_bound(min_purgeable)` unmapping every whole-arena block, then `attach(None)` again. -/
-def purge (fuel : Nat) : M Unit := do
+def purge (fuel : Nat) : M σ Unit := do
   attach fuel none
   let (m, node) ← liftOpt (treeLowerBound fuel (← getMem) minPurgeable)
   setMem m
@@ -560,6 +557,6 @@ def purge (fuel : Nat) : M Unit := do
 
 /-- The program's write of a word into a payload (§2): not `tree.rs` code, the operation the
 invariant's theorems quantify over. -/
-def write (a : Addr) (w : Word) : M Unit := withMem fun m => wr m a w
+def write (a : Addr) (w : Word) : M σ Unit := withMem fun m => wr m a w
 
 end Oris.Mem
