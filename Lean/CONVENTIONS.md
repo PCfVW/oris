@@ -391,7 +391,7 @@ contract).
 | `Oris/RB/Heap/Chains.lean` | The equal-key chains (`Groups`, `Stored`, `Keyed`): every branch of the counted operations, with the chains |
 | `Oris/RB/Heap/Spec.lean` | The transfer theorems: `insert_spec` and `eraseAt_spec` for the pointer code, and order and validity across a `Promote`; `Tree.located_of_mem` |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer) |
-| `docs/` | Design notes (`heap-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
+| `docs/` | Design notes (`heap-layer.md`, `memory-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
 | `RBTree/` | Vendored, verbatim |
 
 ---

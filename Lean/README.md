@@ -44,6 +44,7 @@ CI runs all four (`../.github/workflows/lean-ci.yml`).
 | `Tools/Audit.lean` | `lake exe audit`: the axiom audit, the import and namespace checks, and the lint, run outside the build |
 | `Tools/XCheck.lean` | `lake exe xcheck`: replays `rbtree.rs`'s cross-check trace through both models |
 | `docs/heap-layer.md` | The design note for the pointer layer: the model, the theorems, the plan (every step done) |
+| `docs/memory-layer.md` | The design note for the memory layer (`tree.rs`): the model, the invariant, the theorems, the plan (agreed 2026-12-22) |
 | `docs/audits/` | Audit records: the findings, verdicts and scratch files of each full audit |
 | `CONVENTIONS.md`, `CLAUDE.md` | How proofs here are written, and the pre-commit checks |
 
@@ -234,7 +235,8 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
   induction. That the allocator meets the contracts (a fresh node at an insert, a stored node at an
   erase) is `tree.rs`'s side. `eraseCounted_promote`'s `head ≠ null` says that the sentinel is a
   real address, as the Rust's is: it lives inside the tree object (`rbtree.rs`, "Sentinel design").
-- **Memory management** (`tree.rs`'s invariants): after the tree.
+- **Memory management** (`tree.rs`'s invariants): planned in `docs/memory-layer.md` (agreed
+  2026-12-22; next: step 1).
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.
 - **`orisnitsa`.** The theorems are about `orisnik`; they carry over to `orisnitsa` to the extent
