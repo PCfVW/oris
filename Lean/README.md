@@ -37,7 +37,7 @@ CI runs all four (`../.github/workflows/lean-ci.yml`).
 | Path | Contents |
 |---|---|
 | `RBTree/`, `RBTree.lean` | A verified functional red-black tree library, vendored verbatim (`RBTree/NOTICE.md`) |
-| `Oris/Arith.lean` | Size arithmetic: `round_up`, `normalize_size`, `MAX_ALLOCATION`, `Tree::grow`, `alloc_aligned`'s guard, the bucket size classes |
+| `Oris/Arith.lean` | Size arithmetic: `round_up`, `normalize_size`, `MAX_ALLOCATION`, `Tree::grow`, `alloc_aligned`'s guard, the bucket size classes, the tree path's block arithmetic (the memory layer's step 1) |
 | `Oris/RB/Fixup.lean` | `rbtree.rs`'s `insert_fixup`, `insert_counted`, `erase_fixup` and `erase_counted` (its `Node` branch), on zippers |
 | `Oris/RB/Heap.lean`, `Oris/RB/Heap/` | The same functions as pointer code on a model heap, one write per Rust write (`Heap/Model.lean`); the abstraction relation to zippers (`Heap/Rep.lean`), and refinement proofs for `rotate`, `attach_to`, `substitute_with`, `switch_with` (`Heap/Structural.lean`), `insert_fixup` (`Heap/InsertFixup.lean`) and `erase_fixup` (`Heap/EraseFixup.lean`), the agreement of `erase_fixup`'s two root readings (`Heap/CachedRoot.lean`), the counted operations' descents and `Node` branches (`Heap/Counted.lean`), what the tree's pointer code leaves alone (`Heap/Footprint.lean`), the equal-key chains, every branch of the counted operations (`Heap/Chains.lean`), and the transfer theorems, `insert_spec` and `eraseAt_spec` for the pointer code, and order and validity across a `Promote` (`Heap/Spec.lean`); `Heap.lean` gives the overview (the plan: `docs/heap-layer.md`) |
 | `Oris.lean` | Imports every proof module (what the kernel replay checks) |
@@ -76,6 +76,21 @@ CI runs all four (`../.github/workflows/lean-ci.yml`).
   `realloc_aligned`'s bucket branch moves through that same bucket. The bucket HPHA's version of
   that branch moves to, chosen by the size alone, need not be: for a 24-byte request every odd
   slot is at 8 modulo 16 (`plainBucket_misaligned`).
+- The tree path's block arithmetic (the memory layer's step 1): the header word's two fields stay
+  apart (`hdr_fields`); `split_block`, `unlink` and `shift_block` compute the block sizes and
+  positions they should, with no overflow, for blocks that end below `2^64` (`split_spec`,
+  `merge_spec`, `shift_spec`), and so do `add_block`, `thread_slot` and the header back from a
+  payload (`addBlock_spec`, `threadSlot_spec`, `headerOf_blockMem`); the alignment offset is
+  below the alignment and lands on a multiple of it (`alignmentOffs_spec`), and a multiple of 16
+  for a `mem` that is one (`alignmentOffs_mod16`); for an address below `2^63`, `align_up`'s
+  address does not wrap (`alignUp_spec`, `alignUp_needs_addrBound`); and the aligned path's fit
+  test, padding split and shift gap (16, 32 or 48) hold (`alignedFit`, `alignedSplit_spec`,
+  `alignedShift_spec`); `realloc`'s, `realloc_aligned`'s and `resize`'s neighbour sums do not
+  overflow (`reallocSums_spec`, `resizeSum_toNat`), and growing into the previous block moves
+  the payload down (`prevMove_below`); `whole_arena`'s span is `48 + f + bs`
+  (`wholeArena_spec`); the `allocated_bytes` counters never wrap while the mapped regions are
+  disjoint and below `2^63` (`allocated_map`, `allocated_unmap`). Each hypothesis that is not
+  obviously needed has a `_needs_` theorem.
 
 **The red-black tree insert** (`Oris/RB/Fixup.lean`):
 
@@ -236,7 +251,7 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
   erase) is `tree.rs`'s side. `eraseCounted_promote`'s `head ≠ null` says that the sentinel is a
   real address, as the Rust's is: it lives inside the tree object (`rbtree.rs`, "Sentinel design").
 - **Memory management** (`tree.rs`'s invariants): planned in `docs/memory-layer.md` (agreed
-  2026-12-22; next: step 1).
+  2026-12-22). Step 1, the size arithmetic, is done (above); next: step 2a, the model.
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.
 - **`orisnitsa`.** The theorems are about `orisnik`; they carry over to `orisnitsa` to the extent

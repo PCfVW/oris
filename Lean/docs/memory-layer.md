@@ -1,7 +1,7 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
-decisions. Next: step 1.*
+decisions. Step 1 done (2026-12-22). Next: step 2a.*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -125,7 +125,7 @@ cross-port invariant freezes it. As for the heap layer, the proofs are about the
 |---|---|---|
 | Memory | **One word-addressed memory**, `Mem := Addr → Word`, holding headers, list links and tree nodes alike (§6, question 1) | §1: the tree's nodes live in block payloads, and a header write can land where a node was. The heap layer's `Heap := Addr → NodeRec` cannot express two objects overlapping, so on its own it cannot show that no write lands on a live one. |
 | The tree inside it | A view `nodes : Mem → Heap`, reading the five words at an address (the tagged `parent` word decoded as `tag.rs`'s `TaggedPtr` does). A tree operation is the heap layer's function run on the view and written back where it wrote. | The heap layer's theorems then apply to the view. **Two obligations are new** (step 2a states them, step 4 proves them): a write set for each counted operation, which the heap layer proves only for the fix-ups and the `Node` branches (`Heap/Footprint.lean`), the rest being the sentinel, the tree, the groups and the inserted node; and that write-back and view commute when node records do not overlap (records 8 bytes apart share words, so the nodes must be at least 40 bytes apart and apart from the sentinel). |
-| Addresses and words | `Addr := Nat` with 0 as null, as in the heap layer; words are `BitVec 64`. Each `usize` sum on a size or an address is shown not to wrap (`CONVENTIONS.md` § *Machine arithmetic*), from bounds kept in the invariant. | The heap layer's addresses are `Nat`. The header word is bit-masked (`& SIZE_MASK`, `\| BL_USED`), so it is transcribed on `BitVec`, as `Arith.lean` does. "Every arena below `2^64`" is not enough: `align_up` on an address adds `alignment - 1`, which can reach `2^63` (`Arith.lean` says the `MAX_ALLOCATION` bound does not limit it), so arenas must lie below `2^63` (§6, question 5). |
+| Addresses and words | `Addr := Nat` with 0 as null, as in the heap layer; words are `BitVec 64`. Each `usize` sum on a size or an address is shown not to wrap (`CONVENTIONS.md` § *Machine arithmetic*), from bounds kept in the invariant. | The heap layer's addresses are `Nat`. The header word is bit-masked (`& SIZE_MASK`, `\| BL_USED`), so it is transcribed on `BitVec`, as `Arith.lean` does. "Every arena below `2^64`" is not enough: `align_up` on an address adds `alignment - 1`, which can reach `2^63` (the `MAX_ALLOCATION` bound does not limit it; `Arith.lean`'s `alignUp_needs_addrBound`), so arenas must lie below `2^63` (§6, question 5). |
 | The sentinels | The tree's and the list's sentinels get fixed addresses outside every arena, standing for the `Tree` object | In the Rust they live inside `Tree` (`rbtree.rs`, "Sentinel design"; `IntrusiveList`), never in an arena. |
 | The OS | `os::map` is an input to each operation: the base it returns, page-aligned and disjoint from every arena, or `None` | The theorems hold for any such answer. The replay (§6, question 2) supplies its own. |
 | Rust functions | One Lean function per Rust function, one memory write per Rust write, in the Rust's order, each `chronicle!` an event appended to a log | `CONVENTIONS.md`, transcription rule 2. The log is what the replay compares. |
@@ -165,7 +165,7 @@ structure Inv (m : Mem) (s : TreeState) : Prop where
 
 Each theorem uses the ones before it; the steps of §5 that prove them are in brackets.
 
-1. **The size arithmetic** [step 1]. The tree path's part of what `Arith.lean` lists as not
+1. ✅ **The size arithmetic** [step 1]. The tree path's part of what `Arith.lean` lists as not
    modelled yet:
    - the split threshold (`SPLIT_REMAINDER_MIN`) and `split`'s `size + size_of::<BlockHeader>()`;
    - the alignment offsets of `extract_aligned`, `alloc_aligned` and `realloc_aligned`: below the
@@ -177,6 +177,38 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    - `tree.rs`'s `allocated_bytes` counter never wrapping.
 
    Added to that list: `shift`'s gap is 16, 32 or 48.
+
+   As built (`Arith.lean`, section "The tree path"), each sum stated on the block positions it
+   reads, with the hypothesis that the last block ends below `2^64`:
+   - the header word: `set_size`, `set_used` and `set_unused` keep the other field
+     (`hdr_fields`);
+   - every pointer offset of `tree.rs` and `block.rs`: `mem`, `next` and `set_next`
+     (`blockNext_toNat`, `setNextSize_toNat`); `split_block`'s point and remainder, at least 40
+     bytes (`split_spec`, `splitTest_toNat`); `unlink`'s merged size (`merge_spec`);
+     `shift_block`'s moved boundary (`shift_spec`), and its gap of 16, 32 or 48
+     (`alignedShift_spec`); `add_block`'s fences and free block (`addBlock_spec`); the header
+     back from a payload (`headerOf_blockMem`); `thread_slot` (`threadSlot_spec`); and
+     `whole_arena`'s, below;
+   - the alignment offset: below the alignment and landing on a multiple of it at any address
+     (`alignmentOffs_spec`), a multiple of 16 for a `mem` that is one (`alignmentOffs_mod16`);
+     `align_up`'s address not wrapping, from the address bound `mem < 2^63`
+     (`alignUp_spec`, which `alignUp_needs_addrBound` shows needs it); `size + offset` not
+     overflowing past `alloc_aligned`'s guard, with every block bigger than `size + alignment`
+     fitting (`alignedFit`); the padding split (`alignedSplit_spec`, which needs the size to be
+     at least 40: `alignedSplit_needs_minBlock`);
+   - `realloc`'s and `realloc_aligned`'s neighbour sums (`reallocSums_spec`) and `resize`'s
+     (`resizeSum_toNat`); and decision 1's no-clobber argument: growing into the previous block
+     puts the new payload strictly below the old one (`prevMove_below`), which needs the failed
+     test of the next block alone (`prevMove_below_needs_nextShort`);
+   - `whole_arena`'s span, `48 + f + bs` (`wholeArena_spec`), and `min_purgeable = 65448`
+     (`minPurgeable_toNat`);
+   - the `allocated_bytes` counters (`allocated_map`, `allocated_unmap`), over a ghost list of
+     the mapped regions: pairwise disjoint regions below `2^63` add up to at most `2^63`
+     (`totalSize_le`), so the counter never wraps; `allocated_map_needs_disjoint` shows the
+     disjointness is needed. The same theorems cover `bucket.rs`'s page counter.
+
+   `align_up` is `alignUp`, `round_up` on the address. A pointer offset (`byte_add`) is an
+   addition on the address, shown not to overflow.
 2. **The block primitives** [step 3]. `split_block`, `shift_block`, `BlockHeader::unlink`
    (`merge`), `link_after` and `add_block` keep each arena tiled. Each one turns the arena's block
    list into the expected one: a block cut in two, a boundary moved, two blocks joined, a fresh
@@ -293,7 +325,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | Step | Content | Checkpoint |
 |---|---|---|
 | 0 | This note, agreed (§7) | Decisions recorded |
-| 1 | Theorem 1, in `Arith.lean`; the address bound (§6, question 5) | `Arith.lean`'s "not modelled yet" list loses the tree path's items |
+| 1 ✅ | Theorem 1, in `Arith.lean`; the address bound (§6, question 5) (2026-12-22) | `Arith.lean`'s "not modelled yet" list loses the tree path's items |
 | 2a | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) | `lake build --wfail` and the audit pass |
 | 2b | The cross-check (§6, question 2), in CI | Every trace of the corpus replays to its record's tree lines |
 | 3 | `Inv`'s layout parts; theorems 2 and 3 | — |
