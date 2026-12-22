@@ -12,6 +12,18 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the tree path's block arithmetic** (`Lean/Oris/Arith.lean`; the memory layer's step 1,
+  `Lean/docs/memory-layer.md`). `hdr_fields`: the header word's size and flag stay apart.
+  `split_spec`, `merge_spec`, `shift_spec`, `addBlock_spec`: `split_block`, `unlink`,
+  `shift_block` and `add_block` give the sizes and positions they should, without overflow, as
+  does every other pointer offset of `tree.rs` and `block.rs`. `alignmentOffs_spec`,
+  `alignedFit`, `alignedSplit_spec`, `alignedShift_spec`: the aligned path's offset, fit test,
+  padding split and shift gap; `alignUp_spec`: `align_up`'s address does not wrap for an
+  address below `2^63` (`alignUp_needs_addrBound`).
+  `reallocSums_spec`, `resizeSum_toNat`, `prevMove_below`: the neighbour sums of `realloc`,
+  `realloc_aligned` and `resize`, and growing into the previous block moves the payload down.
+  `wholeArena_spec`: `purge`'s span. `allocated_map`, `allocated_unmap`: the `allocated_bytes`
+  counters never wrap while the mapped regions are disjoint and below `2^63`.
 - **Lean: the aligned bucket path** (`Lean/Oris/Arith.lean`). `alignedBucket_spec`,
   `bucketSlot_aligned` and `alignedBucket_slots_aligned`: every slot `alloc_aligned`'s bucket
   hands out is aligned, for every small size and alignment, which is also the arithmetic of
