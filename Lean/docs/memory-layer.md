@@ -1,7 +1,7 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
-decisions. Steps 1 and 2a done (2026-12-22; §9 for 2a, as built). Next: step 2b.*
+decisions. Steps 1 and 2a done (2026-12-22; §9 for 2a, as built). Step 2b planned (§10).*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -548,3 +548,70 @@ keeping-in-step rule extended to the node layout (`NodeBase`, `tag.rs`), `MAX_SM
 and the records `Smoke.lean` copies; unproven facts in module docs worded as what the model
 relies on. One was declined: `Heap/Model.lean`'s "this file's one departure" (from the Rust's
 behaviour) predates this step and stays true, since the other listed departure there is a read.
+
+## 10. Step 2b: plan
+
+*Planned 2026-12-22. Becomes "plan and as built" when the step finishes.*
+
+**Goal.** Every trace of `examples/traces/` (handwritten and generated) replays through the
+model, and each record's tree lines (`map t`, `unmap` of a tree arena, `split`, `shift`,
+`merge`, `tree+`, `tree-`, `list+`, `list-`, `mr`) and the results of the operations that reach
+the tree come out identical (decision 3). The entries' `a=` totals are not compared: they count
+bucket pages. The traces under `rejected/` are not replayed.
+
+**What planning found.** Compiled, the model's memory (`Mem := Addr → Word`, one closure per
+write) gets slower with every write, and each tree operation writes back every indexed node.
+That is what made `lake exe xcheck` hang in PR #42. The replay needs a faster memory, running the
+same definitions.
+
+**Decisions** (2026-12-22):
+- **The model is generic over its memory.** A class `WordMem` (read a word, write a word, zero a
+  region: the OS's effect) with its laws in `LawfulWordMem`. Proofs and the kernel-checked runs
+  use the function memory, as now; the replay uses a hash map, whose laws are proven. The
+  replay so runs the model's own definitions.
+- **The routing is a proof module**, `Oris/Mem/Route.lean`: `orisnik.rs`'s public functions in
+  the default build (no guard bytes), as far as the replay needs them (decision 5). The bucket
+  path is an input, like the OS: whether a pointer is in a bucket page, and the bucket path's
+  answer to an operation it serves. Step 6b's routing lemma (decision 1) is about this code.
+- **The replay is a Lean executable**, `lake exe memreplay`, which reads a trace and its
+  record; a `lean-ci.yml` job runs it over the corpus.
+
+**Files.**
+
+| File | Content |
+|---|---|
+| `Oris/Mem/Block.lean` | `WordMem`, `LawfulWordMem`, the function memory's instance; the accessors over any `WordMem` |
+| `Oris/Mem/View.lean`, `Mem/Tree.lean`, `Mem/Smoke.lean` | Generic over the memory; the smoke runs on the function memory, their theorems unchanged |
+| `Oris/Mem/HashMem.lean` | A memory over `Std.HashMap`, with its laws |
+| `Oris/Mem/Route.lean` | `orisnik.rs`'s routing, the bucket path an input |
+| `Tools/MemReplay.lean` | The replay: reader, routing inputs from the record, comparison |
+| `.github/workflows/lean-ci.yml` | A job replaying the corpus |
+
+**The replay's inputs.** Mapping `mK` is at `(K+1)·2^32`: page-aligned, disjoint, above the
+sentinels and below `2^63` (decision 6). A pointer is in a bucket page when it lies in a mapping
+the record opened with `map b`. When the model maps an arena, the OS answers with the base of
+the id on the entry's `map t` line, or with an unused base when there is none, so a map the
+record lacks shows as a mismatch. The bucket path's answers are the record's results.
+
+**Departures** (of `Route.lean`): the bucket path and `ptr_in_bucket`'s page read are inputs;
+`orisnik`'s own payload copies and `calloc`'s zeroing are not modelled (step 6b); the
+`debug-allocator` build (its guard bytes and hooks) is out.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 2b` (this section).
+2. `refactor(lean): the model generic over its word memory`.
+3. `feat(lean): a hash-map word memory, with its laws`.
+4. `feat(lean): orisnik.rs's routing`.
+5. `feat(lean): memreplay, the corpus through the model`.
+6. `ci(lean): replay the trace corpus`.
+7. `docs: memory layer step 2b` (finishing a step).
+8. `chore: consistency pass` (a fresh reviewer, given `orisnik.rs` and `GRAMMAR.md` as the
+   references).
+
+**Verification.** Each commit passes `lake build --wfail`, the audit and the kernel replay, and
+`xcheck` whenever a module is added (it must start at once, and report 0 mismatches). From
+commit 5, `memreplay` replays every trace with 0 mismatches, and a deliberately altered record
+line makes it fail.
+
+**Not in this change.** Any proof (steps 3 to 7); a model of the bucket path (its own tier); the
+`a=` totals; comparing payload data; the recorded PWEAK run (decision 7).
