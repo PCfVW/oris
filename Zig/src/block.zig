@@ -87,13 +87,13 @@ pub const BlockHeader = extern struct {
     /// module used before `tree.zig` needed to read a real `null` here.
     prev: ?*BlockHeader,
     /// Low 2 bits: flags (`BL_USED`, bit 1 unused). Remaining bits: this block's
-    /// size in bytes, header included, i.e. the byte distance from `mem()` to the
-    /// next block header. Byte offset 8 (64-bit), 8-byte aligned for the same
+    /// payload size in bytes, header excluded, i.e. the byte distance from `mem()` to
+    /// the next block header. Byte offset 8 (64-bit), 8-byte aligned for the same
     /// reason as `prev` above. Always go through `size`/`setSize`/`used`/
     /// `setUsed`/`setUnused` — see the module doc's "Field/accessor naming" note.
     size_and_flags: usize,
 
-    /// This block's size in bytes (header included), with the flag bits masked off.
+    /// This block's payload size in bytes (header excluded), with the flag bits masked off.
     pub fn size(this: *BlockHeader) usize {
         return this.size_and_flags & SIZE_MASK;
     }
@@ -315,7 +315,7 @@ const Arena = struct {
     }
 };
 
-/// Installs a fresh, unused block header of `size` bytes (header included) at
+/// Installs a fresh, unused block header with a `size`-byte payload (header excluded) at
 /// `header`, with `prev` as its physical predecessor (`null` for a test's
 /// synthetic first block, whose `prev` is never read — matching `orisnik`'s own
 /// `null_mut()` placeholder in the same tests, directly representable now that
