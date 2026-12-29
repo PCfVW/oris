@@ -552,8 +552,8 @@ behaviour) predates this step and stays true, since the other listed departure t
 
 ## 10. Step 2b: plan and as built
 
-*Planned 2026-12-22, built 2026-12-29. The plan as agreed, then "As built" at the end of the
-section.*
+*Planned 2026-12-22, built 2026-12-29, in PR #45. The plan as agreed, then "As built" at the end
+of the section.*
 
 **Goal.** Every trace of `examples/traces/` (handwritten and generated) replays through the
 model, and each record's tree lines (`map t`, `unmap` of a tree arena, `split`, `shift`,
