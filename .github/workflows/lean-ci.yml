@@ -17,7 +17,12 @@ name: Lean CI
 #   model (Lean/Oris/RB/Heap/Model.lean, the pointer code write by write), checks that the trace
 #   is complete and that it exercises every kind and rotation count, and fails on any
 #   difference.
-# - Lean CI success: the single required status check, green only if both jobs passed.
+# - memreplay: the memory layer's model (Lean/Oris/Mem/) agrees with HPHA itself. Every
+#   transition record of the trace corpus (examples/traces/{handwritten,generated}/*.record,
+#   written by the HPHA oracle) is replayed through orisnik.rs's routing over tree.rs's model
+#   (lake exe memreplay, Lean/Tools/MemReplay.lean); each entry's tree lines and result must
+#   come out identical.
+# - Lean CI success: the single required status check, green only if every job passed.
 
 on:
   push:
@@ -52,8 +57,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/elan-init" -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Build every proof and both tools, warnings as errors
-        run: lake build --wfail RBTree Oris audit xcheck
+      - name: Build every proof and the tools, warnings as errors
+        run: lake build --wfail RBTree Oris audit xcheck memreplay
       - name: Axiom audit, imports, namespaces and lint
         run: lake exe audit
       - name: Kernel replay of every declaration
@@ -87,12 +92,38 @@ jobs:
             rbtree::tests::print_lean_model_cross_check_trace -- --ignored --nocapture \
             | grep '^XC' | lake exe xcheck
 
+  memreplay:
+    name: Lean memory model against the trace corpus
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: Lean
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install elan
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/elan.tar.gz" "$ELAN_URL"
+          echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build the replay, warnings as errors
+        run: lake build --wfail memreplay
+      - name: Replay every record of the corpus through the model
+        run: |
+          set -euo pipefail
+          shopt -s failglob
+          lake exe memreplay ../examples/traces/handwritten/*.record \
+            ../examples/traces/generated/*.record
+
   lean-ci-success:
     name: Lean CI success
     if: always()
-    needs: [proofs, xcheck]
+    needs: [proofs, xcheck, memreplay]
     runs-on: ubuntu-24.04
     steps:
       - name: Every Lean job passed
         run: |
-          [ "${{ needs.proofs.result }}" = success ] && [ "${{ needs.xcheck.result }}" = success ]
+          [ "${{ needs.proofs.result }}" = success ] && [ "${{ needs.xcheck.result }}" = success ] \
+            && [ "${{ needs.memreplay.result }}" = success ]
