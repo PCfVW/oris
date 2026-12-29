@@ -8,8 +8,8 @@ Step 2a of the memory layer (`Lean/docs/memory-layer.md`, §9). A few runs of th
 (`Mem/Tree.lean`) against records of the trace corpus, which the HPHA oracle wrote
 (`examples/traces/`, `docs/traces.md`). Each theorem states the run's results and its events,
 in order, and the kernel checks it by evaluation (`decide +kernel`, which skips the
-elaborator's slower evaluation; still the kernel alone). They catch a transcription slip before
-step 2b replays the whole corpus.
+elaborator's slower evaluation; still the kernel alone). They catch a transcription slip at
+`lake build`; the corpus replay (`Tools/MemReplay.lean`, step 2b) runs every record, compiled.
 
 A record names an address as a mapping id plus an offset (`m0+0x430`); here the one mapping is
 at `m0 = 65536`, the first page-aligned address above the sentinels, and `m0 + 0x430` is that

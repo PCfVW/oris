@@ -1,7 +1,8 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
-decisions. Steps 1 and 2a done (2026-12-22; §9 for 2a, as built). Step 2b planned (§10).*
+decisions. Steps 1, 2a and 2b done (2a 2026-12-22, 2b 2026-12-29; §9 and §10, as built). Next:
+step 3.*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -123,7 +124,7 @@ cross-port invariant freezes it. As for the heap layer, the proofs are about the
 
 | Question | Proposal | Why |
 |---|---|---|
-| Memory | **One word-addressed memory**, `Mem := Addr → Word`, holding headers, list links and tree nodes alike (§6, question 1) | §1: the tree's nodes live in block payloads, and a header write can land where a node was. The heap layer's `Heap := Addr → NodeRec` cannot express two objects overlapping, so on its own it cannot show that no write lands on a live one. |
+| Memory | **One word-addressed memory**, `Mem := Addr → Word` (since step 2b one instance of `WordMem`, the model generic over the memory's representation; §10), holding headers, list links and tree nodes alike (§6, question 1) | §1: the tree's nodes live in block payloads, and a header write can land where a node was. The heap layer's `Heap := Addr → NodeRec` cannot express two objects overlapping, so on its own it cannot show that no write lands on a live one. |
 | The tree inside it | A view `nodes : Mem → Heap`, reading the five words at an address (the tagged `parent` word decoded as `tag.rs`'s `TaggedPtr` does). A tree operation is the heap layer's function run on the view and written back where it wrote. | The heap layer's theorems then apply to the view. **Two obligations are new** (step 2a states them, step 4 proves them): a write set for each counted operation, which the heap layer proves only for the fix-ups and the `Node` branches (`Heap/Footprint.lean`), the rest being the sentinel, the tree, the groups and the inserted node; and that write-back and view commute when node records do not overlap (records 8 bytes apart share words, so the nodes must be at least 40 bytes apart and apart from the sentinel). |
 | Addresses and words | `Addr := Nat` with 0 as null, as in the heap layer; words are `BitVec 64`. Each `usize` sum on a size or an address is shown not to wrap (`CONVENTIONS.md` § *Machine arithmetic*), from bounds kept in the invariant. | The heap layer's addresses are `Nat`. The header word is bit-masked (`& SIZE_MASK`, `\| BL_USED`), so it is transcribed on `BitVec`, as `Arith.lean` does. "Every arena below `2^64`" is not enough: `align_up` on an address adds `alignment - 1`, which can reach `2^63` (the `MAX_ALLOCATION` bound does not limit it; `Arith.lean`'s `alignUp_needs_addrBound`), so arenas must lie below `2^63` (§6, question 5). |
 | The sentinels | The tree's and the list's sentinels get fixed addresses outside every arena, standing for the `Tree` object | In the Rust they live inside `Tree` (`rbtree.rs`, "Sentinel design"; `IntrusiveList`), never in an arena. |
@@ -327,7 +328,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 0 | This note, agreed (§7) | Decisions recorded |
 | 1 ✅ | Theorem 1, in `Arith.lean`; the address bound (§6, question 5) (2026-12-22) | `Arith.lean`'s "not modelled yet" list loses the tree path's items |
 | 2a ✅ | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) (2026-12-22) | `lake build --wfail` and the audit pass |
-| 2b | The cross-check (§6, question 2), in CI | Every trace of the corpus replays to its record's tree lines |
+| 2b ✅ | The cross-check (§6, question 2), in CI (2026-12-29) | Every trace of the corpus replays to its record's tree lines |
 | 3 | `Inv`'s layout parts; theorems 2 and 3 | — |
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
@@ -549,9 +550,10 @@ and the records `Smoke.lean` copies; unproven facts in module docs worded as wha
 relies on. One was declined: `Heap/Model.lean`'s "this file's one departure" (from the Rust's
 behaviour) predates this step and stays true, since the other listed departure there is a read.
 
-## 10. Step 2b: plan
+## 10. Step 2b: plan and as built
 
-*Planned 2026-12-22. Becomes "plan and as built" when the step finishes.*
+*Planned 2026-12-22, built 2026-12-29. The plan as agreed, then "As built" at the end of the
+section.*
 
 **Goal.** Every trace of `examples/traces/` (handwritten and generated) replays through the
 model, and each record's tree lines (`map t`, `unmap` of a tree arena, `split`, `shift`,
@@ -612,6 +614,22 @@ record lacks shows as a mismatch. The bucket path's answers are the record's res
 `xcheck` whenever a module is added (it must start at once, and report 0 mismatches). From
 commit 5, `memreplay` replays every trace with 0 mismatches, and a deliberately altered record
 line makes it fail.
+
+**As built.** The commits are as planned, with one deviation and these details:
+- **The record alone is read**, not the trace and the record: each entry's first line holds its
+  operation in canonical form (GRAMMAR §2.3), and the trace gate already checks that a record
+  belongs to its trace. `lake exe memreplay` takes record files.
+- **The plan's risk was measured** right after `HashMem` was written: interpreted, 3,000
+  allocations then 1,500 frees through the tree (1,523 indexed nodes, so some 7,600 words written
+  back per tree operation) took about 15 s. The state's map is not copied on each write.
+- **`WordMem` has four operations**: `empty` (every word 0, which `State.empty` needs), `rd`, `wr`
+  and `zero`. `LawfulWordMem` states `rd_empty`, `rd_wr_self`, `rd_wr_ne` and `rd_zero`; both
+  instances prove them. `HashMem`'s `zero` erases every byte address of the region.
+- **`Buckets`** carries the bucket path's answer twice, as a pointer (`answer`) and as a number
+  (`number`, for `resize` and `size`); the replay fills both from the entry's result.
+- **The result.** 20 records, 22,110 operations, 7,489 of them with tree lines: 0 mismatches,
+  in about 14 s. Three altered records (a rotation count, a dropped `merge`, a wrong result) each
+  fail at the altered entry. The counts are §6's, question 2.
 
 **Not in this change.** Any proof (steps 3 to 7); a model of the bucket path (its own tier); the
 `a=` totals; comparing payload data; the recorded PWEAK run (decision 7).
