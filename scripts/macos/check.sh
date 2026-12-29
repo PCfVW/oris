@@ -6,17 +6,22 @@
 # c-abi-ci.yml's `smoke-test`. A change to one of those legs changes this script in the same
 # commit.
 #
-# Usage: scripts/macos/check.sh [ref]
+# Usage: scripts/macos/check.sh [--no-status] [ref]
 #   ref: a branch (default: main), a commit, or pr/<number> for a pull request's head.
+#   --no-status: do not post the result to GitHub. Otherwise it is posted, with gh, as the commit
+#   status "macOS (local)" of the commit checked (success or failure), unless the run left the
+#   work tree with changes, which would make the result not that commit's.
 # The checks run in a work tree of their own, $ORIS_MAC_DIR (default: ~/oris-mac), a clone of the
 # public repository, so this checkout is never touched. Run install.sh first. Output goes to the
 # terminal and to $ORIS_MAC_DIR.log.
 set -uo pipefail
 
 REF="main"
+POST=1
 for arg in "$@"; do
   case "$arg" in
-    -h|--help) sed -n '3,13p' "$0"; exit 0 ;;
+    --no-status) POST=0 ;;
+    -h|--help) sed -n '3,16p' "$0"; exit 0 ;;
     -*) echo "unknown option: $arg"; exit 2 ;;
     *) REF="$arg" ;;
   esac
@@ -24,6 +29,9 @@ done
 
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || { echo "This script is for Apple Silicon macOS."; exit 2; }
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+if [ $POST = 1 ] && ! gh auth status >/dev/null 2>&1; then
+  echo "gh is missing or not logged in: run 'gh auth login', or pass --no-status."; exit 2
+fi
 
 DIR="${ORIS_MAC_DIR:-$HOME/oris-mac}"
 LOG="$DIR.log"
@@ -48,9 +56,10 @@ trap 'rm -rf "$OUT"' EXIT
 FAILED=()
 step() { echo "=== $*"; "$@" || { echo "FAILED: $*"; FAILED+=("$*"); }; }
 fail() { echo "FAILED: $1"; FAILED+=("$1"); }
+MACHINE="$(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)"
 
 {
-echo "Checking $(git rev-parse --short HEAD) ($REF) on $(sw_vers -productName) $(sw_vers -productVersion), $(sysctl -n machdep.cpu.brand_string)"
+echo "Checking $(git rev-parse --short HEAD) ($REF) on $MACHINE"
 
 # rust-ci.yml, job `check`, on both toolchains.
 for tc in 1.85 stable; do
@@ -126,7 +135,34 @@ if [ ${#FAILED[@]} = 0 ]; then
 else
   echo "${#FAILED[@]} MACOS CHECKS FAILED ($(git rev-parse --short HEAD)):"
   printf '  %s\n' "${FAILED[@]}"
+  printf '%s\n' "${FAILED[@]}" > "$OUT/failed"
 fi
-[ ${#FAILED[@]} = 0 ]
+touch "$OUT/done"
 } 2>&1 | tee "$LOG"
-exit "${PIPESTATUS[0]}"
+
+# The block above runs in a subshell (it is piped): an exit in it ends only the block.
+if [ ! -f "$OUT/done" ]; then
+  echo "The checks stopped before the end (see $LOG): no status posted."
+  exit 2
+fi
+
+NFAILED=0
+[ -f "$OUT/failed" ] && NFAILED=$(wc -l < "$OUT/failed" | tr -d ' ')
+if [ $POST = 1 ]; then
+  if [ -n "$(git status --porcelain)" ]; then
+    echo "The run changed the work tree (git status in $DIR): no status posted."
+    exit 1
+  fi
+  if [ "$NFAILED" = 0 ]; then
+    state=success; desc="All checks passed on $MACHINE"
+  else
+    state=failure; desc="$NFAILED failed on $MACHINE, first: $(head -1 "$OUT/failed")"
+  fi
+  # GitHub keeps at most 140 characters of a status description.
+  if ! gh api -X POST "repos/PCfVW/oris/statuses/$SHA" -f state="$state" \
+      -f context="macOS (local)" -f description="${desc:0:140}" >/dev/null; then
+    echo "Posting the status failed."; exit 1
+  fi
+  echo "Posted macOS (local): $state on $SHA."
+fi
+[ "$NFAILED" = 0 ]
