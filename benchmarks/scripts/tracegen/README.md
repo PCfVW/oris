@@ -13,8 +13,9 @@ Every trace is a pure function of its `[[trace]]` table in
 [`benchmarks/traces.toml`](../../traces.toml) and of this crate's exactly-pinned
 `rand`/`rand_chacha`: one `ChaCha8Rng::seed_from_u64(seed)` drives every choice. No
 floating-point math library is involved (log-uniform sizes are drawn with integer
-arithmetic), so the output is the same on every OS — CI's `tracegen verify` runs on
-Linux, Windows and macOS against files generated on one machine.
+arithmetic), so the output is the same on every OS — `tracegen verify` runs on Linux and
+Windows in CI, and on macOS locally (`scripts/macos/check.sh`), against files generated on one
+machine.
 
 One known skew, kept because fixing it changes every trace and record: when the upper bound
 of a log-uniform draw is a power of two, the top "octave" is that single value, so it is drawn

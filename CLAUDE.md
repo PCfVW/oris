@@ -53,6 +53,14 @@ ports, and a Rust instance used through `GlobalAlloc` records no callstack. Rota
 `Drop`/`deinit` are not comparable either (`orisnik` releases memory by read-only walks, `orisnitsa`
 calls `purge`): compare state before teardown. See `ROADMAP.md`'s scope note.
 
+## macOS
+
+The workflows run their macOS legs only on a manual dispatch (`workflow_dispatch`); on pull
+requests and pushes, macOS is checked on the maintainer's Mac by `scripts/macos/check.sh`, which
+posts the commit status `macOS (local)` (informational, not a required check). A change to a
+macOS leg's steps in `rust-ci.yml`, `zig-ci.yml`, `c-abi-ci.yml` or `trace-ci.yml` changes
+`check.sh` in the same commit. See `scripts/macos/README.md`.
+
 ## License header
 
 Every source file begins with `// SPDX-License-Identifier: MIT OR Apache-2.0` (both `.rs` and
