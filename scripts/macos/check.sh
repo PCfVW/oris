@@ -12,7 +12,9 @@
 #   status "macOS (local)" of the commit checked (success or failure), unless the run left the
 #   work tree with changes, which would make the result not that commit's.
 # The checks run in a work tree of their own, $ORIS_MAC_DIR (default: ~/oris-mac), a clone of the
-# public repository, so this checkout is never touched. Run install.sh first. Output goes to the
+# public repository, so this checkout is never touched; the checks are those of the check.sh in
+# the commit checked (this script hands over to it), so a pull request that changes a macOS leg
+# and check.sh together is checked by its own steps. Run install.sh first. Output goes to the
 # terminal and to $ORIS_MAC_DIR.log.
 set -uo pipefail
 
@@ -21,7 +23,7 @@ POST=1
 for arg in "$@"; do
   case "$arg" in
     --no-status) POST=0 ;;
-    -h|--help) sed -n '3,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,18p' "$0"; exit 0 ;;
     -*) echo "unknown option: $arg"; exit 2 ;;
     *) REF="$arg" ;;
   esac
@@ -35,6 +37,11 @@ fi
 
 DIR="${ORIS_MAC_DIR:-$HOME/oris-mac}"
 LOG="$DIR.log"
+# Started from inside the work tree, the checkout below would rewrite this file while bash reads it.
+if [ -z "${ORIS_CHECK_HANDED_OVER:-}" ] && [ -d "$DIR" ] \
+  && [ "$(cd "$(dirname "$0")/../.." && pwd -P)" = "$(cd "$DIR" && pwd -P)" ]; then
+  echo "Run check.sh from another checkout of the repository, not from $DIR itself."; exit 2
+fi
 [ -d "$DIR/.git" ] || git clone -q https://github.com/PCfVW/oris.git "$DIR" || exit 2
 cd "$DIR" || exit 2
 git fetch -q --prune origin '+refs/heads/*:refs/remotes/origin/*' \
@@ -46,8 +53,26 @@ elif git rev-parse -q --verify "$REF^{commit}" >/dev/null; then
 else
   echo "no branch, pull request or commit named $REF"; exit 2
 fi
-git checkout -q --detach "$SHA" && git clean -qfdx -e Rust/target -e Zig/.zig-cache \
-  -e Zig/zig-out -e benchmarks/scripts/tracegen/target || exit 2
+# Forced, and reset: a run that changed a tracked file must not stop every later run.
+git checkout -qf --detach "$SHA" && git reset -q --hard "$SHA" \
+  && git clean -qfdx -e Rust/target -e Zig/.zig-cache -e Zig/zig-out \
+    -e benchmarks/scripts/tracegen/target || exit 2
+
+# Hand over to the check.sh of the commit checked, once (ORIS_CHECK_HANDED_OVER stops a loop).
+if [ -z "${ORIS_CHECK_HANDED_OVER:-}" ]; then
+  if [ -f scripts/macos/check.sh ]; then
+    ORIS_CHECK_HANDED_OVER=1 exec bash scripts/macos/check.sh "$@"
+  fi
+  echo "warning: $REF has no scripts/macos/check.sh (it predates it): running this script's checks."
+fi
+
+# The toolchains CI uses: the current stable (CI installs it on every run, so a new clippy lint
+# fails there first), 1.85 (the MSRV), and the Zig version zig-ci.yml pins.
+rustup toolchain install stable 1.85 --profile minimal -c clippy -c rustfmt >/dev/null || exit 2
+ZIG_PIN="$(sed -n 's/^ *version: "\(.*\)"$/\1/p' .github/workflows/zig-ci.yml | head -1)"
+if [ "$(zig version)" != "$ZIG_PIN" ]; then
+  echo "zig is $(zig version), zig-ci.yml pins $ZIG_PIN: run install.sh (or update its pin)."; exit 2
+fi
 
 # Scratch outputs live outside the work tree, so the tree stays exactly the commit checked.
 OUT="$(mktemp -d)"
@@ -83,13 +108,13 @@ popd >/dev/null || exit 2
 
 # trace-ci.yml, job `tracegen` (its formatting and lints run on Ubuntu only).
 pushd benchmarks/scripts/tracegen >/dev/null || exit 2
-step cargo run -q --release -- verify
+step cargo +stable run -q --release -- verify
 popd >/dev/null || exit 2
 
 # trace-ci.yml, job `parity`: every trace replays to its record on both ports, and every
 # rejected trace is refused with its committed message.
 echo "=== the trace corpus on both ports"
-(cd Rust && cargo build -q --release --example replay --features trace) || fail "the Rust replayer's build"
+(cd Rust && cargo +stable build -q --release --example replay --features trace) || fail "the Rust replayer's build"
 (cd Zig && zig build replay -Doptimize=ReleaseSafe -- ../examples/traces/handwritten/grammar-example.trace > /dev/null) \
   || fail "the Zig replayer's build"
 for t in examples/traces/handwritten/*.trace examples/traces/generated/*.trace; do
@@ -110,7 +135,7 @@ for t in examples/traces/rejected/*.trace; do
     fi
     msg="$(grep -E '^replay: ' "$OUT/err.txt" | sed -E 's/^replay: [^:]*\.trace: //')"
     if [ "$code" = 0 ] || [ -s "$OUT/out.txt" ] || [ "$msg" != "$exp" ]; then
-      fail "$port's refusal of $t (exit $code, message: $msg; expected: $exp)"
+      fail "$port's refusal of $t (exit $code, message: $(echo "$msg" | tr '\n' ' '); expected: $exp)"
     fi
   done
 done
@@ -118,9 +143,9 @@ done
 # c-abi-ci.yml, job `smoke-test`.
 echo "=== the C-ABI smoke test"
 { diff include/oris.h Rust/include/oris.h && diff include/oris.h Zig/include/oris.h; } || fail "the vendored oris.h copies"
-if (cd Rust && cargo build -q --release) && (cd Zig && zig build); then
-  cp Rust/target/release/liborisnik.dylib Zig/zig-out/lib/liborisnitsa.dylib "$OUT/"
-  if ! { zig cc -Iinclude tests/c-abi/smoke.c -LRust/target/release -lorisnik -o "$OUT/smoke_rust" \
+if (cd Rust && cargo +stable build -q --release) && (cd Zig && zig build); then
+  if ! { cp Rust/target/release/liborisnik.dylib Zig/zig-out/lib/liborisnitsa.dylib "$OUT/" \
+    && zig cc -Iinclude tests/c-abi/smoke.c -LRust/target/release -lorisnik -o "$OUT/smoke_rust" \
     && zig cc -Iinclude tests/c-abi/smoke.c -LZig/zig-out/lib -lorisnitsa -o "$OUT/smoke_zig" \
     && (cd "$OUT" && DYLD_LIBRARY_PATH="$OUT" ./smoke_rust && DYLD_LIBRARY_PATH="$OUT" ./smoke_zig); }; then
     fail "the C-ABI smoke test"

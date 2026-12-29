@@ -146,7 +146,7 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
   most of the macOS jobs of pull requests #40 to #45 before they ran a step, which failed the
   required checks. `rust-ci.yml`, `zig-ci.yml`, `c-abi-ci.yml` and `trace-ci.yml` now run their
   macOS legs only on a manual dispatch. `scripts/macos/` (moved into the repository) installs the
-  toolchains on an Apple silicon Mac and runs the same checks (`check.sh`, which adds `tracegen
+  toolchains on an Apple Silicon Mac and runs the same checks (`check.sh`, which adds `tracegen
   verify` and CI's full rejected-trace check to the former out-of-repo script), recording each
   run as the commit status `macOS (local)`; `pending.sh` lists the commits that still need one.
 - **Lean: toolchain `v4.37.0`** (was `v4.36.0-rc2`), with Batteries pinned to its tag of the same

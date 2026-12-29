@@ -24,8 +24,9 @@ env:
 jobs:
   tracegen:
     # The generated corpus is a pure function of benchmarks/traces.toml and tracegen's
-    # pinned dependencies. Verifying on all three OSes is also the proof that generation is
-    # platform-independent (the committed files were generated on one machine).
+    # pinned dependencies. Verifying on all three OSes (macOS here on a manual run, otherwise by
+    # scripts/macos/check.sh) is also the proof that generation is platform-independent (the
+    # committed files were generated on one machine).
     name: tracegen verify on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:

@@ -328,7 +328,8 @@ mod tests {
     //     race-free (PHP's memory manager uses the identical "map 2x, trim head and
     //     tail" technique for aligned chunk allocation).
     // This module's actual OS-level correctness is instead verified by native
-    // `cargo test` on all three OSes (rust-ci.yml's `check` matrix), which exercises
+    // `cargo test` on Linux and Windows (rust-ci.yml's `check` matrix) and on macOS
+    // (the same matrix on a manual run, or `scripts/macos/check.sh`), which exercises
     // the real kernel rather than Miri's synthetic memory model.
 
     #[test]

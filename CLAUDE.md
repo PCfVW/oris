@@ -55,9 +55,11 @@ calls `purge`): compare state before teardown. See `ROADMAP.md`'s scope note.
 
 ## macOS
 
-The workflows run their macOS legs only on a manual dispatch (`workflow_dispatch`); on pull
-requests and pushes, macOS is checked on the maintainer's Mac by `scripts/macos/check.sh`, which
-posts the commit status `macOS (local)` (informational, not a required check). A change to a
+The workflows run their macOS legs only on a manual dispatch (`workflow_dispatch`), not on pull
+requests, pushes or the weekly schedule. macOS is checked instead, about every other week and
+before a release, on the maintainer's Mac by `scripts/macos/check.sh`, which posts the commit
+status `macOS (local)` (informational, not a required check); `scripts/macos/pending.sh` lists
+what has none. A change to a
 macOS leg's steps in `rust-ci.yml`, `zig-ci.yml`, `c-abi-ci.yml` or `trace-ci.yml` changes
 `check.sh` in the same commit. See `scripts/macos/README.md`.
 

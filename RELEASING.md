@@ -58,7 +58,7 @@ runners:
 | Miri on the cross-check's producer (1,000 steps, chains and root-level fix-ups included) | — | CI | — (host-agnostic) |
 
 Since 2026-12-29 (pull request #46), the macOS column above is no longer checked on pull
-requests: GitHub's macOS runners were too scarce (most jobs were cancelled before running a
+requests, pushes or the weekly schedule: GitHub's macOS runners were too scarce (most jobs were cancelled before running a
 step), so the four workflows run their macOS legs only on a manual dispatch, and the same checks
 run on the maintainer's Mac through `scripts/macos/check.sh`, which records its result as the
 commit status `macOS (local)` ([`scripts/macos/README.md`](scripts/macos/README.md)).

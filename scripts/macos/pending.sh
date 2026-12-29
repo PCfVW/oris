@@ -26,7 +26,9 @@ n=0
 found=""
 tip=""
 tipstate=""
-for sha in $(gh api "repos/$REPO/commits?sha=main&per_page=50" --jq '.[].sha'); do
+shas="$(gh api "repos/$REPO/commits?sha=main&per_page=50" --jq '.[].sha')" || exit 2
+[ -n "$shas" ] || { echo "GitHub listed no commit on main."; exit 2; }
+for sha in $shas; do
   [ -n "$tip" ] || tip="$sha"
   st="$(state "$sha")" || exit 2
   if [ "$st" = success ]; then found="$sha"; break; fi
