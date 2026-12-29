@@ -14,7 +14,8 @@ on. Its laws are proven (`LawfulWordMem`), so the replay runs the model's own de
 memory that behaves as the function memory does.
 
 - A write inserts; a zeroing erases every byte address of its region, so that each of them
-  reads 0 again.
+  reads 0 again. Its cost grows with the region: fine for the corpus's arenas (at most about
+  1 MiB), but a trace mapping a 1 GiB arena (`docs/traces.md`'s C4 allows it) would be slow.
 -/
 
 namespace Oris.Mem

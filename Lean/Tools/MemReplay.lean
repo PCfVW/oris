@@ -26,11 +26,16 @@ trace. The `a=` totals are not compared: they count bucket pages.
   the base of an id no record uses (`m1000000` and up), so a map the record lacks shows as a
   mismatch.
 - **The bucket path** (`Oris.Mem.Buckets`): a pointer is in a bucket page when it lies in a
-  mapping that a `map b` line opened; the bucket path's answer is the entry's result. For an
-  operation that only the bucket path serves, the result compared is therefore the record's own.
+  mapping that a `map b` line opened. Its pointer answer is the entry's result when that is a
+  bucket location, else null, so an operation routed to the buckets that should have reached the
+  tree shows as a mismatch. Its number answer is the entry's numeric result (`resize`, `size`),
+  or 0. For an operation that only the bucket path serves, the result compared is therefore the
+  record's own: the comparison that counts is that of the operations reaching the tree.
 
-The run fails (exit 1) on a mismatch, on a line it cannot read, and when the model runs out of
-fuel; it prints the first mismatches in full. Run from `Lean/`:
+The run fails (exit 1) on a mismatch; on a record it cannot read, an event line it does not know
+(neither a tree line nor a bucket line, so a new or renamed event cannot pass unseen), entries
+out of sequence, or a missing or wrong summary line (a truncated record); and when the model runs
+out of fuel. It prints the first mismatches in full. Run from `Lean/`:
 
 ```
 lake exe memreplay ../examples/traces/handwritten/*.record ../examples/traces/generated/*.record
@@ -132,8 +137,18 @@ def parseRecord (text : String) : Except String (Array Entry) := do
   match lines with
   | "oris-record 1" :: rest =>
     let mut entries : Array Entry := #[]
+    let mut ended := false
     for line in rest do
-      if line.isEmpty || line.startsWith "end " then continue
+      if line.isEmpty then continue
+      if ended then throw s!"a line after the summary: {line}"
+      if line.startsWith "end " then
+        match (line.splitOn " ").drop 1 |>.head? with
+        | some opsField =>
+          if opsField != s!"ops={entries.size}" then
+            throw s!"the summary's {opsField} does not count the {entries.size} entries"
+        | none => throw s!"a summary without ops=: {line}"
+        ended := true
+        continue
       if line.startsWith "  " then
         if entries.isEmpty then throw s!"an event before any entry: {line}"
         let e := entries.back!
@@ -146,9 +161,12 @@ def parseRecord (text : String) : Except String (Array Entry) := do
           let some index := (dropChars lhsWords.head! 1).toNat?
             | throw s!"an entry without an index: {line}"
           let some result := rhsWords.head? | throw s!"an entry without a result: {line}"
+          if index != entries.size then
+            throw s!"entry #{index} where #{entries.size} was due: {line}"
           entries := entries.push ⟨index, lhsWords.tail!, result, #[]⟩
         | _ => throw s!"an entry line without ` -> `: {line}"
       else throw s!"a line the record grammar has no place for: {line}"
+    if !ended then throw "no summary line (`end ops=…`): a truncated record"
     return entries
   | _ => throw "not a version-1 record (`oris-record 1` missing)"
 
@@ -160,17 +178,29 @@ structure Replay where
   handles : Std.HashMap Nat (Option Addr)
   fresh : Nat
 
-/-- A record's tree lines: the lines a `tree.rs` event writes. -/
-def isTreeLine (kinds : Std.HashMap Nat Bool) (line : String) : Bool :=
-  let w := line.splitOn " "
-  match w with
-  | "map" :: "t" :: _ => true
+/-- The events `tree.rs` writes (`examples/traces/EVENTS.md`), besides `map t` and the `unmap`
+of a tree arena. -/
+def TREE_EVENTS : List String :=
+  ["split", "shift", "merge", "tree+", "tree-", "list+", "list-", "mr"]
+
+/-- The bucket path's events, besides `map b` and the `unmap` of a bucket page. -/
+def BUCKET_EVENTS : List String := ["page+", "page-", "page-full", "page-refill"]
+
+/-- Whether a record line is a tree line (compared) or a bucket line (not compared). Any other
+line is an error, so that an event this replay does not know cannot pass unseen. -/
+def isTreeLine (kinds : Std.HashMap Nat Bool) (line : String) : Except String Bool :=
+  match line.splitOn " " with
+  | "map" :: "t" :: _ => pure true
+  | "map" :: "b" :: _ => pure false
   | "unmap" :: m :: _ =>
-    match parseMapping m with
-    | some k => kinds.get? k == some false
-    | none => true
-  | kw :: _ => ["split", "shift", "merge", "tree+", "tree-", "list+", "list-", "mr"].contains kw
-  | [] => false
+    match parseMapping m >>= kinds.get? with
+    | some bucket => pure !bucket
+    | none => throw s!"an unmap of a mapping no map line opened: {line}"
+  | kw :: _ =>
+    if TREE_EVENTS.contains kw then pure true
+    else if BUCKET_EVENTS.contains kw then pure false
+    else throw s!"an event this replay does not know: {line}"
+  | [] => throw "an empty event line"
 
 /-- A number of an operation line, as a word. -/
 def word (s : String) : Except String Usize :=
@@ -200,6 +230,7 @@ def step (r : Replay) (e : Entry) : Except String (Replay × Array String × Str
     match ev.splitOn " " with
     | ["map", kind, m, _] =>
       let some k := parseMapping m | throw s!"#{e.index}: a bad mapping: {ev}"
+      if kind != "b" && kind != "t" then throw s!"#{e.index}: a map of no kind: {ev}"
       kinds := kinds.insert k (kind == "b")
       if kind == "t" then mapT := some k
     | _ => pure ()
@@ -208,7 +239,11 @@ def step (r : Replay) (e : Entry) : Except String (Replay × Array String × Str
     | none => (some (mapBase r.fresh), r.fresh + 1)
   let inBucket : Addr → Bool := fun p =>
     p ≥ SPAN && kinds.get? (p / SPAN - 1) == some true
-  let answer : Option Addr := parseLoc e.result
+  -- The bucket path answers with a bucket pointer, or null: a tree location in the record is not
+  -- handed to the model, so a call that should reach the tree cannot borrow the record's result.
+  let answer : Option Addr := match parseLoc e.result with
+    | some a => if inBucket a then some a else none
+    | none => none
   let number : Usize := BitVec.ofNat 64 (e.result.toNat?.getD 0)
   let bk : Buckets := ⟨inBucket, answer, number⟩
   let ptrOf (h : Nat) : Option Addr := (r.handles.get? h).getD none
@@ -272,7 +307,10 @@ def replay (entries : Array Entry) : Except String Report := do
   let mut rep : Report := {}
   for e in entries do
     let (r', events, res) ← step r e
-    let expected := e.events.filter (isTreeLine r'.kinds)
+    let mut expected : Array String := #[]
+    for ev in e.events do
+      if ← (isTreeLine r'.kinds ev).mapError (s!"#{e.index}: " ++ ·) then
+        expected := expected.push ev
     r := r'
     rep := { rep with ops := rep.ops + 1 }
     if !expected.isEmpty then rep := { rep with withTreeLines := rep.withTreeLines + 1 }

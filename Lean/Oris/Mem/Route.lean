@@ -21,8 +21,10 @@ Rust's order, calling `Mem/Tree.lean`'s functions where the Rust calls `Tree`'s.
 - **The bucket path is an input** (`Buckets`), as the OS is: whether a pointer lies in a bucket
   page (`Buckets::ptr_in_bucket`), and the bucket path's answer to the operation, a pointer
   (`bucket_alloc`, `bucket_alloc_aligned`, `bucket_realloc`, `bucket_realloc_aligned`) or a
-  number (`bucket_resize`, a bucket page's element size). An operation makes at most one bucket
-  call that answers. The bucket path's frees and `Buckets::purge` change nothing here.
+  number (`bucket_resize`, a bucket page's element size). Every answering call of an operation
+  takes the one answer of its kind: `realloc_aligned`'s misaligned path makes two, `alloc_aligned`
+  (a pointer) and `size` (a number, the copy's length, unused while the copy is not modelled).
+  The bucket path's frees and `Buckets::purge` change nothing here.
 
 ## Departures
 
@@ -64,7 +66,8 @@ structure Buckets where
   /-- The bucket path's answer when the operation's one answering call returns a pointer. -/
   answer : Option Addr
   /-- The bucket path's answer when it returns a number: `bucket_resize`'s, or the element
-  size of the pointer's page (`size`). -/
+  size of the pointer's page (`size`). The corpus replay supplies the entry's numeric result,
+  which is neither for `realloc_aligned`'s misaligned path; that path does not use it. -/
   number : Usize
 
 namespace Orisnik

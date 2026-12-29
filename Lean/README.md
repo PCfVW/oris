@@ -30,7 +30,14 @@ cargo test --manifest-path ../Rust/Cargo.toml --lib \
   | grep '^XC' | lake exe xcheck
 ```
 
-CI runs all four (`../.github/workflows/lean-ci.yml`).
+The replay of the trace corpus through the memory layer's model (`Tools/MemReplay.lean`; every
+record the HPHA oracle wrote, about 15 seconds):
+
+```
+lake exe memreplay ../examples/traces/handwritten/*.record ../examples/traces/generated/*.record
+```
+
+CI runs all five (`../.github/workflows/lean-ci.yml`).
 
 ## Layout
 
@@ -259,8 +266,9 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
   `tree-coalesce.record` and of two records of `alloc-aligned.record` (`Mem/Smoke.lean`).
   Step 2b cross-checks it, in CI: every record of the trace corpus, which the HPHA oracle wrote,
   replays through `orisnik.rs`'s routing and the model (`lake exe memreplay`), and its tree lines
-  and results come out identical (22,110 operations, 7,489 of them with tree lines). That is a
-  test, not a theorem. Next: step 3, the invariant's layout parts.
+  and the results of the operations that reach the tree come out identical (22,110 operations,
+  7,489 of them with tree lines). That is a test, not a theorem. Next: step 3, the invariant's
+  layout parts.
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.
 - **`orisnitsa`.** The theorems are about `orisnik`; they carry over to `orisnitsa` to the extent

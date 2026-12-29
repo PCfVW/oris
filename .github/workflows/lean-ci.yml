@@ -113,9 +113,12 @@ jobs:
       - name: Replay every record of the corpus through the model
         run: |
           set -euo pipefail
-          shopt -s failglob
-          lake exe memreplay ../examples/traces/handwritten/*.record \
-            ../examples/traces/generated/*.record
+          # Every record outside rejected/ (whose traces have none), wherever it lives, so a new
+          # corpus directory is replayed too; none at all is a failure.
+          mapfile -t records < <(find ../examples/traces -name '*.record' \
+            -not -path '*/rejected/*' | sort)
+          [ "${#records[@]}" -gt 0 ] || { echo "no records found"; exit 1; }
+          lake exe memreplay "${records[@]}"
 
   lean-ci-success:
     name: Lean CI success

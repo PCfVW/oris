@@ -178,11 +178,11 @@ def EraseWritesWithin (fuel : Nat) (m : σ) (L : List Addr) (node : Addr) : Prop
 /-- Records at `a` and `b` (40 bytes each) share no word. -/
 def RecordsApart (a b : Addr) : Prop := a + 40 ≤ b ∨ b + 40 ≤ a
 
-/-- Obligation 2: when the records of `L` share no word and every address the written records
-hold is a multiple of 8 below `2^64` (so the tag bits and `ofAddr` lose nothing), the view of
-the written memory is the written heap on `L`, and every word outside `L`'s records is
-unchanged. -/
-def WriteBackReadsBack (σ : Type) [WordMem σ] (L : List Addr) : Prop :=
+/-- Obligation 2, for a memory that keeps the laws (`LawfulWordMem`): when the records of `L`
+share no word and every address the written records hold is a multiple of 8 below `2^64` (so
+the tag bits and `ofAddr` lose nothing), the view of the written memory is the written heap on
+`L`, and every word outside `L`'s records is unchanged. -/
+def WriteBackReadsBack (σ : Type) [WordMem σ] [LawfulWordMem σ] (L : List Addr) : Prop :=
   ∀ (m : σ) (h : Heap), L.Pairwise RecordsApart →
     (∀ a ∈ L, ∀ b ∈ [(h a).left, (h a).right, (h a).prev, (h a).next, (h a).parent],
       b % 8 = 0 ∧ b < 2 ^ 64) →

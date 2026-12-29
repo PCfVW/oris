@@ -615,7 +615,8 @@ record lacks shows as a mismatch. The bucket path's answers are the record's res
 commit 5, `memreplay` replays every trace with 0 mismatches, and a deliberately altered record
 line makes it fail.
 
-**As built.** The commits are as planned, with one deviation and these details:
+**As built.** The commits are as planned (commit 6 titled `ci(lean): replay the trace corpus
+through the memory model`), with one deviation and these details:
 - **The record alone is read**, not the trace and the record: each entry's first line holds its
   operation in canonical form (GRAMMAR §2.3), and the trace gate already checks that a record
   belongs to its trace. `lake exe memreplay` takes record files.
@@ -630,6 +631,20 @@ line makes it fail.
 - **The result.** 20 records, 22,110 operations, 7,489 of them with tree lines: 0 mismatches,
   in about 14 s. Three altered records (a rotation count, a dropped `merge`, a wrong result) each
   fail at the altered entry. The counts are §6's, question 2.
+
+**Review.** A fresh reviewer read the diff against `orisnik.rs`, `GRAMMAR.md` and the
+pre-change model. It found `Route.lean` faithful and the refactor mechanical, and four holes,
+all fixed: `memreplay` dropped event lines it did not know (a bogus line, an `unmap` of an
+unknown mapping) instead of failing, and it now fails on them; `Route.lean` claimed one
+answering bucket call per operation, where `realloc_aligned`'s misaligned path makes two;
+`Lean/CLAUDE.md` ran the replay only for `Mem/` changes, though it runs `Arith.lean` and the
+heap layer too; the README did not show it. Its nits, applied: a bucket answer must now lie in a
+`map b` mapping (a tree result can no longer be handed back to the model); a record must be
+complete (entries in sequence, a summary whose `ops=` counts them); the CI job replays every
+record outside `rejected/`, wherever it lives; `WriteBackReadsBack` assumes the laws; the "results
+come out identical" wording narrowed to the operations reaching the tree. Declined: `HashMem`'s
+zeroing erases byte by byte, fine at the corpus's arenas, slow for a 1 GiB one (noted in its
+module doc); the CI job rebuilds `Oris` rather than sharing the proofs job's build.
 
 **Not in this change.** Any proof (steps 3 to 7); a model of the bucket path (its own tier); the
 `a=` totals; comparing payload data; the recorded PWEAK run (decision 7).

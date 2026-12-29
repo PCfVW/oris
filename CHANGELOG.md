@@ -16,8 +16,8 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
   `Lean/docs/memory-layer.md`). `lake exe memreplay` (`Lean/Tools/MemReplay.lean`) replays every
   record of `examples/traces/`, which the HPHA oracle wrote, through `orisnik.rs`'s routing
   (`Lean/Oris/Mem/Route.lean`, the bucket path an input) and the model of `tree.rs`, and compares
-  each entry's tree lines and result: 22,110 operations, 7,489 of them with tree lines, 0
-  mismatches. A new `lean-ci.yml` job runs it. The model is now generic over its memory
+  each entry's tree lines and the results of the operations that reach the tree: 22,110
+  operations, 7,489 of them with tree lines, 0 mismatches. A new `lean-ci.yml` job runs it. The model is now generic over its memory
   (`WordMem`, with its laws `LawfulWordMem`); the replay runs it on a hash map
   (`Lean/Oris/Mem/HashMem.lean`), whose laws are proven.
 - **Lean: the memory layer's model** (`Lean/Oris/Mem/`; step 2a of `Lean/docs/memory-layer.md`).

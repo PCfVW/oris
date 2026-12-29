@@ -40,8 +40,9 @@ Run from `Lean/`, in bash (on Windows, Git Bash; elan installs the pinned toolch
 
    It must report `20000 operations compared, 0 mismatches (zipper model 0, heap model 0)`, list
    a non-zero count for every coverage item, and exit 0 (about 15 seconds after building).
-5. When `Oris/Mem/`, `Tools/MemReplay.lean` or a record under `../examples/traces/` changes, the
-   corpus replay through the memory layer's model:
+5. When anything under `Oris/` changes (`memreplay` imports all of it and runs `Arith.lean`, the
+   heap layer and `Mem/`), when `Tools/MemReplay.lean` changes, or when a record under
+   `../examples/traces/` does, the corpus replay through the memory layer's model:
 
    ```
    lake exe memreplay ../examples/traces/handwritten/*.record ../examples/traces/generated/*.record

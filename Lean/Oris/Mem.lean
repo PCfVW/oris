@@ -13,8 +13,9 @@ The model of `Lean/docs/memory-layer.md`, written at step 2a (§5, §9) and cros
 2b (§10): an executable transcription of `tree.rs` and the `block.rs` and `list.rs` code it
 calls, over one memory of 64-bit words that holds block headers, list links, tree nodes and
 payloads alike (§2, decision 2), with `orisnik.rs`'s routing in front of it. Nothing is proven
-about it yet beyond the runs below; the replay of the trace corpus (`Tools/MemReplay.lean`)
-reproduces every record's tree lines; steps 3 to 7 prove its invariant and theorems.
+about the model yet beyond the runs below (the two memories' laws are proven); the replay of the
+trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines; steps 3 to 7 prove
+its invariant and theorems.
 
 - `Mem/Block.lean`: the memory, generic over its representation (`WordMem`, its laws
   `LawfulWordMem`, the function memory `Mem`); `block.rs`'s header accessors and `list.rs`'s
