@@ -35,6 +35,10 @@ files that follow.
   `shift_block` moves one up (`shiftBlock_tiled`), with what they leave in the blocks they
   touch (`splitBlock_reads`, `shiftBlock_reads`); the model's functions, and the event wrappers
   `split`, `shift` and `merge`, run to those memories (`splitBlock_run` and the others).
+- **Each condition is needed**: `splitBlock_tiled_needs_room`, `_needs_min`, `_needs_multiple`
+  and `_needs_tiled`, `shiftBlock_tiled_needs_room` and `_needs_multiple`, and
+  `unlink_tiled_needs_member` (a merge repeated on a stale header), each on a concrete arena
+  that no list tiles afterwards.
 -/
 
 namespace Oris.Mem
@@ -905,5 +909,109 @@ theorem shift_run (s : State σ) (bl : Addr) (offs : Usize) :
       m := setUnused (linkAfter (unlink s.m bl) (bl + offs.toNat) (prev s.m bl))
         (bl + offs.toNat),
       log := s.log ++ [.shift bl offs] }) := rfl
+
+/-! ## Each condition is needed
+
+Each theorem below drops one condition of `splitBlock_tiled`, `shiftBlock_tiled` or
+`unlink_tiled`, keeps the others, and shows that no list at all tiles the arena afterwards
+(`exists_tiled_iff`: the walk decides it), on a concrete memory, by `decide +kernel`. The
+arena is `cexArena`, 256 bytes at `65536`, or `cexStale`. -/
+
+/-- The counterexamples' arena: 256 bytes at `65536`, the front fence at `65536`, real blocks
+at `65552` (64 bytes) and `65632` (128 bytes), unused, and the back fence at `65776`. -/
+private def cexArena : Mem :=
+  let m : Mem := WordMem.empty
+  let m := wr m 65536 (ofAddr null)
+  let m := wr m 65544 1
+  let m := wr m 65552 (ofAddr 65536)
+  let m := wr m 65560 64
+  let m := wr m 65632 (ofAddr 65552)
+  let m := wr m 65640 128
+  let m := wr m 65776 (ofAddr 65632)
+  wr m 65784 1
+
+/-- **`splitBlock_tiled` needs room for the new block**: cutting 80 bytes from the 128-byte
+block leaves the new block 32 bytes. -/
+theorem splitBlock_tiled_needs_room :
+    Tiled cexArena 65536 256 ([65552] ++ 65632 :: []) ∧ (80 : Usize).toNat % 16 = 0 ∧
+      48 ≤ (80 : Usize).toNat ∧ ¬ (80 : Usize).toNat + 56 ≤ (size cexArena 65632).toNat ∧
+      ¬ ∃ xs, Tiled (setUnused (linkAfter cexArena (65632 + (80 + BLOCK_HEADER).toNat) 65632)
+        (65632 + (80 + BLOCK_HEADER).toNat)) 65536 256 xs := by
+  decide +kernel
+
+/-- **`splitBlock_tiled` needs `n` at least 48**: a 32-byte cut leaves the block 32 bytes. -/
+theorem splitBlock_tiled_needs_min :
+    Tiled cexArena 65536 256 ([65552] ++ 65632 :: []) ∧ (32 : Usize).toNat % 16 = 0 ∧
+      ¬ 48 ≤ (32 : Usize).toNat ∧ (32 : Usize).toNat + 56 ≤ (size cexArena 65632).toNat ∧
+      ¬ ∃ xs, Tiled (setUnused (linkAfter cexArena (65632 + (32 + BLOCK_HEADER).toNat) 65632)
+        (65632 + (32 + BLOCK_HEADER).toNat)) 65536 256 xs := by
+  decide +kernel
+
+/-- **`splitBlock_tiled` needs `n` a multiple of 16**: a 56-byte cut leaves the block a size
+that is not one. -/
+theorem splitBlock_tiled_needs_multiple :
+    Tiled cexArena 65536 256 ([65552] ++ 65632 :: []) ∧ ¬ (56 : Usize).toNat % 16 = 0 ∧
+      48 ≤ (56 : Usize).toNat ∧ (56 : Usize).toNat + 56 ≤ (size cexArena 65632).toNat ∧
+      ¬ ∃ xs, Tiled (setUnused (linkAfter cexArena (65632 + (56 + BLOCK_HEADER).toNat) 65632)
+        (65632 + (56 + BLOCK_HEADER).toNat)) 65536 256 xs := by
+  decide +kernel
+
+/-- **`splitBlock_tiled` needs a tiled arena**: with the back fence's flag cleared, a split
+that meets the other conditions does not tile it again. -/
+theorem splitBlock_tiled_needs_tiled :
+    ¬ (∃ xs, Tiled (wr cexArena 65784 0) 65536 256 xs) ∧ (48 : Usize).toNat % 16 = 0 ∧
+      48 ≤ (48 : Usize).toNat ∧ (48 : Usize).toNat + 56 ≤ (size (wr cexArena 65784 0) 65632).toNat ∧
+      ¬ ∃ xs, Tiled
+        (setUnused (linkAfter (wr cexArena 65784 0) (65632 + (48 + BLOCK_HEADER).toNat) 65632)
+          (65632 + (48 + BLOCK_HEADER).toNat)) 65536 256 xs := by
+  decide +kernel
+
+/-- **`shiftBlock_tiled` needs room in the moved block**: moving the 128-byte block up by 96
+bytes leaves it 32. -/
+theorem shiftBlock_tiled_needs_room :
+    Tiled cexArena 65536 256 ([65552] ++ 65632 :: []) ∧ (96 : Usize).toNat % 16 = 0 ∧
+      ¬ (96 : Usize).toNat + 48 ≤ (size cexArena 65632).toNat ∧
+      ¬ ∃ xs, Tiled
+        (setUnused
+          (linkAfter (unlink cexArena 65632) (65632 + (96 : Usize).toNat) (prev cexArena 65632))
+          (65632 + (96 : Usize).toNat)) 65536 256 xs := by
+  decide +kernel
+
+/-- **`shiftBlock_tiled` needs `offs` a multiple of 16**: a shift by 8 gives the block before
+a size that is not one. -/
+theorem shiftBlock_tiled_needs_multiple :
+    Tiled cexArena 65536 256 ([65552] ++ 65632 :: []) ∧ ¬ (8 : Usize).toNat % 16 = 0 ∧
+      (8 : Usize).toNat + 48 ≤ (size cexArena 65632).toNat ∧
+      ¬ ∃ xs, Tiled
+        (setUnused
+          (linkAfter (unlink cexArena 65632) (65632 + (8 : Usize).toNat) (prev cexArena 65632))
+          (65632 + (8 : Usize).toNat)) 65536 256 xs := by
+  decide +kernel
+
+/-- `unlink_tiled_needs_member`'s arena: one real block at `65552`, 208 bytes, which merged, in
+turn, blocks at `65616` and `65696` (64 bytes each); their stale headers remain in its
+payload, as `BlockHeader::unlink` leaves them. -/
+private def cexStale : Mem :=
+  let m : Mem := WordMem.empty
+  let m := wr m 65536 (ofAddr null)
+  let m := wr m 65544 1
+  let m := wr m 65552 (ofAddr 65536)
+  let m := wr m 65560 208
+  let m := wr m 65616 (ofAddr 65552)
+  let m := wr m 65624 64
+  let m := wr m 65696 (ofAddr 65616)
+  let m := wr m 65704 64
+  let m := wr m 65776 (ofAddr 65552)
+  wr m 65784 1
+
+/-- **`unlink_tiled` needs a block of the list**: unlinking the stale header at `65616` a
+second time (a merge repeated) shrinks the block at `65552` to end at the other stale header,
+whose successor, the back fence, does not point back to it. (A stale header whose neighbours
+still match, as right after its merge, or a zeroed payload word away from a header, can be
+unlinked without breaking the tiling, so neither would show the condition needed.) -/
+theorem unlink_tiled_needs_member :
+    Tiled cexStale 65536 256 [65552] ∧ 65616 ∉ [65552] ∧
+      ¬ ∃ xs, Tiled (unlink cexStale 65616) 65536 256 xs := by
+  decide +kernel
 
 end Oris.Mem
