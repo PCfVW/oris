@@ -834,6 +834,12 @@ block primitive but `add_block`: `link_after`, `split_block`, `shift_block`, `Bl
 `hdr_fields` and `BitVec.ofNat` (`linkAfter_reads`, commit 2, with its build time); `decide
 +kernel` on `Tiled` for a concrete arena (commit 3).
 
+*Measured, commit 2:* `linkAfter_reads` is one `simp` over the header lemmas, its side
+conditions discharged by `omega`, and `Mem/Rd.lean` builds in 1.6 s with it. The read-modify-write
+costs nothing beyond `hdr_fields` and one `BitVec.toNat_ofNat`. `omega` ignores a goal `a ≠ b`
+between `Addr`s even where it reads the hypotheses, so the discharger unfolds `Addr` in the goal
+as well (`dsimp only [Addr] at *`).
+
 **Commits.**
 1. `docs(lean): plan memory layer step 3b-i` (this section; §5's row 3b split).
 2. `lean: header reads after writes (Mem/Rd.lean)`, with the risk measurement.
