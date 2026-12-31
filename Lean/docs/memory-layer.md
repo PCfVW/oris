@@ -357,7 +357,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 2a ✅ | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) (2026-12-22) | `lake build --wfail` and the audit pass |
 | 2b ✅ | The cross-check (§6, question 2), in CI (2026-12-29) | Every trace of the corpus replays to its record's tree lines |
 | 3a ✅ | Theorem 3, the list ring; the read-after-write lemmas (§11) (2026-12-31) | — |
-| 3b-i ✅ | The tiling of one arena; theorem 2 for `link_after`, `split_block`, `shift_block`, `unlink` and the flag writes (§12) (2026-12-31) | — |
+| 3b-i ✅ | The tiling of one arena; theorem 2 for `link_after`, `split_block`, `shift_block`, `unlink` and the flag writes (§12) (2026-12-31, PR #48) | — |
 | 3b-ii | Theorem 2 for `add_block`; `Inv`'s layout parts over every arena, each primitive lifted to them | — |
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
@@ -775,7 +775,7 @@ it falsifies (the list left unchanged).
 
 ## 12. Step 3b-i: plan and as built
 
-*Planned and built 2026-12-31. The plan as agreed, then "As built".*
+*Planned and built 2026-12-31, PR #48. The plan as agreed, then "As built".*
 
 **Goal.** The tiling of one arena, as a relation on the memory, and theorem 2 of §4 for every
 block primitive but `add_block`: `link_after`, `split_block`, `shift_block`, `BlockHeader::unlink`
