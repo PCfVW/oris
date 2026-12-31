@@ -693,6 +693,11 @@ the read-after-write lemmas the later steps reuse.
 disequalities, to be discharged by `omega` on `Nat` addresses. The read-backs of `link_before`'s
 four writes are proven first, and the build time recorded here.
 
+*Measured* (commit 2): `linkBefore_reads`, the four read-backs, is one `simp` call; `Mem/Rd.lean`
+compiles in about 2 s, imports included. One finding: `omega` does not see through `Addr := Nat`
+(as in step 2b), so the side conditions are discharged by `dsimp only [Addr, linkNextAddr] at *;
+omega`. The risk is low.
+
 **Commits.**
 1. `docs(lean): plan memory layer step 3a` (this section; §5's row 3 split).
 2. `lean: read-after-write lemmas (Mem/Rd.lean)`, with the risk measurement.
