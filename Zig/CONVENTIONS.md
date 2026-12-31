@@ -364,7 +364,8 @@ This constrains how Zig code is written, not just what it computes:
    ordered, so an event one call too early is a divergence even when the final state agrees.
 
 The gate is real since v0.3.0: `trace-ci.yml` replays the trace corpus (`examples/traces/`)
-through both ports on three OSes and through the HPHA oracle on Windows, and every transition
+through both ports (Linux and Windows in CI, macOS by `scripts/macos/check.sh`) and through the
+HPHA oracle on Windows, and every transition
 record must equal the committed one, which HPHA wrote. Treat any change under this section as
 touching that gate; `docs/traces.md` describes what to do when a record changes.
 

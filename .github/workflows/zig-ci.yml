@@ -23,7 +23,12 @@ jobs:
       fail-fast: false
       matrix:
         # Platform-specific OS-page layer → all three OSes are first-class.
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # macOS only on a manual run (workflow_dispatch): GitHub's macOS runners were too
+        # scarce for pull requests (scripts/macos/README.md), so macOS is checked on the
+        # maintainer's Mac by scripts/macos/check.sh, recorded as a "macOS (local)" status.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '["ubuntu-24.04", "windows-latest", "macos-latest"]'
+          || '["ubuntu-24.04", "windows-latest"]') }}
         # Debug + ReleaseSafe run with runtime safety checks ON (where leak
         # detection and checkAllAllocationFailures live); ReleaseFast confirms
         # the hot path compiles with safety OFF.

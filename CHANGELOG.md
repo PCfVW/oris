@@ -142,6 +142,13 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Changed
 
+- **CI: macOS is checked locally, off the pull-request path.** GitHub's macOS runners cancelled
+  most of the macOS jobs of pull requests #40 to #45 before they ran a step, which failed the
+  required checks. `rust-ci.yml`, `zig-ci.yml`, `c-abi-ci.yml` and `trace-ci.yml` now run their
+  macOS legs only on a manual dispatch. `scripts/macos/` (moved into the repository) installs the
+  toolchains on an Apple Silicon Mac and runs the same checks (`check.sh`, which adds `tracegen
+  verify` and CI's full rejected-trace check to the former out-of-repo script), recording each
+  run as the commit status `macOS (local)`; `pending.sh` lists the commits that still need one.
 - **Lean: toolchain `v4.37.0`** (was `v4.36.0-rc2`), with Batteries pinned to its tag of the same
   name and elan `4.5.0` in `lean-ci.yml` (was `4.2.4`). The vendored `Lean/RBTree/` was taken
   again from upstream's `v4.37.0` commit, which changes one import that Batteries `v4.37.0`

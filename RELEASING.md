@@ -57,6 +57,12 @@ runners:
 | Lean cross-check: `rbtree.rs`'s trace through both Lean models (`lake exe xcheck`) | local | CI | — (host-agnostic) |
 | Miri on the cross-check's producer (1,000 steps, chains and root-level fix-ups included) | — | CI | — (host-agnostic) |
 
+Since 2026-12-29 (pull request #46), the macOS column above is no longer checked on pull
+requests, pushes or the weekly schedule: GitHub's macOS runners were too scarce (most jobs were cancelled before running a
+step), so the four workflows run their macOS legs only on a manual dispatch, and the same checks
+run on the maintainer's Mac through `scripts/macos/check.sh`, which records its result as the
+commit status `macOS (local)` ([`scripts/macos/README.md`](scripts/macos/README.md)).
+
 The publish workflows do not run Lean: `Lean/` ships in neither the crate nor the Zig tarball, so
 its gates are checked through `lean-ci.yml` and step 5 below.
 
@@ -164,6 +170,10 @@ place, empty, for the next cycle.
   (`cargo test ... print_lean_model_cross_check_trace -- --ignored --nocapture | grep '^XC' |
   lake exe xcheck`, with `pipefail` on): 20,000 operations, 0 mismatches, every coverage item
   non-zero
+- macOS: the commit being tagged has a `macOS (local)` status of `success`
+  (`scripts/macos/check.sh main` on the Mac; `scripts/macos/pending.sh` lists what lacks one), or
+  a manual run (`gh workflow run`) of `rust-ci.yml`, `zig-ci.yml`, `c-abi-ci.yml` and
+  `trace-ci.yml` on it is green with its macOS legs
 - Confirm the last push of this commit to `main` shows green on **Rust CI**, **Zig CI**,
   **C-ABI CI**, **Trace CI** and **Lean CI** (their five aggregators are the required checks of
   the `main protection` ruleset: the first four since v0.3.0, **Lean CI success** since
