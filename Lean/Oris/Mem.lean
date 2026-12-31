@@ -17,8 +17,9 @@ The model of `Lean/docs/memory-layer.md`, written at step 2a (§5, §9) and cros
 calls, over one memory of 64-bit words that holds block headers, list links, tree nodes and
 payloads alike (§2, decision 2), with `orisnik.rs`'s routing in front of it. The replay of the
 trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines. Proven so far: the
-two memories' laws, the runs below, and theorem 3, the list ring (step 3a, §11); steps 3b to 7
-prove the rest of the invariant and theorems.
+two memories' laws, the runs below, theorem 3, the list ring (step 3a, §11), and theorem 2 for
+every block primitive but `add_block` (step 3b-i, §12); steps 3b-ii to 7 prove the rest of the
+invariant and theorems.
 
 - `Mem/Block.lean`: the memory, generic over its representation (`WordMem`, its laws
   `LawfulWordMem`, the function memory `Mem`); `block.rs`'s header accessors and `list.rs`'s
@@ -40,7 +41,10 @@ prove the rest of the invariant and theorems.
 - `Mem/Ring.lean`: theorem 3, `push_back` and `unlink_node` keep the list a ring
   (`pushBack_spec`, `unlinkNode_spec`), with their frames and `_needs_` theorems.
 - `Mem/Tiled.lean`: the tiling of an arena by block headers (`Tiled`), the list of its real
-  blocks determined by the memory (`Tiled.unique`).
+  blocks determined by the memory (`Tiled.unique`); theorem 2 for `split_block`, `shift_block`,
+  `unlink`, `link_after` and the flag writes (`splitBlock_tiled`, `shiftBlock_tiled`,
+  `unlink_tiled`), with their `_needs_` theorems.
 
-What remains: steps 3b to 7 prove the rest of the invariant (§3) and theorems 2 and 4 to 9 (§4).
+What remains: steps 3b-ii to 7 prove the rest of the invariant (§3), theorem 2 for `add_block`
+and every arena at once, and theorems 4 to 9 (§4).
 -/
