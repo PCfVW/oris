@@ -40,7 +40,17 @@ Run from `Lean/`, in bash (on Windows, Git Bash; elan installs the pinned toolch
 
    It must report `20000 operations compared, 0 mismatches (zipper model 0, heap model 0)`, list
    a non-zero count for every coverage item, and exit 0 (about 15 seconds after building).
-5. Update `../CHANGELOG.md` — a bullet under `[Unreleased]` for any new or changed theorem a
+5. When anything under `Oris/` changes (`memreplay` imports all of it and runs `Arith.lean`, the
+   heap layer and `Mem/`), when `Tools/MemReplay.lean` changes, or when a record under
+   `../examples/traces/` does, the corpus replay through the memory layer's model:
+
+   ```
+   lake exe memreplay ../examples/traces/handwritten/*.record ../examples/traces/generated/*.record
+   ```
+
+   It must end with `20 records, 22110 operations, 7489 with tree lines, 0 mismatches` (the
+   counts change with the corpus) and exit 0 (about 15 seconds after building).
+6. Update `../CHANGELOG.md` — a bullet under `[Unreleased]` for any new or changed theorem a
    reader would cite.
 
 ## Toolchain

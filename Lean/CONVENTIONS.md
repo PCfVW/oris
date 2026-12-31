@@ -161,6 +161,9 @@ settles it. The current ones (update this table with the module docs):
 | `Mem/Tree.lean` | the loops' fuel (with the searches') | not yet: steps 5 and 6 (the tree's and `extract_aligned`'s walks), step 7 (`purge`'s) |
 | `Mem/Tree.lean` | the copies are word copies in ascending order | sizes are multiples of 16, and the overlapping copy moves data down (`Arith.lean`'s `prevMove_below`); proven at step 6b |
 | `Mem/Tree.lean` | the OS's zeroing is an effect of the model; `os::unmap`'s is not modelled | the OS is an input (§2); nothing reads an unmapped word again, which step 7 shows |
+| `Mem/Route.lean` | the bucket path and `ptr_in_bucket` are inputs | the bucket path's tier models them |
+| `Mem/Route.lean` | `orisnik`'s own payload copies and `calloc`'s zeroing are not modelled | no tree line depends on them; step 6b, for theorem 8's data clause |
+| `Mem/Route.lean` | the default build only (no guard bytes, no debug hooks) | the `debug-allocator` build is out of the layer |
 
 Lean's unused-variable linter does not see instance arguments: check by hand, by deleting it in
 a scratch copy, that every `[Std.TransCmp cmp]` a theorem takes is needed.
@@ -442,7 +445,9 @@ contract).
 | `Oris/Mem/View.lean` | The tree as a view of memory, the write-back, and §2's obligations, stated |
 | `Oris/Mem/Tree.lean` | `tree.rs`: the events, the state and every function of `docs/memory-layer.md` §1, with their departures |
 | `Oris/Mem/Smoke.lean` | Kernel-checked runs of the model against corpus records |
-| `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer) |
+| `Oris/Mem/HashMem.lean` | A hash-map memory with its laws, for the corpus replay |
+| `Oris/Mem/Route.lean` | `orisnik.rs`'s routing, the bucket path an input, with its departures |
+| `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer; `MemReplay.lean`, the trace corpus through the memory layer's model) |
 | `docs/` | Design notes (`heap-layer.md`, `memory-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
 | `RBTree/` | Vendored, verbatim |
 
@@ -477,9 +482,14 @@ fails on any difference (the `xcheck` job of `lean-ci.yml`).
   `Mem/` copies (`bucket.rs`'s `MAX_SMALL_ALLOCATION`), must update `Oris/Mem/Tree.lean` or
   `Oris/Mem/Block.lean` in the same commit. A change to a tree node's layout (`NodeBase`'s fields,
   `tag.rs`'s bits) or to `rbtree.rs`'s `head_ptr` must update `Oris/Mem/View.lean`. Either way
-  `Oris/Mem/Smoke.lean` must still build (and, from step 2b, the corpus replay must pass).
+  `Oris/Mem/Smoke.lean` must still build, and the corpus replay (`lake exe memreplay`) must pass.
+- A change to `orisnik.rs`'s routing (which public function sends which call to the tree, its
+  tests or their order), or to a constant `Route.lean` copies (`DEFAULT_ALIGNMENT`,
+  `MIN_ALLOCATION`), must update `Oris/Mem/Route.lean` in the same commit, and the corpus replay
+  must pass.
 - A regenerated record that `Oris/Mem/Smoke.lean` copies (`alloc-aligned.record`,
-  `tree-coalesce.record`) must update Smoke's expected events and results in the same commit.
+  `tree-coalesce.record`) must update Smoke's expected events and results in the same commit;
+  any regenerated record must still replay (`lake exe memreplay`).
 - A change to the trace format must change both the Rust producer and `Tools/XCheck.lean`.
 
 ## Toolchain

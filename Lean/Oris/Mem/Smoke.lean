@@ -8,8 +8,8 @@ Step 2a of the memory layer (`Lean/docs/memory-layer.md`, §9). A few runs of th
 (`Mem/Tree.lean`) against records of the trace corpus, which the HPHA oracle wrote
 (`examples/traces/`, `docs/traces.md`). Each theorem states the run's results and its events,
 in order, and the kernel checks it by evaluation (`decide +kernel`, which skips the
-elaborator's slower evaluation; still the kernel alone). They catch a transcription slip before
-step 2b replays the whole corpus.
+elaborator's slower evaluation; still the kernel alone). They catch a transcription slip at
+`lake build`; the corpus replay (`Tools/MemReplay.lean`, step 2b) runs every record, compiled.
 
 A record names an address as a mapping id plus an offset (`m0+0x430`); here the one mapping is
 at `m0 = 65536`, the first page-aligned address above the sentinels, and `m0 + 0x430` is that
@@ -27,7 +27,7 @@ def m0 : Nat := 65536
 
 /-- `examples/traces/handwritten/alloc-aligned.trace`'s first operation,
 `alloc_aligned h0 1000 64`, from an empty `Tree`. -/
-noncomputable def allocAlignedRun0 : Option (Option Nat × State) :=
+noncomputable def allocAlignedRun0 : Option (Option Nat × State Mem) :=
   (allocAligned 50 (some m0) 1000 64).run State.empty
 
 /-- `alloc-aligned.record`'s record #0: the payload `m0+0x40`; a fresh arena (`map t`), whose
@@ -42,7 +42,7 @@ theorem allocAligned_record0 :
 
 /-- The trace's second operation, `alloc_aligned h1 1000 4096`, on the state the first left,
 with its log emptied, and no mapping. -/
-noncomputable def allocAlignedRun1 : Option (Option Nat × State) :=
+noncomputable def allocAlignedRun1 : Option (Option Nat × State Mem) :=
   allocAlignedRun0.bind fun (_, s) => (allocAligned 50 none 1000 4096).run { s with log := [] }
 
 /-- `alloc-aligned.record`'s record #1: the payload `m0+0x1000`; the cached block taken
@@ -59,7 +59,7 @@ theorem allocAligned_record1 :
 
 /-- `examples/traces/handwritten/tree-coalesce.trace`, whole: five allocations, then frees that
 coalesce with the next block, the previous one and both, then `purge`. -/
-noncomputable def treeCoalesceRun : M (List (Option Nat)) := do
+noncomputable def treeCoalesceRun : M Mem (List (Option Nat)) := do
   let h0 ← alloc 50 (some m0) 1000
   let h1 ← alloc 50 none 1000
   let h2 ← alloc 50 none 1000
@@ -74,7 +74,7 @@ noncomputable def treeCoalesceRun : M (List (Option Nat)) := do
   return [h0, h1, h2, h3, h4]
 
 /-- The run from an empty `Tree`. -/
-noncomputable def treeCoalesceOut : Option (List (Option Nat) × State) :=
+noncomputable def treeCoalesceOut : Option (List (Option Nat) × State Mem) :=
   treeCoalesceRun.run State.empty
 
 /-- `tree-coalesce.record`'s events, records #0 to #10, in order. -/

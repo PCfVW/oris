@@ -1,7 +1,8 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
-decisions. Steps 1 and 2a done (2026-12-22; §9 for 2a, as built). Next: step 2b.*
+decisions. Steps 1, 2a and 2b done (2a 2026-12-22, 2b 2026-12-29; §9 and §10, as built). Next:
+step 3.*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -123,7 +124,7 @@ cross-port invariant freezes it. As for the heap layer, the proofs are about the
 
 | Question | Proposal | Why |
 |---|---|---|
-| Memory | **One word-addressed memory**, `Mem := Addr → Word`, holding headers, list links and tree nodes alike (§6, question 1) | §1: the tree's nodes live in block payloads, and a header write can land where a node was. The heap layer's `Heap := Addr → NodeRec` cannot express two objects overlapping, so on its own it cannot show that no write lands on a live one. |
+| Memory | **One word-addressed memory**, `Mem := Addr → Word` (since step 2b one instance of `WordMem`, the model generic over the memory's representation; §10), holding headers, list links and tree nodes alike (§6, question 1) | §1: the tree's nodes live in block payloads, and a header write can land where a node was. The heap layer's `Heap := Addr → NodeRec` cannot express two objects overlapping, so on its own it cannot show that no write lands on a live one. |
 | The tree inside it | A view `nodes : Mem → Heap`, reading the five words at an address (the tagged `parent` word decoded as `tag.rs`'s `TaggedPtr` does). A tree operation is the heap layer's function run on the view and written back where it wrote. | The heap layer's theorems then apply to the view. **Two obligations are new** (step 2a states them, step 4 proves them): a write set for each counted operation, which the heap layer proves only for the fix-ups and the `Node` branches (`Heap/Footprint.lean`), the rest being the sentinel, the tree, the groups and the inserted node; and that write-back and view commute when node records do not overlap (records 8 bytes apart share words, so the nodes must be at least 40 bytes apart and apart from the sentinel). |
 | Addresses and words | `Addr := Nat` with 0 as null, as in the heap layer; words are `BitVec 64`. Each `usize` sum on a size or an address is shown not to wrap (`CONVENTIONS.md` § *Machine arithmetic*), from bounds kept in the invariant. | The heap layer's addresses are `Nat`. The header word is bit-masked (`& SIZE_MASK`, `\| BL_USED`), so it is transcribed on `BitVec`, as `Arith.lean` does. "Every arena below `2^64`" is not enough: `align_up` on an address adds `alignment - 1`, which can reach `2^63` (the `MAX_ALLOCATION` bound does not limit it; `Arith.lean`'s `alignUp_needs_addrBound`), so arenas must lie below `2^63` (§6, question 5). |
 | The sentinels | The tree's and the list's sentinels get fixed addresses outside every arena, standing for the `Tree` object | In the Rust they live inside `Tree` (`rbtree.rs`, "Sentinel design"; `IntrusiveList`), never in an arena. |
@@ -327,7 +328,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 0 | This note, agreed (§7) | Decisions recorded |
 | 1 ✅ | Theorem 1, in `Arith.lean`; the address bound (§6, question 5) (2026-12-22) | `Arith.lean`'s "not modelled yet" list loses the tree path's items |
 | 2a ✅ | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) (2026-12-22) | `lake build --wfail` and the audit pass |
-| 2b | The cross-check (§6, question 2), in CI | Every trace of the corpus replays to its record's tree lines |
+| 2b ✅ | The cross-check (§6, question 2), in CI (2026-12-29) | Every trace of the corpus replays to its record's tree lines |
 | 3 | `Inv`'s layout parts; theorems 2 and 3 | — |
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
@@ -548,3 +549,102 @@ keeping-in-step rule extended to the node layout (`NodeBase`, `tag.rs`), `MAX_SM
 and the records `Smoke.lean` copies; unproven facts in module docs worded as what the model
 relies on. One was declined: `Heap/Model.lean`'s "this file's one departure" (from the Rust's
 behaviour) predates this step and stays true, since the other listed departure there is a read.
+
+## 10. Step 2b: plan and as built
+
+*Planned 2026-12-22, built 2026-12-29, in PR #45. The plan as agreed, then "As built" at the end
+of the section.*
+
+**Goal.** Every trace of `examples/traces/` (handwritten and generated) replays through the
+model, and each record's tree lines (`map t`, `unmap` of a tree arena, `split`, `shift`,
+`merge`, `tree+`, `tree-`, `list+`, `list-`, `mr`) and the results of the operations that reach
+the tree come out identical (decision 3). The entries' `a=` totals are not compared: they count
+bucket pages. The traces under `rejected/` are not replayed.
+
+**What planning found.** Compiled, the model's memory (`Mem := Addr → Word`, one closure per
+write) gets slower with every write, and each tree operation writes back every indexed node.
+That is what made `lake exe xcheck` hang in PR #42. The replay needs a faster memory, running the
+same definitions.
+
+**Decisions** (2026-12-22):
+- **The model is generic over its memory.** A class `WordMem` (read a word, write a word, zero a
+  region: the OS's effect) with its laws in `LawfulWordMem`. Proofs and the kernel-checked runs
+  use the function memory, as now; the replay uses a hash map, whose laws are proven. The
+  replay so runs the model's own definitions.
+- **The routing is a proof module**, `Oris/Mem/Route.lean`: `orisnik.rs`'s public functions in
+  the default build (no guard bytes), as far as the replay needs them (decision 5). The bucket
+  path is an input, like the OS: whether a pointer is in a bucket page, and the bucket path's
+  answer to an operation it serves. Step 6b's routing lemma (decision 1) is about this code.
+- **The replay is a Lean executable**, `lake exe memreplay`, which reads a trace and its
+  record; a `lean-ci.yml` job runs it over the corpus.
+
+**Files.**
+
+| File | Content |
+|---|---|
+| `Oris/Mem/Block.lean` | `WordMem`, `LawfulWordMem`, the function memory's instance; the accessors over any `WordMem` |
+| `Oris/Mem/View.lean`, `Mem/Tree.lean`, `Mem/Smoke.lean` | Generic over the memory; the smoke runs on the function memory, their theorems unchanged |
+| `Oris/Mem/HashMem.lean` | A memory over `Std.HashMap`, with its laws |
+| `Oris/Mem/Route.lean` | `orisnik.rs`'s routing, the bucket path an input |
+| `Tools/MemReplay.lean` | The replay: reader, routing inputs from the record, comparison |
+| `.github/workflows/lean-ci.yml` | A job replaying the corpus |
+
+**The replay's inputs.** Mapping `mK` is at `(K+1)·2^32`: page-aligned, disjoint, above the
+sentinels and below `2^63` (decision 6). A pointer is in a bucket page when it lies in a mapping
+the record opened with `map b`. When the model maps an arena, the OS answers with the base of
+the id on the entry's `map t` line, or with an unused base when there is none, so a map the
+record lacks shows as a mismatch. The bucket path's answers are the record's results.
+
+**Departures** (of `Route.lean`): the bucket path and `ptr_in_bucket`'s page read are inputs;
+`orisnik`'s own payload copies and `calloc`'s zeroing are not modelled (step 6b); the
+`debug-allocator` build (its guard bytes and hooks) is out.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 2b` (this section).
+2. `refactor(lean): the model generic over its word memory`.
+3. `feat(lean): a hash-map word memory, with its laws`.
+4. `feat(lean): orisnik.rs's routing`.
+5. `feat(lean): memreplay, the corpus through the model`.
+6. `ci(lean): replay the trace corpus`.
+7. `docs: memory layer step 2b` (finishing a step).
+8. `chore: consistency pass` (a fresh reviewer, given `orisnik.rs` and `GRAMMAR.md` as the
+   references).
+
+**Verification.** Each commit passes `lake build --wfail`, the audit and the kernel replay, and
+`xcheck` whenever a module is added (it must start at once, and report 0 mismatches). From
+commit 5, `memreplay` replays every trace with 0 mismatches, and a deliberately altered record
+line makes it fail.
+
+**As built.** The commits are as planned (commit 6 titled `ci(lean): replay the trace corpus
+through the memory model`), with one deviation and these details:
+- **The record alone is read**, not the trace and the record: each entry's first line holds its
+  operation in canonical form (GRAMMAR §2.3), and the trace gate already checks that a record
+  belongs to its trace. `lake exe memreplay` takes record files.
+- **The plan's risk was measured** right after `HashMem` was written: interpreted, 3,000
+  allocations then 1,500 frees through the tree (1,523 indexed nodes, so some 7,600 words written
+  back per tree operation) took about 15 s. The state's map is not copied on each write.
+- **`WordMem` has four operations**: `empty` (every word 0, which `State.empty` needs), `rd`, `wr`
+  and `zero`. `LawfulWordMem` states `rd_empty`, `rd_wr_self`, `rd_wr_ne` and `rd_zero`; both
+  instances prove them. `HashMem`'s `zero` erases every byte address of the region.
+- **`Buckets`** carries the bucket path's answer twice, as a pointer (`answer`) and as a number
+  (`number`, for `resize` and `size`); the replay fills both from the entry's result.
+- **The result.** 20 records, 22,110 operations, 7,489 of them with tree lines: 0 mismatches,
+  in about 14 s. Three altered records (a rotation count, a dropped `merge`, a wrong result) each
+  fail at the altered entry. The counts are §6's, question 2.
+
+**Review.** A fresh reviewer read the diff against `orisnik.rs`, `GRAMMAR.md` and the
+pre-change model. It found `Route.lean` faithful and the refactor mechanical, and four holes,
+all fixed: `memreplay` dropped event lines it did not know (a bogus line, an `unmap` of an
+unknown mapping) instead of failing, and it now fails on them; `Route.lean` claimed one
+answering bucket call per operation, where `realloc_aligned`'s misaligned path makes two;
+`Lean/CLAUDE.md` ran the replay only for `Mem/` changes, though it runs `Arith.lean` and the
+heap layer too; the README did not show it. Its nits, applied: a bucket answer must now lie in a
+`map b` mapping (a tree result can no longer be handed back to the model); a record must be
+complete (entries in sequence, a summary whose `ops=` counts them); the CI job replays every
+record outside `rejected/`, wherever it lives; `WriteBackReadsBack` assumes the laws; the "results
+come out identical" wording narrowed to the operations reaching the tree. Declined: `HashMem`'s
+zeroing erases byte by byte, fine at the corpus's arenas, slow for a 1 GiB one (noted in its
+module doc); the CI job rebuilds `Oris` rather than sharing the proofs job's build.
+
+**Not in this change.** Any proof (steps 3 to 7); a model of the bucket path (its own tier); the
+`a=` totals; comparing payload data; the recorded PWEAK run (decision 7).

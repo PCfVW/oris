@@ -43,9 +43,11 @@ gate:
   their order) updates `Lean/Oris/RB/Heap/Model.lean`, a change to the size arithmetic (`tree.rs`, `bucket.rs`,
   `align.rs`) updates `Lean/Oris/Arith.lean`, and a change to `tree.rs`'s, `block.rs`'s or `list.rs`'s
   memory code (any header, list-link or payload read or write, any `chronicle!`, or their order) or a
-  tree node's layout (`NodeBase`, `tag.rs`) updates `Lean/Oris/Mem/`, in the same commit, so that
-  `lake build` (which checks `Lean/Oris/Mem/Smoke.lean`'s runs) and the Rust-against-Lean cross-check
-  (`lean-ci.yml`; `Lean/CLAUDE.md`) pass. A regenerated record that `Smoke.lean` copies updates it too.
+  tree node's layout (`NodeBase`, `tag.rs`) updates `Lean/Oris/Mem/`, and a change to `orisnik.rs`'s
+  routing updates `Lean/Oris/Mem/Route.lean`, in the same commit, so that `lake build` (which checks
+  `Lean/Oris/Mem/Smoke.lean`'s runs), the Rust-against-Lean cross-check and the corpus replay through
+  the model (`lake exe memreplay`; `lean-ci.yml`; `Lean/CLAUDE.md`) pass. A regenerated record must
+  still replay, and one that `Smoke.lean` copies updates it too.
 
 The invariant covers the allocator's own state. Debug-only diagnostic storage (the record-book
 pages, callstack contents) is outside it: record size and page capacity differ between the

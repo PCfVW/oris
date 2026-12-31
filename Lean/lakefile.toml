@@ -28,3 +28,8 @@ supportInterpreter = true
 name = "batteries"
 git = "https://github.com/leanprover-community/batteries"
 rev = "v4.37.0"
+
+# The memory layer model against the trace corpus (see Tools/MemReplay.lean).
+[[lean_exe]]
+name = "memreplay"
+root = "Tools.MemReplay"
