@@ -17,6 +17,7 @@ import Oris.RB.Heap.Chains
 import Oris.RB.Heap.Spec
 import Oris.Mem.Block
 import Oris.Mem.Rd
+import Oris.Mem.Ring
 import Oris.Mem.View
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
