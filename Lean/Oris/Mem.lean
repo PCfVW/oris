@@ -2,6 +2,7 @@
 import Oris.Mem.Block
 import Oris.Mem.Rd
 import Oris.Mem.Ring
+import Oris.Mem.Tiled
 import Oris.Mem.View
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
@@ -38,6 +39,8 @@ prove the rest of the invariant and theorems.
   proof about the model starts from.
 - `Mem/Ring.lean`: theorem 3, `push_back` and `unlink_node` keep the list a ring
   (`pushBack_spec`, `unlinkNode_spec`), with their frames and `_needs_` theorems.
+- `Mem/Tiled.lean`: the tiling of an arena by block headers (`Tiled`), the list of its real
+  blocks determined by the memory (`Tiled.unique`).
 
 What remains: steps 3b to 7 prove the rest of the invariant (§3) and theorems 2 and 4 to 9 (§4).
 -/

@@ -840,6 +840,11 @@ costs nothing beyond `hdr_fields` and one `BitVec.toNat_ofNat`. `omega` ignores 
 between `Addr`s even where it reads the hypotheses, so the discharger unfolds `Addr` in the goal
 as well (`dsimp only [Addr] at *`).
 
+*Measured, commit 3:* `decide +kernel` settles `Tiled` and "some list tiles the arena" (through
+`walk`) on concrete function memories in well under a second each: a 256-byte arena with two
+real blocks, a 65536-byte arena with one, and each with a size made wrong (no list tiles it).
+The `_needs_` theorems can be decided as planned.
+
 **Commits.**
 1. `docs(lean): plan memory layer step 3b-i` (this section; §5's row 3b split).
 2. `lean: header reads after writes (Mem/Rd.lean)`, with the risk measurement.
