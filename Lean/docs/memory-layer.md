@@ -226,8 +226,8 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    `linkAfter_tiled`, `setUsed_tiled` and `setUnused_tiled`; what each leaves in the blocks it
    touches (`splitBlock_reads`, `shiftBlock_reads`, `unlink_pred`); the model's `splitBlock`,
    `shiftBlock`, `split`, `shift` and `merge` run to those memories (`splitBlock_run` and the
-   others). Each condition of the three is needed (`splitBlock_tiled_needs_room` and six others):
-   without it, no list tiles the arena afterwards.
+   others). Each condition of these theorems is needed (`splitBlock_tiled_needs_room` and twelve
+   others): without it, no list tiles the arena afterwards.
 3. ✅ **The list** [step 3a]. `list.rs`'s `ListLink::link_before` and `ListLink::unlink`, under
    `push_back` and `unlink_node`, keep a ring of links whose elements are the expected list. It is
    the two-word counterpart of the heap layer's chains (the heap layer's step 4b).
@@ -905,7 +905,23 @@ model or to the Rust.
   stale header after its block merged again, which does break it.
 - **The `_needs_` theorems** drop one condition each and show the others hold:
   `splitBlock_tiled_needs_room`, `_needs_min`, `_needs_multiple`, `_needs_tiled`,
-  `shiftBlock_tiled_needs_room`, `_needs_multiple`, `unlink_tiled_needs_member`.
+  `shiftBlock_tiled_needs_room`, `_needs_multiple`, `unlink_tiled_needs_member`,
+  `linkAfter_tiled_needs_multiple`, `_needs_room`, `_needs_real`, `_needs_link`,
+  `setUsed_tiled_needs_member` and `setUnused_tiled_needs_member`. That the arena is tiled to
+  begin with is needed trivially; one witness shows it (`splitBlock_tiled_needs_tiled`).
+- **Write sets**: stated for `link_after` and `unlink` (`linkAfter_frame`, `unlink_frame`),
+  which `split_block` and `shift_block` compose with the flag writes; no separate theorem
+  states theirs.
 - **Departures**: none added. Within these primitives on a tiled arena, `set_next`'s
   subtraction never truncates (each call's target is at or after the payload); that it never
   does in any run waits for the whole invariant (step 4).
+
+**Review** (a fresh reviewer, given `block.rs`, `tree.rs`, the model files and
+`CONVENTIONS.md`): one must-fix, `cexStale`'s doc described a history its words did not match
+(the second stale header's `prev` held `65616`, where a merge writes `65552`); it is now built by
+the two `unlink`s it describes (`cexBeforeMerges`). Applied nits: `_needs_` theorems for
+`linkAfter_tiled` and the flag writes, which the README's "each condition" covered; the trivial
+tiled witness and the write sets recorded above; doc comments on `decHdrLinked`, the `Tiled`
+instance and `hdrLinked_cons_cons`; `cexArena`'s doc names its theorems; the departure row for
+`set_next`'s subtraction no longer claims what no theorem states. Declined: stating
+`setUsed_tiled` for the fences too (the Rust sets fence flags only in `add_block`, step 3b-ii).

@@ -37,8 +37,10 @@ files that follow.
   `split`, `shift` and `merge`, run to those memories (`splitBlock_run` and the others).
 - **Each condition is needed**: `splitBlock_tiled_needs_room`, `_needs_min`, `_needs_multiple`
   and `_needs_tiled`, `shiftBlock_tiled_needs_room` and `_needs_multiple`, and
-  `unlink_tiled_needs_member` (a merge repeated on a stale header), each on a concrete arena
-  that no list tiles afterwards.
+  `unlink_tiled_needs_member` (a merge repeated on a stale header),
+  `linkAfter_tiled_needs_multiple`, `_needs_room`, `_needs_real` and `_needs_link`, and
+  `setUsed_tiled_needs_member`,
+  `setUnused_tiled_needs_member`, each on a concrete arena that no list tiles afterwards.
 -/
 
 namespace Oris.Mem
@@ -59,6 +61,7 @@ def HdrLinked (m : σ) : List Addr → Prop
   | x :: y :: rest => next m x = y ∧ prev m y = x ∧ HdrLinked m (y :: rest)
   | _ => True
 
+/-- `HdrLinked` is decidable, link by link. -/
 instance decHdrLinked (m : σ) : (l : List Addr) → Decidable (HdrLinked m l)
   | [] => isTrue (by simp [HdrLinked])
   | [_] => isTrue (by simp [HdrLinked])
@@ -81,6 +84,7 @@ structure Tiled (m : σ) (base len : Addr) (xs : List Addr) : Prop where
   /-- Every real block holds at least 48 bytes, a multiple of 16. -/
   real : ∀ x ∈ xs, 48 ≤ (size m x).toNat ∧ (size m x).toNat % 16 = 0
 
+/-- `Tiled` is decidable, field by field, which the `_needs_` theorems use. -/
 instance (m : σ) (base len : Addr) (xs : List Addr) : Decidable (Tiled m base len xs) :=
   decidable_of_iff (HdrLinked m (base :: xs ++ [endFence base len]) ∧
       (base % 16 = 0 ∧ base + len < 2^63) ∧
@@ -91,6 +95,7 @@ instance (m : σ) (base len : Addr) (xs : List Addr) : Decidable (Tiled m base l
 
 /-! ## Linked headers -/
 
+/-- Headers linked along `x :: y :: l`: `x` and `y` linked, then along `y :: l`. -/
 theorem hdrLinked_cons_cons {m : σ} {x y : Addr} {l : List Addr} :
     HdrLinked m (x :: y :: l) ↔ next m x = y ∧ prev m y = x ∧ HdrLinked m (y :: l) := by
   simp [HdrLinked]
@@ -912,13 +917,18 @@ theorem shift_run (s : State σ) (bl : Addr) (offs : Usize) :
 
 /-! ## Each condition is needed
 
-Each theorem below drops one condition of `splitBlock_tiled`, `shiftBlock_tiled` or
-`unlink_tiled`, keeps the others, and shows that no list at all tiles the arena afterwards
-(`exists_tiled_iff`: the walk decides it), on a concrete memory, by `decide +kernel`. The
-arena is `cexArena`, 256 bytes at `65536`, or `cexStale`. -/
+Each theorem below drops one condition of `splitBlock_tiled`, `shiftBlock_tiled`,
+`unlink_tiled`, `linkAfter_tiled`, `setUsed_tiled` or `setUnused_tiled`, keeps the others, and
+shows that no list at all tiles the arena afterwards (`exists_tiled_iff`: the walk decides it),
+on a concrete memory, by `decide +kernel`. The arena is `cexArena`, 256 bytes at `65536`,
+`cexFront` or `cexStale`. That the arena must be
+tiled to begin with is needed trivially (a break the operation does not touch stays); one
+witness, `splitBlock_tiled_needs_tiled`, shows it. -/
 
 /-- The counterexamples' arena: 256 bytes at `65536`, the front fence at `65536`, real blocks
-at `65552` (64 bytes) and `65632` (128 bytes), unused, and the back fence at `65776`. -/
+at `65552` (64 bytes) and `65632` (128 bytes), unused, and the back fence at `65776`. Used by
+the `_needs_` theorems of `splitBlock_tiled`, `shiftBlock_tiled`, `linkAfter_tiled` (but
+`_needs_link`), `setUsed_tiled` and `setUnused_tiled`. -/
 private def cexArena : Mem :=
   let m : Mem := WordMem.empty
   let m := wr m 65536 (ofAddr null)
@@ -988,21 +998,25 @@ theorem shiftBlock_tiled_needs_multiple :
           (65632 + (8 : Usize).toNat)) 65536 256 xs := by
   decide +kernel
 
-/-- `unlink_tiled_needs_member`'s arena: one real block at `65552`, 208 bytes, which merged, in
-turn, blocks at `65616` and `65696` (64 bytes each); their stale headers remain in its
-payload, as `BlockHeader::unlink` leaves them. -/
-private def cexStale : Mem :=
+/-- `cexStale`'s history: a real block at `65552` (48 bytes) followed by two of 64 bytes, at
+`65616` and `65696`. -/
+private def cexBeforeMerges : Mem :=
   let m : Mem := WordMem.empty
   let m := wr m 65536 (ofAddr null)
   let m := wr m 65544 1
   let m := wr m 65552 (ofAddr 65536)
-  let m := wr m 65560 208
+  let m := wr m 65560 48
   let m := wr m 65616 (ofAddr 65552)
   let m := wr m 65624 64
   let m := wr m 65696 (ofAddr 65616)
   let m := wr m 65704 64
-  let m := wr m 65776 (ofAddr 65552)
+  let m := wr m 65776 (ofAddr 65696)
   wr m 65784 1
+
+/-- `unlink_tiled_needs_member`'s arena: `cexBeforeMerges` after `BlockHeader::unlink` merged
+`65616`, then `65696`, into the block at `65552` (208 bytes); their stale headers remain in its
+payload, as `unlink` leaves them. -/
+private def cexStale : Mem := unlink (unlink cexBeforeMerges 65616) 65696
 
 /-- **`unlink_tiled` needs a block of the list**: unlinking the stale header at `65616` a
 second time (a merge repeated) shrinks the block at `65552` to end at the other stale header,
@@ -1010,8 +1024,73 @@ whose successor, the back fence, does not point back to it. (A stale header whos
 still match, as right after its merge, or a zeroed payload word away from a header, can be
 unlinked without breaking the tiling, so neither would show the condition needed.) -/
 theorem unlink_tiled_needs_member :
-    Tiled cexStale 65536 256 [65552] ∧ 65616 ∉ [65552] ∧
+    Tiled cexBeforeMerges 65536 256 [65552, 65616, 65696] ∧
+      Tiled cexStale 65536 256 [65552] ∧ 65616 ∉ [65552] ∧
       ¬ ∃ xs, Tiled (unlink cexStale 65616) 65536 256 xs := by
+  decide +kernel
+
+/-- **`linkAfter_tiled` needs `nw` at a multiple of 16**: linking a header at `65704` after the
+block at `65632` leaves that block 56 bytes. -/
+theorem linkAfter_tiled_needs_multiple :
+    Tiled cexArena 65536 256 ([65552, 65632] ++ []) ∧
+      65536 :: [65552, 65632] = [65536, 65552] ++ [65632] ∧ ¬ (65704 : Addr) % 16 = 0 ∧
+      65632 + 16 ≤ (65704 : Addr) ∧ (65632 = 65536 ∨ 65632 + 64 ≤ (65704 : Addr)) ∧
+      65704 + 64 ≤ next cexArena 65632 ∧
+      ¬ ∃ xs, Tiled (linkAfter cexArena 65704 65632) 65536 256 xs := by
+  decide +kernel
+
+/-- **`linkAfter_tiled` needs room after `nw`**: a header at `65728` leaves 32 bytes before the
+back fence. -/
+theorem linkAfter_tiled_needs_room :
+    Tiled cexArena 65536 256 ([65552, 65632] ++ []) ∧
+      65536 :: [65552, 65632] = [65536, 65552] ++ [65632] ∧ (65728 : Addr) % 16 = 0 ∧
+      65632 + 16 ≤ (65728 : Addr) ∧ (65632 = 65536 ∨ 65632 + 64 ≤ (65728 : Addr)) ∧
+      ¬ 65728 + 64 ≤ next cexArena 65632 ∧
+      ¬ ∃ xs, Tiled (linkAfter cexArena 65728 65632) 65536 256 xs := by
+  decide +kernel
+
+/-- **`linkAfter_tiled` needs room before `nw` after a real block**: a header at `65664` leaves
+the block at `65632` no payload. -/
+theorem linkAfter_tiled_needs_real :
+    Tiled cexArena 65536 256 ([65552, 65632] ++ []) ∧
+      65536 :: [65552, 65632] = [65536, 65552] ++ [65632] ∧ (65664 : Addr) % 16 = 0 ∧
+      65632 + 16 ≤ (65664 : Addr) ∧ ¬ (65632 = 65536 ∨ 65632 + 64 ≤ (65664 : Addr)) ∧
+      65664 + 64 ≤ next cexArena 65632 ∧
+      ¬ ∃ xs, Tiled (linkAfter cexArena 65664 65632) 65536 256 xs := by
+  decide +kernel
+
+/-- `linkAfter_tiled_needs_link`'s arena: 256 bytes at `65536`, a front fence of 64 bytes, one
+real block at `65616` (144 bytes), the back fence at `65776`. -/
+private def cexFront : Mem :=
+  let m : Mem := WordMem.empty
+  let m := wr m 65536 (ofAddr null)
+  let m := wr m 65544 65
+  let m := wr m 65616 (ofAddr 65536)
+  let m := wr m 65624 144
+  let m := wr m 65776 (ofAddr 65616)
+  wr m 65784 1
+
+/-- **`linkAfter_tiled` needs `nw` after `link`'s header**: linking the front fence after
+itself, which meets the other conditions, writes its `prev`. -/
+theorem linkAfter_tiled_needs_link :
+    Tiled cexFront 65536 256 ([] ++ [65616]) ∧ 65536 :: [] = [] ++ [65536] ∧
+      (65536 : Addr) % 16 = 0 ∧ ¬ 65536 + 16 ≤ (65536 : Addr) ∧
+      (65536 = 65536 ∨ 65536 + 64 ≤ (65536 : Addr)) ∧ 65536 + 64 ≤ next cexFront 65536 ∧
+      ¬ ∃ xs, Tiled (linkAfter cexFront 65536 65536) 65536 256 xs := by
+  decide +kernel
+
+/-- **`setUsed_tiled` needs a block of the list**: `set_used` at `65544`, the front fence's
+second word, sets the lowest bit of the next header's `prev`. -/
+theorem setUsed_tiled_needs_member :
+    Tiled cexArena 65536 256 [65552, 65632] ∧ 65544 ∉ [65552, 65632] ∧
+      ¬ ∃ xs, Tiled (setUsed cexArena 65544) 65536 256 xs := by
+  decide +kernel
+
+/-- **`setUnused_tiled` needs a block of the list**: `set_unused` on the back fence clears its
+flag. -/
+theorem setUnused_tiled_needs_member :
+    Tiled cexArena 65536 256 [65552, 65632] ∧ 65776 ∉ [65552, 65632] ∧
+      ¬ ∃ xs, Tiled (setUnused cexArena 65776) 65536 256 xs := by
   decide +kernel
 
 end Oris.Mem
