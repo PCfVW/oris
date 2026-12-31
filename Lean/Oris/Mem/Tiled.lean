@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
 import Oris.Mem.Rd
+import Oris.RB.Heap.Chains
 
 /-!
 # The tiling of an arena
@@ -26,11 +27,14 @@ files that follow.
   back one (a proof device, not a transcription); a tiling's list is that walk
   (`Tiled.walk_eq`), so it is unique (`Tiled.unique`) and "some list tiles the arena" is
   decidable, which the `_needs_` theorems use to show that none does.
+- **Theorem 2, first part**: `link_after` adds a block (`linkAfter_tiled`), `unlink` removes
+  one (`unlink_tiled`, its predecessor grown: `unlink_pred`), and `set_used` and `set_unused`
+  keep the list (`setUsed_tiled`, `setUnused_tiled`).
 -/
 
 namespace Oris.Mem
 
-open Oris.RB.Heap (Addr null)
+open Oris.RB.Heap (Addr null exists_concat_of_ne_nil)
 
 variable {σ : Type} [WordMem σ]
 
@@ -233,7 +237,75 @@ theorem frame {m' : σ} (h : Tiled m base len xs)
   · rw [hus _ me, hsz _ me]; exact h.back
   · rw [hsz x (by simp [hx])]; exact h.real x hx
 
+/-- Every real block comes 16 bytes or more after the front fence and before the back fence. -/
+theorem lt_end {x : Addr} (h : Tiled m base len xs)
+    (hx : x ∈ xs) : base + 16 ≤ x ∧ x + 16 ≤ endFence base len := by
+  have hs := h.sorted
+  refine ⟨(List.pairwise_cons.1 hs).1 x (by simp [hx]), ?_⟩
+  rw [List.pairwise_append] at hs
+  exact hs.2.2 x (List.mem_cons_of_mem _ hx) _ List.mem_cons_self
+
 end Tiled
+
+/-! ## Cutting the chain
+
+An operation on a tiled arena changes the links around one place in its chain. These lemmas cut
+the chain there: `HdrLinked.splice` re-links it between two headers from what the new memory
+reads around them and what it leaves alone elsewhere. -/
+
+/-- A pairwise relation on a list, around one of its elements. -/
+theorem pairwise_mid {R : Addr → Addr → Prop} {A M : List Addr} {p : Addr}
+    (h : (A ++ p :: M).Pairwise R) : (∀ z ∈ A, R z p) ∧ ∀ y ∈ M, R p y := by
+  rw [List.pairwise_append] at h
+  exact ⟨fun z hz => h.2.2 z hz p List.mem_cons_self,
+    fun y hy => List.rel_of_pairwise_cons h.2.1 hy⟩
+
+/-- **Linked headers, re-linked between two of them**: from `p` to `q`, `M` replaced by `M'`,
+where the new memory links `p :: M' ++ [q]` and keeps the `next` of every header before `p` and
+from `q` on, and the `prev` of every header up to `p` and after `q`. -/
+theorem HdrLinked.splice {m m' : σ} {A M M' B : List Addr} {p q : Addr}
+    (h : HdrLinked m (A ++ p :: (M ++ q :: B)))
+    (hmid : HdrLinked m' (p :: (M' ++ [q])))
+    (hn : ∀ z ∈ A ++ q :: B, next m' z = next m z)
+    (hp : ∀ y ∈ A ++ p :: B, prev m' y = prev m y) :
+    HdrLinked m' (A ++ p :: (M' ++ q :: B)) := by
+  obtain ⟨h1, h2⟩ := (hdrLinked_append_iff A p (M ++ q :: B)).1 h
+  rw [← List.cons_append] at h2
+  have h3 := ((hdrLinked_append_iff (p :: M) q B).1 h2).2
+  refine (hdrLinked_append_iff A p (M' ++ q :: B)).2 ⟨?_, ?_⟩
+  · refine h1.congr (fun z hz => hn z ?_) (fun y hy => hp y ?_)
+    · rw [List.dropLast_concat] at hz; exact List.mem_append_left _ hz
+    · rcases A with _ | ⟨a, A⟩
+      · simp at hy
+      · simp only [List.cons_append, List.tail_cons, List.mem_append, List.mem_singleton] at hy
+        rcases hy with hy | hy
+        · exact List.mem_append_left _ (List.mem_cons_of_mem _ hy)
+        · rw [hy]; simp
+  · rw [← List.cons_append]
+    refine (hdrLinked_append_iff (p :: M') q B).2 ⟨by rw [List.cons_append]; exact hmid, ?_⟩
+    refine h3.congr (fun z hz => hn z ?_) (fun y hy => hp y ?_)
+    · exact List.mem_append_right _ (List.dropLast_subset _ hz)
+    · exact List.mem_append_right _ (List.mem_cons_of_mem _ hy)
+
+/-- The chain of an arena whose list is `l ++ t :: r`, around `t`. -/
+theorem chain_around {base t e : Addr} {l r A B : List Addr} {p q : Addr}
+    (hA : base :: l = A ++ [p]) (hB : r ++ [e] = q :: B) :
+    base :: (l ++ t :: r) ++ [e] = A ++ p :: (t :: q :: B) := by
+  have : base :: (l ++ t :: r) ++ [e] = (base :: l) ++ t :: (r ++ [e]) := by simp
+  rw [this, hA, hB]; simp
+
+/-- The chain of an arena whose list is `l ++ r`, around the gap between them. -/
+theorem chain_gap {base e : Addr} {l r A B : List Addr} {p q : Addr}
+    (hA : base :: l = A ++ [p]) (hB : r ++ [e] = q :: B) :
+    base :: (l ++ r) ++ [e] = A ++ p :: (q :: B) := by
+  have : base :: (l ++ r) ++ [e] = (base :: l) ++ (r ++ [e]) := by simp
+  rw [this, hA, hB]; simp
+
+/-- A list ending with `e` has a first element. -/
+theorem exists_head_cons (r : List Addr) (e : Addr) : ∃ q B, r ++ [e] = q :: B := by
+  cases r with
+  | nil => exact ⟨e, [], rfl⟩
+  | cons a r => exact ⟨a, r ++ [e], rfl⟩
 
 /-! ## The list is determined by the memory -/
 
@@ -279,5 +351,352 @@ theorem exists_tiled_iff {m : σ} {base len : Addr} :
 
 instance (m : σ) (base len : Addr) : Decidable (∃ xs, Tiled m base len xs) :=
   decidable_of_iff _ exists_tiled_iff.symm
+
+
+/-! ## Theorem 2: `link_after`, `unlink` and the flag writes
+
+Each keeps an arena tiled, as an edit of its list (`docs/memory-layer.md` §4, theorem 2). The
+proofs read the headers around the edit (`linkAfter_reads`, the `set_next` lemmas of
+`Mem/Rd.lean`) and leave every other header alone by the write sets (`linkAfter_frame`,
+`unlink_frame`): the headers are at multiples of 16 and in increasing order (`Tiled.aligned`,
+`Tiled.sorted`), so no other header's words are written. -/
+
+section Theorem2
+
+variable [LawfulWordMem σ]
+
+/-- **`set_used` keeps an arena tiled**, its list unchanged, for a real block. -/
+theorem setUsed_tiled {m : σ} {base len x : Addr} {xs : List Addr} (h : Tiled m base len xs)
+    (hx : x ∈ xs) : Tiled (setUsed m x) base len xs := by
+  have hal := h.aligned
+  have hxa : x % 16 = 0 := hal x (by simp [hx])
+  have hbx := h.lt_end hx
+  have hba := h.extent.1
+  have kp : ∀ y, y % 16 = 0 → prev (setUsed m x) y = prev m y := fun y hy =>
+    prev_setUsed (by dsimp only [Addr] at *; omega)
+  refine ⟨h.chain.congr (fun z _ => next_setUsed m x z)
+    (fun y hy => kp y (hal y (List.mem_of_mem_tail hy))), h.extent, ?_, ?_, ?_⟩
+  · rw [kp base hba, used_setUsed_ne (by dsimp only [Addr] at *; omega), size_setUsed]
+    exact h.front
+  · rw [used_setUsed_ne (by dsimp only [Addr] at *; omega), size_setUsed]; exact h.back
+  · intro y hy; rw [size_setUsed]; exact h.real y hy
+
+/-- **`set_unused` keeps an arena tiled**, its list unchanged, for a real block. -/
+theorem setUnused_tiled {m : σ} {base len x : Addr} {xs : List Addr} (h : Tiled m base len xs)
+    (hx : x ∈ xs) : Tiled (setUnused m x) base len xs := by
+  have hal := h.aligned
+  have hxa : x % 16 = 0 := hal x (by simp [hx])
+  have hbx := h.lt_end hx
+  have hba := h.extent.1
+  have kp : ∀ y, y % 16 = 0 → prev (setUnused m x) y = prev m y := fun y hy =>
+    prev_setUnused (by dsimp only [Addr] at *; omega)
+  refine ⟨h.chain.congr (fun z _ => next_setUnused m x z)
+    (fun y hy => kp y (hal y (List.mem_of_mem_tail hy))), h.extent, ?_, ?_, ?_⟩
+  · rw [kp base hba, used_setUnused_ne (by dsimp only [Addr] at *; omega), size_setUnused]
+    exact h.front
+  · rw [used_setUnused_ne (by dsimp only [Addr] at *; omega), size_setUnused]; exact h.back
+  · intro y hy; rw [size_setUnused]; exact h.real y hy
+
+/-- **`BlockHeader::unlink` removes a block from a tiled arena** (`Tree::merge`): `t`'s bytes
+join its predecessor's payload, and the list loses `t`. No other condition: every block of the
+list has a predecessor, a real block or the front fence. -/
+theorem unlink_tiled {m : σ} {base len t : Addr} {l r : List Addr}
+    (h : Tiled m base len (l ++ t :: r)) : Tiled (unlink m t) base len (l ++ r) := by
+  obtain ⟨A, p, hA⟩ := exists_concat_of_ne_nil (List.cons_ne_nil base l)
+  obtain ⟨q, B, hB⟩ := exists_head_cons r (endFence base len)
+  have hc := chain_around (t := t) hA hB
+  have hc' := chain_gap hA hB
+  have hch := h.chain
+  have hal := h.aligned
+  have hbd := h.bounds
+  have hso := h.sorted
+  have hext := h.extent
+  rw [hc] at hch hal hbd hso
+  -- the links around t
+  have hch2 := ((hdrLinked_append_iff A p _).1 hch).2
+  obtain ⟨npt, ptp, hch3⟩ := hdrLinked_cons_cons.1 hch2
+  obtain ⟨ntq, pqt, -⟩ := hdrLinked_cons_cons.1 hch3
+  -- the order and alignment of the headers
+  obtain ⟨hAp, hpR⟩ := pairwise_mid hso
+  have hso' : ((A ++ [p, t]) ++ q :: B).Pairwise (fun a b => a + 16 ≤ b) := by simpa using hso
+  obtain ⟨hLq, hqB⟩ := pairwise_mid hso'
+  have mem : ∀ y, y ∈ A ∨ y = p ∨ y = t ∨ y = q ∨ y ∈ B →
+      y ∈ A ++ p :: t :: q :: B := by
+    intro y hy; simp only [List.mem_append, List.mem_cons]; exact hy
+  have hpt := hpR t (by simp)
+  have htq := hLq t (by simp)
+  have hpa := hal p (mem p (by simp))
+  have hqa := hal q (mem q (by simp))
+  have hqb := hbd q (mem q (by simp))
+  have hb0 : base ∈ A ++ [p] := by rw [← hA]; exact List.mem_cons_self
+  have hbase : base = p ∨ base + 16 ≤ p := by
+    rcases List.mem_append.1 hb0 with hb | hb
+    · exact .inr (hAp base hb)
+    · exact .inl (List.mem_singleton.1 hb)
+  have he0 : endFence base len ∈ q :: B := by rw [← hB]; simp
+  have hend : endFence base len = q ∨ q + 16 ≤ endFence base len := by
+    rcases List.mem_cons.1 he0 with he | he
+    · exact .inl he
+    · exact .inr (hqB _ he)
+  have hea := hal (endFence base len) (mem _ (by
+    rcases List.mem_cons.1 he0 with he | he <;> simp [he]))
+  have hba := hext.1
+  unfold unlink
+  rw [ntq, ptp]
+  -- what the two writes leave
+  have rp : next (setNext (setPrev m q p) p q) p = q :=
+    next_setNext_self _ _ (by dsimp only [Addr] at *; omega)
+      (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+  have rq : prev (setNext (setPrev m q p) p q) q = p := by
+    rw [prev_setNext (by dsimp only [Addr] at *; omega),
+      prev_setPrev_self _ _ (by dsimp only [Addr] at *; omega)]
+  have sp : (size (setNext (setPrev m q p) p q) p).toNat = q - (p + 16) :=
+    toNat_size_setNext_self _ _ (by dsimp only [Addr] at *; omega)
+      (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+  have up : used (setNext (setPrev m q p) p q) p = used m p := by
+    rw [used_setNext_self _ _ (by dsimp only [Addr] at *; omega)
+      (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega),
+      used_setPrev (by dsimp only [Addr] at *; omega)]
+  have kn : ∀ y, y % 16 = 0 → y ≠ p →
+      next (setNext (setPrev m q p) p q) y = next m y ∧
+      size (setNext (setPrev m q p) p q) y = size m y ∧
+      used (setNext (setPrev m q p) p q) y = used m y := by
+    intro y hy hne
+    rw [next_setNext_ne hne, next_setPrev (by dsimp only [Addr] at *; omega),
+      size_setNext_ne hne, size_setPrev (by dsimp only [Addr] at *; omega),
+      used_setNext_ne hne, used_setPrev (by dsimp only [Addr] at *; omega)]
+    exact ⟨rfl, rfl, rfl⟩
+  have kp : ∀ y, y % 16 = 0 → y ≠ q → prev (setNext (setPrev m q p) p q) y = prev m y := by
+    intro y hy hne
+    rw [prev_setNext (by dsimp only [Addr] at *; omega), prev_setPrev_ne hne]
+  refine ⟨?_, hext, ?_, ?_, ?_⟩
+  · rw [hc']
+    refine HdrLinked.splice (M := [t]) (M' := []) hch
+      (hdrLinked_cons_cons.2 ⟨rp, rq, trivial⟩) (fun z hz => ?_) (fun y hy => ?_)
+    · have hza : z % 16 = 0 := hal z (by
+        rcases List.mem_append.1 hz with hz | hz
+        · exact List.mem_append_left _ hz
+        · exact List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hz)))
+      refine (kn z hza ?_).1
+      rcases List.mem_append.1 hz with hz | hz
+      · have := hAp z hz; dsimp only [Addr] at *; omega
+      · rcases List.mem_cons.1 hz with hz | hz
+        · rw [hz]; dsimp only [Addr] at *; omega
+        · have := hqB z hz; dsimp only [Addr] at *; omega
+    · have hya : y % 16 = 0 := hal y (by
+        rcases List.mem_append.1 hy with hy | hy
+        · exact List.mem_append_left _ hy
+        · rcases List.mem_cons.1 hy with hy | hy
+          · rw [hy]; simp
+          · simp [hy])
+      refine kp y hya ?_
+      rcases List.mem_append.1 hy with hy | hy
+      · have := hAp y hy; dsimp only [Addr] at *; omega
+      · rcases List.mem_cons.1 hy with hy | hy
+        · rw [hy]; dsimp only [Addr] at *; omega
+        · have := hqB y hy; dsimp only [Addr] at *; omega
+  · refine ⟨?_, ?_, ?_⟩
+    · rw [kp base hba (by dsimp only [Addr] at *; omega)]; exact h.front.1
+    · rcases hbase with hb | hb
+      · rw [hb, up, ← hb]; exact h.front.2.1
+      · rw [(kn base hba (by dsimp only [Addr] at *; omega)).2.2]; exact h.front.2.1
+    · rcases hbase with hb | hb
+      · rw [hb, sp]; dsimp only [Addr] at *; omega
+      · rw [(kn base hba (by dsimp only [Addr] at *; omega)).2.1]; exact h.front.2.2
+  · have hep : endFence base len ≠ p := by dsimp only [Addr] at *; omega
+    rw [(kn _ hea hep).2.2, (kn _ hea hep).2.1]; exact h.back
+  · intro x hx
+    rcases List.mem_append.1 hx with hx | hx
+    · have hxr := h.real x (List.mem_append_left _ hx)
+      by_cases hxp : x = p
+      · rw [hxp] at hxr ⊢
+        rw [sp]
+        have e := npt; rw [next_eq] at e
+        dsimp only [Addr] at *; omega
+      · have hxa : x % 16 = 0 := hal x (by
+          have : x ∈ A ++ [p] := by rw [← hA]; exact List.mem_cons_of_mem _ hx
+          rcases List.mem_append.1 this with h' | h'
+          · exact List.mem_append_left _ h'
+          · simp at h'; exact absurd h' hxp)
+        rw [(kn x hxa hxp).2.1]; exact hxr
+    · have hxr := h.real x (List.mem_append_right _ (List.mem_cons_of_mem _ hx))
+      have hxq : x ∈ q :: B := by rw [← hB]; exact List.mem_append_left _ hx
+      have hxa : x % 16 = 0 := hal x (by
+        rcases List.mem_cons.1 hxq with h' | h'
+        · rw [h']; simp
+        · simp [h'])
+      have hxp : x ≠ p := by
+        rcases List.mem_cons.1 hxq with h' | h'
+        · rw [h']; dsimp only [Addr] at *; omega
+        · have := hqB x h'; dsimp only [Addr] at *; omega
+      rw [(kn x hxa hxp).2.1]; exact hxr
+
+/-- **`unlink`'s predecessor grows by the removed block**, header included, and keeps its
+flag. -/
+theorem unlink_pred {m : σ} {base len t p : Addr} {l r A : List Addr}
+    (h : Tiled m base len (l ++ t :: r)) (hA : base :: l = A ++ [p]) :
+    (size (unlink m t) p).toNat = (size m p).toNat + 16 + (size m t).toNat ∧
+    used (unlink m t) p = used m p := by
+  obtain ⟨q, B, hB⟩ := exists_head_cons r (endFence base len)
+  have hc := chain_around (t := t) hA hB
+  have hch := h.chain
+  have hal := h.aligned
+  have hbd := h.bounds
+  have hext := h.extent
+  rw [hc] at hch hal hbd
+  obtain ⟨npt, ptp, hch3⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A p _).1 hch).2
+  obtain ⟨ntq, -, -⟩ := hdrLinked_cons_cons.1 hch3
+  have hpa := hal p (by simp)
+  have hqa := hal q (by simp)
+  have hqb := hbd q (by simp)
+  have e1 := npt
+  have e2 := ntq
+  rw [next_eq] at e1 e2
+  unfold unlink
+  rw [ntq, ptp]
+  refine ⟨?_, ?_⟩
+  · rw [toNat_size_setNext_self _ _ (by dsimp only [Addr] at *; omega)
+      (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)]
+    dsimp only [Addr] at *; omega
+  · rw [used_setNext_self _ _ (by dsimp only [Addr] at *; omega)
+      (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega),
+      used_setPrev (by dsimp only [Addr] at *; omega)]
+
+/-- **`BlockHeader::link_after(nw, link)` adds a block to a tiled arena** (the Rust's `this`
+is `nw` here): `nw` goes between `link`, the last header of `base :: l`, and the next one. For
+`nw` at a multiple of 16, leaving `link` its header and, if `link` is a real block, 48 bytes,
+and leaving `nw` 48 bytes before the next header. `nw`'s flag is whatever its word held. -/
+theorem linkAfter_tiled {m : σ} {base len nw link : Addr} {l r A : List Addr}
+    (h : Tiled m base len (l ++ r)) (hA : base :: l = A ++ [link])
+    (ht : nw % 16 = 0) (hl : link + 16 ≤ nw) (hreal : link = base ∨ link + 64 ≤ nw)
+    (hn : nw + 64 ≤ next m link) :
+    Tiled (linkAfter m nw link) base len (l ++ nw :: r) := by
+  obtain ⟨q, B, hB⟩ := exists_head_cons r (endFence base len)
+  have hc := chain_gap hA hB
+  have hc' := chain_around (t := nw) hA hB
+  have hb1 := List.pairwise_cons.1 h.sorted
+  have hch := h.chain
+  have hal := h.aligned
+  have hbd := h.bounds
+  have hso := h.sorted
+  have hext := h.extent
+  rw [hc] at hch hal hbd hso
+  obtain ⟨nlq, plq, -⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A link _).1 hch).2
+  obtain ⟨hAl, hlR⟩ := pairwise_mid hso
+  have hso' : ((A ++ [link]) ++ q :: B).Pairwise (fun a b => a + 16 ≤ b) := by simpa using hso
+  obtain ⟨-, hqB⟩ := pairwise_mid hso'
+  have mem : ∀ y, y ∈ A ∨ y = link ∨ y = q ∨ y ∈ B → y ∈ A ++ link :: q :: B := by
+    intro y hy; simp only [List.mem_append, List.mem_cons]; exact hy
+  have hla := hal link (mem link (by simp))
+  have hqa := hal q (mem q (by simp))
+  have hqb := hbd q (mem q (by simp))
+  rw [nlq] at hn
+  have hlq := hlR q List.mem_cons_self
+  -- what link_after leaves
+  have hn' : nw + 16 ≤ next m link := by rw [nlq]; dsimp only [Addr] at *; omega
+  have hl4 : (nw - (link + 16)) % 4 = 0 := by dsimp only [Addr] at *; omega
+  have hn4 : (next m link - (nw + 16)) % 4 = 0 := by rw [nlq]; dsimp only [Addr] at *; omega
+  have hlt : next m link < 2^64 := by rw [nlq]; dsimp only [Addr] at *; omega
+  obtain ⟨r1, r2, r3, r4, r5, r6, r7, -, -⟩ := linkAfter_reads m nw link hl hn' hl4 hn4 hlt
+  rw [nlq] at r2 r3
+  have fr := fun a => linkAfter_frame m nw link hl hn' hn4 hlt (a := a)
+  rw [nlq] at fr
+  have k8 : ∀ y, y % 16 = 0 → y ≠ nw → y ≠ link →
+      size (linkAfter m nw link) y = size m y ∧ used (linkAfter m nw link) y = used m y ∧
+      next (linkAfter m nw link) y = next m y := fun y hy h1 h2 =>
+    hdr_of_rd.2 (fr (y + 8) (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+      (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega))
+  have k0 : ∀ y, y % 16 = 0 → y ≠ nw → y ≠ q →
+      prev (linkAfter m nw link) y = prev m y := fun y hy h1 h2 =>
+    hdr_of_rd.1 (fr y h1 (by dsimp only [Addr] at *; omega) h2 (by dsimp only [Addr] at *; omega))
+  have sl : (size (linkAfter m nw link) link).toNat = nw - (link + 16) := by
+    have a1 := r4; rw [next_eq] at a1; dsimp only [Addr] at *; omega
+  have st : (size (linkAfter m nw link) nw).toNat = q - (nw + 16) := by
+    have a2 := r2; rw [next_eq] at a2; dsimp only [Addr] at *; omega
+  have hb0 : base ∈ A ++ [link] := by rw [← hA]; exact List.mem_cons_self
+  have hbase : base = link ∨ base + 16 ≤ link := by
+    rcases List.mem_append.1 hb0 with hb | hb
+    · exact .inr (hAl base hb)
+    · exact .inl (List.mem_singleton.1 hb)
+  have he0 : endFence base len ∈ q :: B := by rw [← hB]; simp
+  have hend : endFence base len = q ∨ q + 16 ≤ endFence base len := by
+    rcases List.mem_cons.1 he0 with he | he
+    · exact .inl he
+    · exact .inr (hqB _ he)
+  have hea := hal (endFence base len) (mem _ (by
+    rcases List.mem_cons.1 he0 with he | he <;> simp [he]))
+  have hba := hext.1
+  refine ⟨?_, hext, ?_, ?_, ?_⟩
+  · rw [hc']
+    refine HdrLinked.splice (M := []) (M' := [nw]) hch
+      (hdrLinked_cons_cons.2 ⟨r4, r1, hdrLinked_cons_cons.2 ⟨r2, r3, trivial⟩⟩)
+      (fun z hz => ?_) (fun y hy => ?_)
+    · rcases List.mem_append.1 hz with hz | hz
+      · have a3 := hAl z hz; have a4 := hal z (List.mem_append_left _ hz)
+        exact (k8 z a4 (by dsimp only [Addr] at *; omega)
+          (by dsimp only [Addr] at *; omega)).2.2
+      · have hza : z % 16 = 0 := hal z (by
+          rcases List.mem_cons.1 hz with hz | hz
+          · rw [hz]; simp
+          · simp [hz])
+        have : q ≤ z := by
+          rcases List.mem_cons.1 hz with hz | hz
+          · rw [hz]; dsimp only [Addr] at *; omega
+          · have a5 := hqB z hz; dsimp only [Addr] at *; omega
+        exact (k8 z hza (by dsimp only [Addr] at *; omega)
+          (by dsimp only [Addr] at *; omega)).2.2
+    · rcases List.mem_append.1 hy with hy | hy
+      · have a6 := hAl y hy; have a7 := hal y (List.mem_append_left _ hy)
+        exact k0 y a7 (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+      · rcases List.mem_cons.1 hy with hy | hy
+        · rw [hy]; exact r7
+        · have a8 := hqB y hy; have a9 := hal y (by simp [hy])
+          exact k0 y a9 (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+  · refine ⟨?_, ?_, ?_⟩
+    · rw [k0 base hba (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)]
+      exact h.front.1
+    · rcases hbase with hb | hb
+      · rw [hb, r6, ← hb]; exact h.front.2.1
+      · rw [(k8 base hba (by dsimp only [Addr] at *; omega)
+          (by dsimp only [Addr] at *; omega)).2.1]; exact h.front.2.1
+    · rcases hbase with hb | hb
+      · rw [hb, sl]; dsimp only [Addr] at *; omega
+      · rw [(k8 base hba (by dsimp only [Addr] at *; omega)
+          (by dsimp only [Addr] at *; omega)).1]; exact h.front.2.2
+  · have k := k8 _ hea (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+    rw [k.1, k.2.1]; exact h.back
+  · intro x hx
+    rcases List.mem_append.1 hx with hx | hx
+    · have hxr := h.real x (List.mem_append_left _ hx)
+      have hbx := hb1.1 x (by simp [hx])
+      by_cases hxl : x = link
+      · rw [hxl] at hxr hbx ⊢
+        rw [sl]
+        rcases hreal with hr | hr
+        · rw [hr] at hbx; dsimp only [Addr] at *; omega
+        · dsimp only [Addr] at *; omega
+      · have hx' : x ∈ A := by
+          have hxA : x ∈ A ++ [link] := by rw [← hA]; exact List.mem_cons_of_mem _ hx
+          rcases List.mem_append.1 hxA with h' | h'
+          · exact h'
+          · exact absurd (List.mem_singleton.1 h') hxl
+        have a10 := hAl x hx'; have a11 := hal x (List.mem_append_left _ hx')
+        rw [(k8 x a11 (by dsimp only [Addr] at *; omega) hxl).1]; exact hxr
+    · rcases List.mem_cons.1 hx with hx | hx
+      · rw [hx, st]; dsimp only [Addr] at *; omega
+      · have hxr := h.real x (List.mem_append_right _ hx)
+        have hxq : x ∈ q :: B := by rw [← hB]; exact List.mem_append_left _ hx
+        have hxa : x % 16 = 0 := hal x (by
+          rcases List.mem_cons.1 hxq with h' | h'
+          · rw [h']; simp
+          · simp [h'])
+        have : q ≤ x := by
+          rcases List.mem_cons.1 hxq with h' | h'
+          · rw [h']; dsimp only [Addr] at *; omega
+          · have a12 := hqB x h'; dsimp only [Addr] at *; omega
+        rw [(k8 x hxa (by dsimp only [Addr] at *; omega)
+          (by dsimp only [Addr] at *; omega)).1]; exact hxr
+
+end Theorem2
 
 end Oris.Mem

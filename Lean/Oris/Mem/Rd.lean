@@ -26,6 +26,8 @@ memory's laws (`LawfulWordMem`), so they hold for every representation.
 - `linkAfter_reads`: what `BlockHeader::link_after`'s four writes leave in the three headers
   it touches, the measurement §12 asked for, first, of reads after `set_next`'s
   read-modify-write.
+- `unlink_frame`, `linkAfter_frame`: every word but the ones `BlockHeader::unlink` and
+  `link_after` write reads as before; `hdr_of_rd` turns that into a header's fields.
 
 **How the proofs use them.** `simp (disch := (dsimp only [Addr, linkNextAddr] at *; omega))
 only [...]`: `omega` does not see through the abbreviation `Addr := Nat` (it ignores a goal `a ≠
@@ -125,6 +127,15 @@ theorem used_wr_ne {m : σ} {a b : Addr} {w : Word} (h : b + 8 ≠ a) :
     used (wr m a w) b = used m b := by
   unfold used sfAddr; rw [rd_wr_of_ne h]
 
+/-- **A header's fields depend on its two words**: its `prev` on the first, its size, flag
+and `next` on the second. -/
+theorem hdr_of_rd {σ : Type} [WordMem σ] {m m' : σ} {c : Addr} :
+    (rd m' c = rd m c → prev m' c = prev m c) ∧
+    (rd m' (c + 8) = rd m (c + 8) →
+      size m' c = size m c ∧ used m' c = used m c ∧ next m' c = next m c) := by
+  refine ⟨fun h => by unfold prev; rw [h], fun h => ?_⟩
+  unfold next size used sfAddr; rw [h]; exact ⟨rfl, rfl, rfl⟩
+
 /-! ### `set_prev` -/
 
 /-- `set_prev`'s pointer reads back, below `2^64`. -/
@@ -187,6 +198,14 @@ theorem next_setNext_self (m : σ) (b : Addr) {n : Addr} (h1 : b + 16 ≤ n)
     rw [BitVec.toNat_ofNat, mem_eq]; exact Nat.mod_eq_of_lt (by omega)
   unfold setNext
   rw [next_eq, size_setSize_self m b (by rw [ht]; exact h4), ht]; omega
+
+/-- `set_next`'s size, as a number: the distance from the payload to the target, under
+`next_setNext_self`'s conditions. -/
+theorem toNat_size_setNext_self (m : σ) (b : Addr) {n : Addr} (h1 : b + 16 ≤ n)
+    (h4 : (n - (b + 16)) % 4 = 0) (hlt : n < 2^64) :
+    (size (setNext m b n) b).toNat = n - (b + 16) := by
+  have := next_setNext_self m b h1 h4 hlt
+  rw [next_eq] at this; dsimp only [Addr] at *; omega
 
 /-- `set_next` keeps the flag, under `next_setNext_self`'s conditions. -/
 theorem used_setNext_self (m : σ) (b : Addr) {n : Addr} (h1 : b + 16 ≤ n)
@@ -288,5 +307,35 @@ theorem linkAfter_reads (m : σ) (this link : Addr)
   simp (disch := (dsimp only [Addr] at *; omega)) only [hnx1, hthis, prev_setPrev_self,
     prev_setPrev_ne, prev_setNext, next_setNext_self, next_setNext_ne, next_setPrev,
     used_setNext_self, used_setNext_ne, used_setPrev, size_setNext_ne, size_setPrev, and_self]
+
+
+/-- **What `BlockHeader::unlink` leaves alone**: every word but `next`'s `prev` and `prev`'s
+`size_and_flags`, the two it writes. -/
+theorem unlink_frame (m : σ) (t : Addr) {a : Addr} (h1 : a ≠ next m t)
+    (h2 : a ≠ prev m t + 8) : rd (unlink m t) a = rd m a := by
+  unfold unlink setNext setSize setPrev sfAddr
+  rw [rd_wr_of_ne h2, rd_wr_of_ne h1]
+
+/-- **What `BlockHeader::link_after` leaves alone**: every word but the four it writes, `this`'s
+two, `link`'s `size_and_flags` and the `prev` of `link`'s old `next`, under `linkAfter_reads`'s
+conditions. -/
+theorem linkAfter_frame (m : σ) (this link : Addr)
+    (hl : link + 16 ≤ this) (hn : this + 16 ≤ next m link)
+    (hn4 : (next m link - (this + 16)) % 4 = 0) (hlt : next m link < 2^64) {a : Addr}
+    (h1 : a ≠ this) (h2 : a ≠ this + 8) (h3 : a ≠ next m link) (h4 : a ≠ link + 8) :
+    rd (linkAfter m this link) a = rd m a := by
+  unfold linkAfter
+  generalize hnx : next m link = nx at *
+  have hnx1 : next (setPrev m this link) link = nx := by
+    rw [next_setPrev (by dsimp only [Addr] at *; omega), hnx]
+  have hthis : next (setNext (setPrev m this link) this nx) this = nx :=
+    next_setNext_self _ _ hn hn4 hlt
+  have hpthis : prev (setPrev (setNext (setPrev m this link) this nx) nx this) this = link := by
+    rw [prev_setPrev_ne (by dsimp only [Addr] at *; omega),
+      prev_setNext (by dsimp only [Addr] at *; omega),
+      prev_setPrev_self _ _ (by dsimp only [Addr] at *; omega)]
+  simp only [hnx1, hthis, hpthis]
+  unfold setNext setSize setPrev sfAddr
+  rw [rd_wr_of_ne h4, rd_wr_of_ne h3, rd_wr_of_ne h2, rd_wr_of_ne h1]
 
 end Oris.Mem
