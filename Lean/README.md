@@ -280,7 +280,8 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
   replays through `orisnik.rs`'s routing and the model (`lake exe memreplay`), and its tree lines
   and the results of the operations that reach the tree come out identical (22,110 operations,
   7,489 of them with tree lines). That is a test, not a theorem. Step 3a proves theorem 3, the
-  list ring (above); nothing else is proven about the model yet. Next: step 3b, the invariant's
+  list ring (above); beyond that, the memories' laws and `Mem/Smoke.lean`'s runs, nothing is
+  proven about the model yet. Next: step 3b, the invariant's
   layout parts and theorem 2.
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.

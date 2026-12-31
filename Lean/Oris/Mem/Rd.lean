@@ -12,16 +12,18 @@ hold for every representation.
 - `rd_wr`: a read after a write, as an `if` on the two addresses. With the addresses `Nat`s, the
   `if` is decided by `omega` from how far apart the words are.
 - `toAddr_ofAddr`: a pointer stored in a word reads back as itself, below `2^64`.
+- `rd_wr_of_ne`: a word after a write elsewhere, unchanged.
 - `linkPrev_wr_self`, `linkPrev_wr_ne`, `linkNext_wr_self`, `linkNext_wr_ne`: a link's two
   words after a write, as `simp` lemmas whose side condition (the write lands elsewhere) `omega`
   discharges.
-
-**How the proofs use them.** `simp (disch := (dsimp only [Addr, linkNextAddr] at *; omega))
-only [...]`: `omega` does not see through the abbreviation `Addr := Nat`, so the discharger
-unfolds it (and a link's `next` address) before calling `omega`.
 - `linkBefore_reads`: the four words `ListLink::link_before` writes read back as the Rust sets
   them, for links whose words do not overlap. It is the measurement §11 asked for, first, of
   what a read after several writes costs.
+
+**How the proofs use them.** `simp (disch := (dsimp only [Addr, linkNextAddr] at *; omega))
+only [...]`: `omega` does not see through the abbreviation `Addr := Nat`, so the discharger
+unfolds it, a link's `next` address and any other definition the side condition names (such as
+`Mem/Ring.lean`'s `LinkApart`) before calling `omega`.
 -/
 
 namespace Oris.Mem
@@ -36,6 +38,10 @@ theorem rd_wr (m : σ) (a b : Addr) (w : Word) :
   by_cases h : b = a
   · subst h; simp only [ite_true]; exact LawfulWordMem.rd_wr_self m b w
   · simp only [h, ite_false]; exact LawfulWordMem.rd_wr_ne m a b w h
+
+/-- A word after a write elsewhere: unchanged. -/
+theorem rd_wr_of_ne {m : σ} {a b : Addr} {w : Word} (h : b ≠ a) : rd (wr m a w) b = rd m b :=
+  LawfulWordMem.rd_wr_ne m a b w h
 
 /-- **A stored pointer reads back as itself**, for an address below `2^64`. -/
 theorem toAddr_ofAddr {a : Addr} (h : a < 2^64) : toAddr (ofAddr a) = a := by

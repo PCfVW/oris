@@ -220,7 +220,7 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    the two-word counterpart of the heap layer's chains (the heap layer's step 4b).
 
    As built (`Mem/Ring.lean`, over any memory with the laws): `ListRing m xs`, the list's state,
-   is the sentinel fresh (its words 0, as `Tree::new` leaves them) with no element, or a ring from
+   is the sentinel fresh (its `prev` null, as `Tree::new` leaves it) with no element, or a ring from
    the sentinel through `xs` and back (`Ring`, on `RingLinked`, `Linked`'s counterpart on link
    words), the elements pairwise apart (their two words do not overlap: `LinkApart`) and arena
    addresses. `pushBack_spec`: from `ListRing m xs`, for an arena address apart from every
@@ -229,8 +229,8 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    `linkBefore_ring`, `linkUnlink_ring` and the sentinel's first touch (`listHeadPtr_ring`). What
    each leaves alone: every word but the ones it writes (`pushBack_frame`, `unlinkNode_frame`).
    Each hypothesis about the starting state is needed: `pushBack_spec_needs_listRing`,
-   `pushBack_spec_needs_apart` (pushing an element again), `unlinkNode_spec_needs_member`
-   (unlinking a stale link).
+   `pushBack_spec_needs_apart` (a node overlapping an element's words),
+   `unlinkNode_spec_needs_member` (unlinking a stale link).
 4. **`attach` and `detach`** [step 4]. They keep `Inv`, its `stores`, `tree` and `list` parts
    included, moving one block between the stores as §1 says. On the tree they act as the heap
    layer's transfer theorems say, which is where those theorems are finally used.
@@ -693,8 +693,8 @@ the read-after-write lemmas the later steps reuse.
     ++ [h])`;
   - `ListRing m xs`, the list's state: fresh (`Tree::new` leaves the sentinel's words 0, and
     `head_ptr` self-links it on the first touch) with no element, or a ring through `xs`; the
-    sentinel and the elements pairwise apart, the elements arena addresses (at least `65536`,
-    below `2^63`), so apart from both sentinels (`listHead`, `treeHead`).
+    elements pairwise apart and arena addresses (at least `65536`, below `2^63`), so apart from
+    the sentinel `listHead`.
 - Theorems, each on the memory functions of `Mem/Block.lean`, with what it leaves alone:
   - `linkBefore_ring` and `linkUnlink_ring`, the two link operations on a ring;
   - `pushBack_spec`: from `ListRing m xs`, a node apart from the others gives `ListRing m'
@@ -735,9 +735,25 @@ the cross-check (a module is added) and `lake exe memreplay`, each as `Lean/CLAU
   `tree.rs`'s `attach` and `detach`, which step 4 builds on them.
 - Not in the plan: the frames take no hypothesis (every word but the ones written reads as
   before, in any memory); which words those are under the specs' hypotheses (the last element,
-  the node's neighbours) is in their docs, through `Ring.prev_head`. The `_needs_` theorems
-  falsify the ring itself, not only the "apart" field, which a repeated or overlapping node
-  breaks trivially. A third `_needs_` theorem, for `ListRing` in `pushBack_spec`, joins the two
-  planned. `ListRing` and `Ring` are decidable, so the counterexamples are checked by `decide
+  the node's neighbours) is in their docs, through `Ring.prev_head`. A third `_needs_` theorem,
+  for `ListRing` in `pushBack_spec`, joins the two planned. `pushBack_spec_needs_apart`
+  falsifies the ring itself, not only the "apart" field: a node overlapping an element's words
+  (`65544`, whose `prev` word is `65536`'s `next`) overwrites that element's `next`. The
+  planned "pushing a member again" does not show the hypothesis needed, since a ring listing one
+  element twice is false in any memory; and an overlap does not always break the ring.
+  `ListRing` and `Ring` are decidable, so the counterexamples are checked by `decide
   +kernel`. The list lemmas of `Heap/Chains.lean` (`exists_concat_of_ne_nil`, `nodup_around`,
   `nodup_concat_iff`) are reused.
+
+**Review.** A fresh reviewer read the diff against `list.rs`, `Mem/Block.lean` and
+`CONVENTIONS.md`. It found the transcription faithful write for write, `ListRing` covering every
+state the Rust reaches (fresh, self-linked, a ring, emptied back to a self-linked sentinel) and
+the frames exact, and one hole, fixed: the first `pushBack_spec_needs_apart` pushed an element a
+second time, which falsifies a conclusion no memory meets, so it showed nothing; it now uses an
+overlapping node that breaks the ring, which the reviewer found, and this section's claim about
+it is corrected. Its nits, applied: the fresh state is the sentinel's `prev` null (`head_ptr`'s
+test), not both its words; the elements' apartness from the tree's sentinel follows from their
+bound and is no longer claimed separately; the changelog, the README and `Mem.lean` say the same
+of what else is proven; the general `rd_wr_of_ne` moved to `Mem/Rd.lean`; `Rd.lean`'s module
+doc lists `linkBefore_reads` with the lemmas; `unlinkNode_spec_needs_member` names the instance
+it falsifies (the list left unchanged).

@@ -13,7 +13,7 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 ### Added
 
 - **Lean: the list ring** (step 3a of `Lean/docs/memory-layer.md`; `Lean/Oris/Mem/Ring.lean`),
-  the first theorem about the memory layer's model. `list.rs`'s `push_back` and `unlink_node`
+  the first of the memory layer's invariant theorems. `list.rs`'s `push_back` and `unlink_node`
   keep the list a ring of two-word links whose elements are the expected list, over any memory
   with the laws: `pushBack_spec` (a node added at the end) and `unlinkNode_spec` (a node taken
   out), with `pushBack_frame` and `unlinkNode_frame` (every word but the ones written reads as

@@ -12,16 +12,16 @@ two-word counterpart of the heap layer's chains (`Heap/Chains.lean`, `Linked`).
 
 - **The relation.** `RingLinked m l`: along `l`, each link's `next` is the one after it, whose
   `prev` points back. `Ring m h xs`: the ring from the sentinel `h` through `xs` and back.
-  `ListRing m xs`, the list's state: fresh (`Tree::new` leaves the sentinel's words 0, and
-  `head_ptr` self-links it on the first touch) with no element, or a ring through `xs`; the
-  elements pairwise apart (`LinkApart`: their words do not overlap) and arena addresses, so apart
-  from the sentinel `listHead` too.
+  `ListRing m xs`, the list's state: fresh (the sentinel's `prev` null, as `Tree::new` leaves
+  it: `head_ptr`'s own test, after which it self-links the sentinel) with no element, or a ring
+  through `xs`; the elements pairwise apart (`LinkApart`: their words do not overlap) and arena
+  addresses, so apart from the sentinel `listHead` too (`ListRing.apart_head`).
 - **The link operations on a ring**: `linkBefore_ring` (a link added before the sentinel, at the
   end) and `linkUnlink_ring` (an element taken out).
 - **The headline theorems**: `pushBack_spec` and `unlinkNode_spec`, each with what it leaves
   alone (`pushBack_frame`, `unlinkNode_frame`: every word but the ones written reads as before).
 - **Each hypothesis about the starting state is needed**: `pushBack_spec_needs_listRing`,
-  `pushBack_spec_needs_apart` (pushing an element again breaks the ring) and
+  `pushBack_spec_needs_apart` (a node overlapping an element's words breaks the ring) and
   `unlinkNode_spec_needs_member` (unlinking a link that is not in the ring, whose words are
   stale, breaks it), each on a concrete memory.
 -/
@@ -63,9 +63,10 @@ instance (m : σ) (h : Addr) (xs : List Addr) : Decidable (Ring m h xs) :=
   decRingLinked m (h :: xs ++ [h])
 
 /-- **The list's state** (`Tree::small_free_list`): its elements `xs`, in order from the front.
-Fresh, as `Tree::new` leaves it (the sentinel's words 0) and with no element, or a ring through
-`xs`. The elements are pairwise apart and arena addresses (at least `65536`, below `2^63`: the
-layout of `docs/memory-layer.md` §2), so apart from both sentinels (`listHead`, `treeHead`). -/
+Fresh, as `Tree::new` leaves it (the sentinel's `prev` null, which is what `head_ptr` tests) and
+with no element, or a ring through `xs`. The elements are pairwise apart and arena addresses (at
+least `65536`, below `2^63`: the layout of `docs/memory-layer.md` §2), so apart from the
+sentinel (`ListRing.apart_head`). -/
 structure ListRing (m : σ) (xs : List Addr) : Prop where
   /-- Fresh with no element, or a ring through `xs`. -/
   ring : (xs = [] ∧ linkPrev m listHead = null) ∨ Ring m listHead xs
@@ -285,10 +286,6 @@ theorem linkUnlink_ring {m : σ} {h x : Addr} {l₁ l₂ : List Addr}
 
 /-! ## `push_back` and `unlink_node` -/
 
-/-- A word after a write elsewhere: unchanged. -/
-theorem rd_wr_ne' {m : σ} {a b : Addr} {w : Word} (h : b ≠ a) : rd (wr m a w) b = rd m b :=
-  LawfulWordMem.rd_wr_ne m a b w h
-
 /-- **`IntrusiveList::head_ptr` turns a list's state into a ring**: on the first touch (the
 sentinel's `prev` null, and so no element) it links the sentinel to itself; otherwise it changes
 nothing, the sentinel's `prev` being the ring's last link, which is not null. -/
@@ -350,10 +347,10 @@ theorem pushBack_frame (m : σ) (node a : Addr) (h1 : a ≠ listHead) (h2 : a �
     rd (pushBack m node) a = rd m a := by
   unfold pushBack linkBefore
   simp only [linkNextAddr]
-  rw [rd_wr_ne' h5, rd_wr_ne' h1, rd_wr_ne' h4, rd_wr_ne' h3]
+  rw [rd_wr_of_ne h5, rd_wr_of_ne h1, rd_wr_of_ne h4, rd_wr_of_ne h3]
   unfold listHeadPtr
   split
-  · simp only [linkNextAddr]; rw [rd_wr_ne' h2, rd_wr_ne' h1]
+  · simp only [linkNextAddr]; rw [rd_wr_of_ne h2, rd_wr_of_ne h1]
   · rfl
 
 /-- **Theorem 3, `unlink_node`.** `list.rs`'s `unlink_node(node)` takes `node` out of the list:
@@ -379,7 +376,7 @@ theorem unlinkNode_frame (m : σ) (node a : Addr) (h1 : a ≠ linkNext m node)
     (h2 : a ≠ linkPrev m node + 8) : rd (unlinkNode m node) a = rd m a := by
   unfold unlinkNode linkUnlink
   simp only [linkNextAddr]
-  rw [rd_wr_ne' h2, rd_wr_ne' h1]
+  rw [rd_wr_of_ne h2, rd_wr_of_ne h1]
 
 /-! ## Each hypothesis is needed -/
 
@@ -393,18 +390,28 @@ theorem pushBack_spec_needs_listRing :
     ¬ ListRing cexGarbageHead [] ∧ ¬ ListRing (pushBack cexGarbageHead 65536) [65536] := by
   decide +kernel
 
-/-- `pushBack_spec_needs_apart`'s and `unlinkNode_spec_needs_member`'s memory: a list holding
-`65536`, pushed onto a fresh list. -/
-private def cexOne : Mem := pushBack (WordMem.empty : Mem) 65536
+/-- `pushBack_spec_needs_apart`'s memory: a list holding `65536`, `65600` and `65700`, pushed
+in that order onto a fresh list. -/
+private def cexThree : Mem :=
+  pushBack (pushBack (pushBack (WordMem.empty : Mem) 65536) 65600) 65700
 
-/-- **`pushBack_spec` needs the node apart from the elements**: pushing `65536` again onto the
-list holding it breaks the ring (its `prev` becomes itself). -/
+/-- **`pushBack_spec` needs the node apart from the elements**: pushing `65544`, whose `prev`
+word is `65536`'s `next` word, onto the list holding `65536`, `65600` and `65700` writes the
+last element, `65700`, over `65536`'s `next` (which held `65600`), and the result is not a ring.
+(A ring listing one element twice is false in any memory, so a node pushed twice would not show
+the hypothesis needed; and an overlapping node does not always break the ring: pushing `65536`
+onto the list holding `65544` alone gives one.) -/
 theorem pushBack_spec_needs_apart :
-    ListRing cexOne [65536] ∧ ¬ Ring (pushBack cexOne 65536) listHead [65536, 65536] := by
+    ListRing cexThree [65536, 65600, 65700] ∧
+      ¬ Ring (pushBack cexThree 65544) listHead [65536, 65600, 65700, 65544] := by
   decide +kernel
 
-/-- **`unlinkNode_spec` needs the node in the list**: unlinking `65600`, which is not in the list
-and whose words are 0, writes the sentinel's `prev` word (`0 + 8`), and the list is no longer a
+/-- `unlinkNode_spec_needs_member`'s memory: a list holding `65536`, pushed onto a fresh list. -/
+private def cexOne : Mem := pushBack (WordMem.empty : Mem) 65536
+
+/-- **`unlinkNode_spec` needs the node in the list**: taking out a node that is not in it should
+leave the list as it was, but unlinking `65600`, which is not in the list and whose words are 0,
+writes the sentinel's `prev` word (`0 + 8`), and the list through `[65536]` is no longer a
 ring. -/
 theorem unlinkNode_spec_needs_member :
     ListRing cexOne [65536] ∧ ¬ ListRing (unlinkNode cexOne 65600) [65536] := by
