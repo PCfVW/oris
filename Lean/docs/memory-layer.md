@@ -1,8 +1,8 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
-decisions. Steps 1, 2a and 2b done (2a 2026-12-22, 2b 2026-12-29; §9 and §10, as built). Next:
-step 3.*
+decisions. Steps 1, 2a and 2b done (2a 2026-12-22, 2b 2026-12-29; §9 and §10, as built). Step 3a
+planned (§11).*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -329,7 +329,8 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 1 ✅ | Theorem 1, in `Arith.lean`; the address bound (§6, question 5) (2026-12-22) | `Arith.lean`'s "not modelled yet" list loses the tree path's items |
 | 2a ✅ | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) (2026-12-22) | `lake build --wfail` and the audit pass |
 | 2b ✅ | The cross-check (§6, question 2), in CI (2026-12-29) | Every trace of the corpus replays to its record's tree lines |
-| 3 | `Inv`'s layout parts; theorems 2 and 3 | — |
+| 3a | Theorem 3, the list ring; the read-after-write lemmas (§11) | — |
+| 3b | `Inv`'s layout parts; theorem 2 | — |
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
 | 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
@@ -648,3 +649,60 @@ module doc); the CI job rebuilds `Oris` rather than sharing the proofs job's bui
 
 **Not in this change.** Any proof (steps 3 to 7); a model of the bucket path (its own tier); the
 `a=` totals; comparing payload data; the recorded PWEAK run (decision 7).
+
+## 11. Step 3a: plan and as built
+
+*Planned 2026-12-31. The plan as agreed; "As built" will follow at the end of the section.*
+
+**Goal.** Theorem 3 of §4: `list.rs`'s `ListLink::link_before` and `ListLink::unlink`, under
+`IntrusiveList::push_back` and `unlink_node`, keep a ring of two-word links whose elements are
+the expected list. It is the first theorem about the model of step 2a, so this step also builds
+the read-after-write lemmas the later steps reuse.
+
+**Decisions** (2026-12-31):
+- **Step 3 is two pull requests**: 3a, this one, the list; 3b, `Inv`'s layout parts and theorem
+  2 (§5).
+- **An arena's blocks will be a ghost list of header addresses** (3b), from the front fence to
+  the end fence. Each block primitive is then a list edit: a block cut in two, a boundary moved,
+  two blocks joined. The Rust keeps no such list (`CONVENTIONS.md` § *Proof devices*).
+- **One proof module per theorem**: `Oris/Mem/Ring.lean` here, `Oris/Mem/Tiled.lean` at 3b, both
+  on a shared `Oris/Mem/Rd.lean`.
+
+**Design.**
+- `Oris/Mem/Rd.lean`, over any memory with the laws (`LawfulWordMem`): a read after a write as
+  an `if`, the reads of a link's words after a write, and `toAddr (ofAddr a) = a` below `2^64`.
+- `Oris/Mem/Ring.lean`:
+  - two links are apart when their words do not overlap (`LinkApart`: 16 bytes apart);
+  - `RingLinked m l`: along `l`, each link's `next` is the one after it, whose `prev` points
+    back, as `Heap/Chains.lean`'s `Linked` on the heap layer's nodes;
+  - `Ring m h xs`: the ring from the sentinel `h` through `xs` and back, `RingLinked m (h :: xs
+    ++ [h])`;
+  - `ListRing m xs`, the list's state: fresh (`Tree::new` leaves the sentinel's words 0, and
+    `head_ptr` self-links it on the first touch) with no element, or a ring through `xs`; the
+    sentinel and the elements pairwise apart, the elements arena addresses (at least `65536`,
+    below `2^63`), so apart from both sentinels (`listHead`, `treeHead`).
+- Theorems, each on the memory functions of `Mem/Block.lean`, with what it leaves alone:
+  - `linkBefore_ring` and `linkUnlink_ring`, the two link operations on a ring;
+  - `pushBack_spec`: from `ListRing m xs`, a node apart from the others gives `ListRing m'
+    (xs ++ [node])`; `unlinkNode_spec`: from `ListRing m (l₁ ++ node :: l₂)`, `ListRing m'
+    (l₁ ++ l₂)`. Every word but those written reads as before;
+  - `_needs_` theorems on concrete memories: `pushBack_spec` needs the node outside the ring and
+    apart from the others; `unlinkNode_spec` needs the node in the ring.
+
+**Risks, measured first.** The cost of reading after writes: each write needs address
+disequalities, to be discharged by `omega` on `Nat` addresses. The read-backs of `link_before`'s
+four writes are proven first, and the build time recorded here.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 3a` (this section; §5's row 3 split).
+2. `lean: read-after-write lemmas (Mem/Rd.lean)`, with the risk measurement.
+3. `lean: the list ring, theorem 3 (Mem/Ring.lean)`.
+4. `docs: memory layer step 3a` (`CONVENTIONS.md` § *Finishing a step*).
+5. `lean: step 3a consistency pass` (a fresh reviewer, given `list.rs` and `Mem/Block.lean`).
+6. The pull request's number here.
+
+**Verification.** `lake build --wfail`, `lake exe audit`, `lake env leanchecker --fresh Oris`,
+the cross-check (a module is added) and `lake exe memreplay`, each as `Lean/CLAUDE.md` says.
+
+**Not in this change.** Theorem 2 and the layout (3b); `Inv`'s store, tree and list parts and
+`attach`/`detach` (step 4); any change to the model or to the Rust.
