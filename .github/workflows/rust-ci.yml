@@ -30,8 +30,13 @@ jobs:
       fail-fast: false
       matrix:
         # The OS-page layer is platform-specific (VirtualAlloc vs mmap), so all
-        # three OSes are first-class. macOS runs on a free GitHub-hosted runner.
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # three OSes are first-class.
+        # macOS only on a manual run (workflow_dispatch): GitHub's macOS runners were too
+        # scarce for pull requests (scripts/macos/README.md), so macOS is checked on the
+        # maintainer's Mac by scripts/macos/check.sh, recorded as a "macOS (local)" status.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '["ubuntu-24.04", "windows-latest", "macos-latest"]'
+          || '["ubuntu-24.04", "windows-latest"]') }}
         toolchain: ["1.85", "stable"] # 1.85 == MSRV (edition 2024 + strict provenance)
     steps:
       - uses: actions/checkout@v7

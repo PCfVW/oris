@@ -162,7 +162,8 @@ the ports make where HPHA is wrong but defined (`Cpp/oracle/errata/`, one patch 
 erratum), the reference files never touched
 ([`Cpp/oracle/README.md`](../Cpp/oracle/README.md)). On every pull request and push to
 `main`, [`trace-ci.yml`](../.github/workflows/trace-ci.yml) replays the corpus with both
-ports on Linux, Windows and macOS, and with HPHA on Windows, and requires every record to
+ports on Linux and Windows, and with HPHA on Windows (macOS: on a manual run, and locally by
+[`scripts/macos/check.sh`](../scripts/macos/README.md)), and requires every record to
 match byte for byte — and every rejected trace to be refused, with the same message, by all
 three. So the ports are held to the specification, not merely to each other.
 
