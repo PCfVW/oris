@@ -666,7 +666,8 @@ module doc); the CI job rebuilds `Oris` rather than sharing the proofs job's bui
 
 ## 11. Step 3a: plan and as built
 
-*Planned and built 2026-12-31. The plan as agreed, then "As built" at the end of the section.*
+*Planned and built 2026-12-31, in PR #47. The plan as agreed, then "As built" at the end of the
+section.*
 
 **Goal.** Theorem 3 of §4: `list.rs`'s `ListLink::link_before` and `ListLink::unlink`, under
 `IntrusiveList::push_back` and `unlink_node`, keep a ring of two-word links whose elements are
