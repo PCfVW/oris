@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
 import Oris.Mem.Rd
 import Oris.RB.Heap.Chains
+import Oris.Mem.Tree
 
 /-!
 # The tiling of an arena
@@ -30,11 +31,16 @@ files that follow.
 - **Theorem 2, first part**: `link_after` adds a block (`linkAfter_tiled`), `unlink` removes
   one (`unlink_tiled`, its predecessor grown: `unlink_pred`), and `set_used` and `set_unused`
   keep the list (`setUsed_tiled`, `setUnused_tiled`).
+- **Theorem 2, the tree's primitives**: `split_block` cuts a block (`splitBlock_tiled`) and
+  `shift_block` moves one up (`shiftBlock_tiled`), with what they leave in the blocks they
+  touch (`splitBlock_reads`, `shiftBlock_reads`); the model's functions, and the event wrappers
+  `split`, `shift` and `merge`, run to those memories (`splitBlock_run` and the others).
 -/
 
 namespace Oris.Mem
 
 open Oris.RB.Heap (Addr null exists_concat_of_ne_nil)
+open Oris.Arith (Usize BLOCK_HEADER)
 
 variable {σ : Type} [WordMem σ]
 
@@ -306,6 +312,20 @@ theorem exists_head_cons (r : List Addr) (e : Addr) : ∃ q B, r ++ [e] = q :: B
   cases r with
   | nil => exact ⟨e, [], rfl⟩
   | cons a r => exact ⟨a, r ++ [e], rfl⟩
+
+/-- A real block's `next`, a header of the arena, lies inside it. -/
+theorem Tiled.next_bound {σ : Type} [WordMem σ] {m : σ} {base len x : Addr} {xs : List Addr}
+    (h : Tiled m base len xs) (hx : x ∈ xs) : next m x + 16 ≤ base + len := by
+  obtain ⟨l, r, rfl⟩ := List.append_of_mem hx
+  obtain ⟨A, p, hA⟩ := exists_concat_of_ne_nil (List.cons_ne_nil base l)
+  obtain ⟨q, B, hB⟩ := exists_head_cons r (endFence base len)
+  have hc := chain_around (t := x) hA hB
+  have hch := h.chain
+  have hbd := h.bounds
+  rw [hc] at hch hbd
+  obtain ⟨-, -, hch3⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A p _).1 hch).2
+  rw [(hdrLinked_cons_cons.1 hch3).1]
+  exact (hbd q (by simp)).2
 
 /-! ## The list is determined by the memory -/
 
@@ -697,6 +717,193 @@ theorem linkAfter_tiled {m : σ} {base len nw link : Addr} {l r A : List Addr}
         rw [(k8 x hxa (by dsimp only [Addr] at *; omega)
           (by dsimp only [Addr] at *; omega)).1]; exact hxr
 
+/-! ## Theorem 2: `split_block` and `shift_block`
+
+Each is `link_after` and `set_unused`, `shift_block` after an `unlink`, so the theorems above
+compose. -/
+
+/-- `split_block`'s offset `size + size_of::<BlockHeader>()` does not wrap, for a size 16
+bytes below `2^64` or more. -/
+theorem toNat_add_header {n : Usize} (h : n.toNat + 16 < 2^64) :
+    (n + BLOCK_HEADER).toNat = n.toNat + 16 := by
+  rw [BitVec.toNat_add]; exact Nat.mod_eq_of_lt h
+
+/-- **`split_block(b, n)` cuts a block of a tiled arena in two**: `b` keeps `n` bytes, and a
+block at `b + 16 + n` (the Rust's `split_point`) takes the rest, after `b` in the list. For `n`
+a multiple of 16, at least 48 bytes, and 56 bytes or more below `b`'s size: `split_block`'s
+contract (`SPLIT_REMAINDER_MIN`), which every call site establishes, with a normalized size or
+a padding block's `alignment_offs - 16`, both at least 48. -/
+theorem splitBlock_tiled {m : σ} {base len b : Addr} {l r : List Addr} {n : Usize}
+    (h : Tiled m base len (l ++ b :: r)) (h16 : n.toNat % 16 = 0) (h48 : 48 ≤ n.toNat)
+    (hsz : n.toNat + 56 ≤ (size m b).toNat) :
+    Tiled (setUnused (linkAfter m (b + (n + BLOCK_HEADER).toNat) b) (b + (n + BLOCK_HEADER).toNat))
+      base len (l ++ b :: (b + 16 + n.toNat) :: r) := by
+  have hbm : b ∈ base :: (l ++ b :: r) ++ [endFence base len] := by simp
+  have hba := h.aligned b hbm
+  have hbr := h.real b (by simp)
+  have hbd := h.bounds b hbm
+  have hext := h.extent
+  have hnw : b + (n + BLOCK_HEADER).toNat = b + 16 + n.toNat := by
+    rw [toNat_add_header (by have := (size m b).isLt; dsimp only [Addr] at *; omega)]
+    dsimp only [Addr]; omega
+  rw [hnw]
+  have h' : Tiled m base len ((l ++ [b]) ++ r) := by simpa using h
+  have hl := linkAfter_tiled (nw := b + 16 + n.toNat) (link := b) h' (A := base :: l) (by simp)
+    (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+    (.inr (by dsimp only [Addr] at *; omega))
+    (by rw [next_eq]; dsimp only [Addr] at *; omega)
+  have hu := setUnused_tiled hl (x := b + 16 + n.toNat) (by simp)
+  simpa using hu
+
+/-- **What `split_block` leaves in the two blocks**: `b` holds `n` bytes and keeps its flag,
+the new block holds the rest and is unused. -/
+theorem splitBlock_reads {m : σ} {base len b : Addr} {l r : List Addr} {n : Usize}
+    (h : Tiled m base len (l ++ b :: r)) (h16 : n.toNat % 16 = 0) (h48 : 48 ≤ n.toNat)
+    (hsz : n.toNat + 56 ≤ (size m b).toNat) :
+    let m' := setUnused (linkAfter m (b + (n + BLOCK_HEADER).toNat) b)
+      (b + (n + BLOCK_HEADER).toNat)
+    (size m' b).toNat = n.toNat ∧ used m' b = used m b ∧
+    (size m' (b + 16 + n.toNat)).toNat = (size m b).toNat - n.toNat - 16 ∧
+    used m' (b + 16 + n.toNat) = false := by
+  intro m'
+  have hbm : b ∈ base :: (l ++ b :: r) ++ [endFence base len] := by simp
+  have hba := h.aligned b hbm
+  have hbr := h.real b (by simp)
+  have hbd := h.bounds b hbm
+  have hext := h.extent
+  have hnw : b + (n + BLOCK_HEADER).toNat = b + 16 + n.toNat := by
+    rw [toNat_add_header (by have := (size m b).isLt; dsimp only [Addr] at *; omega)]
+    dsimp only [Addr]; omega
+  have hnb := h.next_bound (x := b) (by simp)
+  rw [next_eq] at hnb
+  simp only [m', hnw]
+  obtain ⟨-, r2, -, r4, -, r6, -, -, -⟩ := linkAfter_reads m (b + 16 + n.toNat) b
+    (by dsimp only [Addr] at *; omega) (by rw [next_eq]; dsimp only [Addr] at *; omega)
+    (by dsimp only [Addr] at *; omega) (by rw [next_eq]; dsimp only [Addr] at *; omega)
+    (by rw [next_eq]; dsimp only [Addr] at *; omega)
+  rw [next_eq, next_eq] at r2
+  rw [next_eq] at r4
+  rw [size_setUnused, size_setUnused, used_setUnused_ne (by dsimp only [Addr] at *; omega),
+    used_setUnused_self, r6]
+  refine ⟨by dsimp only [Addr] at *; omega, rfl, by dsimp only [Addr] at *; omega, rfl⟩
+
+/-- **`shift_block(b, offs)` moves a block's header up in a tiled arena**: its first `offs`
+bytes join the block before it (a real block or the front fence), and the list has `b + offs`
+in `b`'s place. For `offs` a multiple of 16 that leaves the moved block 48 bytes (both call
+sites' conditions). `offs = 0` is allowed: the Rust's `debug_assert!(offs > 0)` is not
+needed, a shift by 0 links the block back in place. -/
+theorem shiftBlock_tiled {m : σ} {base len b : Addr} {l r : List Addr} {offs : Usize}
+    (h : Tiled m base len (l ++ b :: r)) (h16 : offs.toNat % 16 = 0)
+    (ho : offs.toNat + 48 ≤ (size m b).toNat) :
+    Tiled (setUnused (linkAfter (unlink m b) (b + offs.toNat) (prev m b)) (b + offs.toNat))
+      base len (l ++ (b + offs.toNat) :: r) := by
+  obtain ⟨A, p, hA⟩ := exists_concat_of_ne_nil (List.cons_ne_nil base l)
+  obtain ⟨q, B, hB⟩ := exists_head_cons r (endFence base len)
+  have hc := chain_around (t := b) hA hB
+  have hch := h.chain
+  have hal := h.aligned
+  rw [hc] at hch hal
+  obtain ⟨npb, pbp, -⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A p _).1 hch).2
+  have hpa := hal p (by simp)
+  have hba := hal b (by simp)
+  have hbr := (h.real b (by simp)).2
+  have e1 := npb
+  rw [next_eq] at e1
+  obtain ⟨sp, -⟩ := unlink_pred h hA
+  have hn1 : next (unlink m b) p = b + 16 + (size m b).toNat := by
+    rw [next_eq, sp]; dsimp only [Addr] at *; omega
+  have hreal : p = base ∨ p + 64 ≤ b + offs.toNat := by
+    have hp : p ∈ base :: l := by rw [hA]; simp
+    rcases List.mem_cons.1 hp with hp | hp
+    · exact .inl hp
+    · have := (h.real p (List.mem_append_left _ hp)).1
+      exact .inr (by dsimp only [Addr] at *; omega)
+  rw [pbp]
+  have hl := linkAfter_tiled (nw := b + offs.toNat) (link := p) (unlink_tiled h) hA
+    (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega) hreal
+    (by rw [hn1]; dsimp only [Addr] at *; omega)
+  exact setUnused_tiled hl (x := b + offs.toNat) (by simp)
+
+/-- **What `shift_block` leaves in the two blocks**: the block before (`prev m b`) grows by
+`offs` and keeps its flag, the moved block loses `offs` bytes and is unused. -/
+theorem shiftBlock_reads {m : σ} {base len b : Addr} {l r : List Addr} {offs : Usize}
+    (h : Tiled m base len (l ++ b :: r)) (h16 : offs.toNat % 16 = 0)
+    (ho : offs.toNat + 48 ≤ (size m b).toNat) :
+    let m' := setUnused (linkAfter (unlink m b) (b + offs.toNat) (prev m b)) (b + offs.toNat)
+    (size m' (prev m b)).toNat = (size m (prev m b)).toNat + offs.toNat ∧
+    used m' (prev m b) = used m (prev m b) ∧
+    (size m' (b + offs.toNat)).toNat = (size m b).toNat - offs.toNat ∧
+    used m' (b + offs.toNat) = false := by
+  intro m'
+  obtain ⟨A, p, hA⟩ := exists_concat_of_ne_nil (List.cons_ne_nil base l)
+  obtain ⟨q, B, hB⟩ := exists_head_cons r (endFence base len)
+  have hc := chain_around (t := b) hA hB
+  have hch := h.chain
+  have hal := h.aligned
+  have hbd := h.bounds
+  rw [hc] at hch hal hbd
+  obtain ⟨npb, pbp, -⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A p _).1 hch).2
+  have hpa := hal p (by simp)
+  have hba := hal b (by simp)
+  have hbb := hbd b (by simp)
+  have hbr := (h.real b (by simp)).2
+  have hext := h.extent
+  have hnb := h.next_bound (x := b) (by simp)
+  rw [next_eq] at hnb
+  have e1 := npb
+  rw [next_eq] at e1
+  obtain ⟨sp, up⟩ := unlink_pred h hA
+  have hn1 : next (unlink m b) p = b + 16 + (size m b).toNat := by
+    rw [next_eq, sp]; dsimp only [Addr] at *; omega
+  simp only [m', pbp]
+  obtain ⟨-, r2, -, r4, -, r6, -, -, -⟩ := linkAfter_reads (unlink m b) (b + offs.toNat) p
+    (by dsimp only [Addr] at *; omega) (by rw [hn1]; dsimp only [Addr] at *; omega)
+    (by dsimp only [Addr] at *; omega) (by rw [hn1]; dsimp only [Addr] at *; omega)
+    (by rw [hn1]; dsimp only [Addr] at *; omega)
+  rw [hn1, next_eq] at r2
+  rw [next_eq] at r4
+  rw [size_setUnused, size_setUnused, used_setUnused_ne (by dsimp only [Addr] at *; omega),
+    used_setUnused_self, r6, up]
+  refine ⟨by dsimp only [Addr] at *; omega, rfl, by dsimp only [Addr] at *; omega, rfl⟩
+
 end Theorem2
+
+/-! ## The model's functions
+
+`Mem/Tree.lean`'s `splitBlock`, `shiftBlock` and their event wrappers `split`, `shift` and
+`merge` always run, and change only the memory and, for the wrappers, the log by their one
+event. With the memory theorems above, each keeps the arena tiled. -/
+
+/-- **`splitBlock` runs**, changing only the memory, to the memory of `splitBlock_tiled`. -/
+theorem splitBlock_run (s : State σ) (bl : Addr) (sz : Usize) :
+    splitBlock bl sz s = some ((), { s with
+      m := setUnused (linkAfter s.m (bl + (sz + BLOCK_HEADER).toNat) bl)
+        (bl + (sz + BLOCK_HEADER).toNat) }) := rfl
+
+/-- **`shiftBlock` runs** and returns the moved header, changing only the memory, to the memory
+of `shiftBlock_tiled`. -/
+theorem shiftBlock_run (s : State σ) (bl : Addr) (offs : Usize) :
+    shiftBlock bl offs s = some (bl + offs.toNat, { s with
+      m := setUnused (linkAfter (unlink s.m bl) (bl + offs.toNat) (prev s.m bl))
+        (bl + offs.toNat) }) := rfl
+
+/-- **`merge` runs**, logging its event and changing the memory as `unlink` does
+(`unlink_tiled`). -/
+theorem merge_run (s : State σ) (bl : Addr) :
+    merge bl s = some ((), { s with m := unlink s.m bl, log := s.log ++ [.merge bl] }) := rfl
+
+/-- **`split` runs**, logging its event, then as `splitBlock`. -/
+theorem split_run (s : State σ) (bl : Addr) (sz : Usize) :
+    split bl sz s = some ((), { s with
+      m := setUnused (linkAfter s.m (bl + (sz + BLOCK_HEADER).toNat) bl)
+        (bl + (sz + BLOCK_HEADER).toNat),
+      log := s.log ++ [.split bl sz] }) := rfl
+
+/-- **`shift` runs**, logging its event (the header before the move), then as `shiftBlock`. -/
+theorem shift_run (s : State σ) (bl : Addr) (offs : Usize) :
+    shift bl offs s = some (bl + offs.toNat, { s with
+      m := setUnused (linkAfter (unlink s.m bl) (bl + offs.toNat) (prev s.m bl))
+        (bl + offs.toNat),
+      log := s.log ++ [.shift bl offs] }) := rfl
 
 end Oris.Mem
