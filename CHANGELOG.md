@@ -12,6 +12,14 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the list ring** (step 3a of `Lean/docs/memory-layer.md`; `Lean/Oris/Mem/Ring.lean`),
+  the first of the memory layer's invariant theorems. `list.rs`'s `push_back` and `unlink_node`
+  keep the list a ring of two-word links whose elements are the expected list, over any memory
+  with the laws: `pushBack_spec` (a node added at the end) and `unlinkNode_spec` (a node taken
+  out), with `pushBack_frame` and `unlinkNode_frame` (every word but the ones written reads as
+  before) and the `_needs_` theorems `pushBack_spec_needs_listRing`, `pushBack_spec_needs_apart`
+  and `unlinkNode_spec_needs_member`. `Lean/Oris/Mem/Rd.lean` holds the read-after-write lemmas
+  the later steps reuse.
 - **Lean: the trace corpus replayed through the memory layer's model** (step 2b of
   `Lean/docs/memory-layer.md`). `lake exe memreplay` (`Lean/Tools/MemReplay.lean`) replays every
   record of `examples/traces/`, which the HPHA oracle wrote, through `orisnik.rs`'s routing
