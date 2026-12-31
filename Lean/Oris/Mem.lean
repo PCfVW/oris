@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
 import Oris.Mem.Block
+import Oris.Mem.Rd
+import Oris.Mem.Ring
 import Oris.Mem.View
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
@@ -12,10 +14,10 @@ import Oris.Mem.Route
 The model of `Lean/docs/memory-layer.md`, written at step 2a (§5, §9) and cross-checked at step
 2b (§10): an executable transcription of `tree.rs` and the `block.rs` and `list.rs` code it
 calls, over one memory of 64-bit words that holds block headers, list links, tree nodes and
-payloads alike (§2, decision 2), with `orisnik.rs`'s routing in front of it. Nothing is proven
-about the model yet beyond the runs below (the two memories' laws are proven); the replay of the
-trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines; steps 3 to 7 prove
-its invariant and theorems.
+payloads alike (§2, decision 2), with `orisnik.rs`'s routing in front of it. The replay of the
+trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines. Proven so far: the
+two memories' laws, the runs below, and theorem 3, the list ring (step 3a, §11); steps 3b to 7
+prove the rest of the invariant and theorems.
 
 - `Mem/Block.lean`: the memory, generic over its representation (`WordMem`, its laws
   `LawfulWordMem`, the function memory `Mem`); `block.rs`'s header accessors and `list.rs`'s
@@ -32,6 +34,10 @@ its invariant and theorems.
 - `Mem/HashMem.lean`: a memory over `Std.HashMap`, its laws proven, which the replay runs on.
 - `Mem/Route.lean`: `orisnik.rs`'s public functions in the default build, the bucket path an
   input (`Buckets`).
+- `Mem/Rd.lean`: reading after writes, over any memory with the laws: the `simp` lemmas every
+  proof about the model starts from.
+- `Mem/Ring.lean`: theorem 3, `push_back` and `unlink_node` keep the list a ring
+  (`pushBack_spec`, `unlinkNode_spec`), with their frames and `_needs_` theorems.
 
-What remains: steps 3 to 7 prove the invariant (§3) and theorems 2 to 9 (§4).
+What remains: steps 3b to 7 prove the rest of the invariant (§3) and theorems 2 and 4 to 9 (§4).
 -/

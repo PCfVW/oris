@@ -1,8 +1,8 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
-decisions. Steps 1, 2a and 2b done (2a 2026-12-22, 2b 2026-12-29; §9 and §10, as built). Step 3a
-planned (§11).*
+decisions. Steps 1, 2a, 2b and 3a done (2a 2026-12-22, 2b 2026-12-29, 3a 2026-12-31; §9 to §11, as
+built). Next: step 3b.*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -135,7 +135,8 @@ cross-port invariant freezes it. As for the heap layer, the proofs are about the
 
 ## 3. The invariant
 
-The relation says when a memory *is* a valid `Tree` state. A sketch, to be fixed at step 3:
+The relation says when a memory *is* a valid `Tree` state. A sketch, to be fixed at steps 3b and 4
+(the list's part is `Mem/Ring.lean`'s `ListRing`, step 3a):
 
 ```lean
 -- Sketch, not compiled.
@@ -210,13 +211,26 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
 
    `align_up` is `alignUp`, `round_up` on the address. A pointer offset (`byte_add`) is an
    addition on the address, shown not to overflow.
-2. **The block primitives** [step 3]. `split_block`, `shift_block`, `BlockHeader::unlink`
+2. **The block primitives** [step 3b]. `split_block`, `shift_block`, `BlockHeader::unlink`
    (`merge`), `link_after` and `add_block` keep each arena tiled. Each one turns the arena's block
    list into the expected one: a block cut in two, a boundary moved, two blocks joined, a fresh
    arena of one free block.
-3. **The list** [step 3]. `list.rs`'s `ListLink::link_before` and `ListLink::unlink`, under
+3. ✅ **The list** [step 3a]. `list.rs`'s `ListLink::link_before` and `ListLink::unlink`, under
    `push_back` and `unlink_node`, keep a ring of links whose elements are the expected list. It is
    the two-word counterpart of the heap layer's chains (the heap layer's step 4b).
+
+   As built (`Mem/Ring.lean`, over any memory with the laws): `ListRing m xs`, the list's state,
+   is the sentinel fresh (its words 0, as `Tree::new` leaves them) with no element, or a ring from
+   the sentinel through `xs` and back (`Ring`, on `RingLinked`, `Linked`'s counterpart on link
+   words), the elements pairwise apart (their two words do not overlap: `LinkApart`) and arena
+   addresses. `pushBack_spec`: from `ListRing m xs`, for an arena address apart from every
+   element, `ListRing (pushBack m node) (xs ++ [node])`. `unlinkNode_spec`: from `ListRing m
+   (l₁ ++ node :: l₂)`, `ListRing (unlinkNode m node) (l₁ ++ l₂)`. Beneath them,
+   `linkBefore_ring`, `linkUnlink_ring` and the sentinel's first touch (`listHeadPtr_ring`). What
+   each leaves alone: every word but the ones it writes (`pushBack_frame`, `unlinkNode_frame`).
+   Each hypothesis about the starting state is needed: `pushBack_spec_needs_listRing`,
+   `pushBack_spec_needs_apart` (pushing an element again), `unlinkNode_spec_needs_member`
+   (unlinking a stale link).
 4. **`attach` and `detach`** [step 4]. They keep `Inv`, its `stores`, `tree` and `list` parts
    included, moving one block between the stores as §1 says. On the tree they act as the heap
    layer's transfer theorems say, which is where those theorems are finally used.
@@ -329,7 +343,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 1 ✅ | Theorem 1, in `Arith.lean`; the address bound (§6, question 5) (2026-12-22) | `Arith.lean`'s "not modelled yet" list loses the tree path's items |
 | 2a ✅ | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) (2026-12-22) | `lake build --wfail` and the audit pass |
 | 2b ✅ | The cross-check (§6, question 2), in CI (2026-12-29) | Every trace of the corpus replays to its record's tree lines |
-| 3a | Theorem 3, the list ring; the read-after-write lemmas (§11) | — |
+| 3a ✅ | Theorem 3, the list ring; the read-after-write lemmas (§11) (2026-12-31) | — |
 | 3b | `Inv`'s layout parts; theorem 2 | — |
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
@@ -652,7 +666,7 @@ module doc); the CI job rebuilds `Oris` rather than sharing the proofs job's bui
 
 ## 11. Step 3a: plan and as built
 
-*Planned 2026-12-31. The plan as agreed; "As built" will follow at the end of the section.*
+*Planned and built 2026-12-31. The plan as agreed, then "As built" at the end of the section.*
 
 **Goal.** Theorem 3 of §4: `list.rs`'s `ListLink::link_before` and `ListLink::unlink`, under
 `IntrusiveList::push_back` and `unlink_node`, keep a ring of two-word links whose elements are
@@ -711,3 +725,19 @@ the cross-check (a module is added) and `lake exe memreplay`, each as `Lean/CLAU
 
 **Not in this change.** Theorem 2 and the layout (3b); `Inv`'s store, tree and list parts and
 `attach`/`detach` (step 4); any change to the model or to the Rust.
+
+**As built.**
+- `Mem/Rd.lean`: `rd_wr`, `toAddr_ofAddr`, and a link's two words after a write as `simp` lemmas
+  (`linkPrev_wr_self`, `linkPrev_wr_ne`, `linkNext_wr_self`, `linkNext_wr_ne`), with
+  `linkBefore_reads`, the measurement.
+- `Mem/Ring.lean`: as §4, theorem 3, says. The theorems are stated on the memory functions of
+  `Mem/Block.lean` (`linkBefore`, `linkUnlink`, `listHeadPtr`, `pushBack`, `unlinkNode`), not on
+  `tree.rs`'s `attach` and `detach`, which step 4 builds on them.
+- Not in the plan: the frames take no hypothesis (every word but the ones written reads as
+  before, in any memory); which words those are under the specs' hypotheses (the last element,
+  the node's neighbours) is in their docs, through `Ring.prev_head`. The `_needs_` theorems
+  falsify the ring itself, not only the "apart" field, which a repeated or overlapping node
+  breaks trivially. A third `_needs_` theorem, for `ListRing` in `pushBack_spec`, joins the two
+  planned. `ListRing` and `Ring` are decidable, so the counterexamples are checked by `decide
+  +kernel`. The list lemmas of `Heap/Chains.lean` (`exists_concat_of_ne_nil`, `nodup_around`,
+  `nodup_concat_iff`) are reused.
