@@ -154,9 +154,9 @@ settles it. The current ones (update this table with the module docs):
 | `Fixup.lean` | `paint`, `setBlack`, `setRed` leave `nil` alone where the Rust's `make_black` writes the sentinel's colour bit | harmless: reachable only when an erase empties the tree, black over black |
 | `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); `insertDescent_refines` and `successorDescent_refines` (the descents); `insertCounted_refines` and `eraseCounted_refines` (`insert_counted`, and `erase_counted`'s `Node` branch); `eraseCounted_link` and `eraseCounted_promote` (the `Link` and `Promote` branches, which run no loop: any fuel); `insertCounted_spec` and `eraseCounted_spec` (from an ordered, valid tree, with the same bounds); the searches' loops (`lowerBound`, `upperBound`, `predOrSucc`), not yet: the memory layer's step 5 |
 | `Heap/Model.lean` | `eraseFixupHpha` reads the root before testing `cur`'s colour, where HPHA's `&&` short-circuits | harmless: a read |
-| `Mem/Block.lean` | addresses are `Nat`, and `ofAddr` keeps a pointer's low 64 bits | equal to the Rust's wherever no sum wraps: `Arith.lean`'s theorems, from the address bound; composed into the model at step 3b |
-| `Mem/Block.lean` | `set_next`'s subtraction truncates at 0 | the Rust's `debug_assert!` rules the case out; step 3b's tiling shows it unreachable |
-| `Mem/Block.lean` | `headerOf`'s subtraction truncates at 0 | the Rust's contract (a live payload) rules the case out; step 3b's invariant shows it unreachable |
+| `Mem/Block.lean` | addresses are `Nat`, and `ofAddr` keeps a pointer's low 64 bits | equal to the Rust's wherever no sum wraps: `Arith.lean`'s theorems, from the address bound; for the block primitives on a tiled arena, below `2^63`, at step 3b-i (`Mem/Tiled.lean`); `add_block`'s at step 3b-ii |
+| `Mem/Block.lean` | `set_next`'s subtraction truncates at 0 | the Rust's `debug_assert!` rules the case out; step 3b-i's theorems (`Mem/Tiled.lean`) take conditions under which each call's target is at or after the payload; unreachable in every run once the invariant is proven (step 4) |
+| `Mem/Block.lean` | `headerOf`'s subtraction truncates at 0 | the Rust's contract (a live payload) rules the case out; the invariant shows it unreachable once it ties every payload to a block of a tiled arena (step 4) |
 | `Mem/View.lean` | the write-back writes every word of its list's records, changed or not | step 4: `InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack` |
 | `Mem/Tree.lean` | the loops' fuel (with the searches') | not yet: steps 5 and 6 (the tree's and `extract_aligned`'s walks), step 7 (`purge`'s) |
 | `Mem/Tree.lean` | the copies are word copies in ascending order | sizes are multiples of 16, and the overlapping copy moves data down (`Arith.lean`'s `prevMove_below`); proven at step 6b |
@@ -447,8 +447,9 @@ contract).
 | `Oris/Mem/Smoke.lean` | Kernel-checked runs of the model against corpus records |
 | `Oris/Mem/HashMem.lean` | A hash-map memory with its laws, for the corpus replay |
 | `Oris/Mem/Route.lean` | `orisnik.rs`'s routing, the bucket path an input, with its departures |
-| `Oris/Mem/Rd.lean` | Reading after writes, over any memory with the laws: the `simp` lemmas the memory layer's proofs start from |
+| `Oris/Mem/Rd.lean` | Reading after writes, over any memory with the laws: the `simp` lemmas the memory layer's proofs start from, a link's and a header's, and the block primitives' write sets |
 | `Oris/Mem/Ring.lean` | Theorem 3: `push_back` and `unlink_node` keep the list a ring (`ListRing`) |
+| `Oris/Mem/Tiled.lean` | The tiling of an arena (`Tiled`); theorem 2 for every block primitive but `add_block` |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer; `MemReplay.lean`, the trace corpus through the memory layer's model) |
 | `docs/` | Design notes (`heap-layer.md`, `memory-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
 | `RBTree/` | Vendored, verbatim |

@@ -1,8 +1,8 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
-decisions. Steps 1, 2a, 2b and 3a done (2a 2026-12-22, 2b 2026-12-29, 3a 2026-12-31; §9 to §11, as
-built). Next: step 3b.*
+decisions. Steps 1, 2a, 2b, 3a and 3b-i done (2a 2026-12-22, 2b 2026-12-29, 3a and 3b-i
+2026-12-31; §9 to §12, as built). Next: step 3b-ii.*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -136,7 +136,8 @@ cross-port invariant freezes it. As for the heap layer, the proofs are about the
 ## 3. The invariant
 
 The relation says when a memory *is* a valid `Tree` state. A sketch, to be fixed at steps 3b and 4
-(the list's part is `Mem/Ring.lean`'s `ListRing`, step 3a):
+(the list's part is `Mem/Ring.lean`'s `ListRing`, step 3a; one arena's tiling, with the `aligned`
+part, is `Mem/Tiled.lean`'s `Tiled`, step 3b-i):
 
 ```lean
 -- Sketch, not compiled.
@@ -215,6 +216,18 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    (`merge`), `link_after` and `add_block` keep each arena tiled. Each one turns the arena's block
    list into the expected one: a block cut in two, a boundary moved, two blocks joined, a fresh
    arena of one free block.
+
+   As built, step 3b-i (`Mem/Tiled.lean`, over any memory with the laws; `add_block` and every
+   arena at once are step 3b-ii): `Tiled m base len xs`, the arena from `base` to `base + len`
+   laid out as `add_block` leaves it, its real blocks `xs` (§12). `splitBlock_tiled`: from `l ++
+   b :: r`, for a size `n` that `split_block`'s contract allows, `l ++ b :: (b + 16 + n) :: r`.
+   `shiftBlock_tiled`: from `l ++ b :: r`, for an offset both call sites allow, `l ++ (b + offs)
+   :: r`. `unlink_tiled`: from `l ++ t :: r`, `l ++ r`, with no other condition. Beneath them,
+   `linkAfter_tiled`, `setUsed_tiled` and `setUnused_tiled`; what each leaves in the blocks it
+   touches (`splitBlock_reads`, `shiftBlock_reads`, `unlink_pred`); the model's `splitBlock`,
+   `shiftBlock`, `split`, `shift` and `merge` run to those memories (`splitBlock_run` and the
+   others). Each condition of these theorems is needed (`splitBlock_tiled_needs_room` and twelve
+   others): without it, no list tiles the arena afterwards.
 3. ✅ **The list** [step 3a]. `list.rs`'s `ListLink::link_before` and `ListLink::unlink`, under
    `push_back` and `unlink_node`, keep a ring of links whose elements are the expected list. It is
    the two-word counterpart of the heap layer's chains (the heap layer's step 4b).
@@ -344,7 +357,8 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 2a ✅ | The model: memory, the views, the primitives, the list, the tree searches, and every `tree.rs` function above, executable, with events; the write-back's two obligations stated (§2) (2026-12-22) | `lake build --wfail` and the audit pass |
 | 2b ✅ | The cross-check (§6, question 2), in CI (2026-12-29) | Every trace of the corpus replays to its record's tree lines |
 | 3a ✅ | Theorem 3, the list ring; the read-after-write lemmas (§11) (2026-12-31) | — |
-| 3b | `Inv`'s layout parts; theorem 2 | — |
+| 3b-i ✅ | The tiling of one arena; theorem 2 for `link_after`, `split_block`, `shift_block`, `unlink` and the flag writes (§12) (2026-12-31, PR #48) | — |
+| 3b-ii | Theorem 2 for `add_block`; `Inv`'s layout parts over every arena, each primitive lifted to them | — |
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
 | 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
@@ -758,3 +772,156 @@ bound and is no longer claimed separately; the changelog, the README and `Mem.le
 of what else is proven; the general `rd_wr_of_ne` moved to `Mem/Rd.lean`; `Rd.lean`'s module
 doc lists `linkBefore_reads` with the lemmas; `unlinkNode_spec_needs_member` names the instance
 it falsifies (the list left unchanged).
+
+## 12. Step 3b-i: plan and as built
+
+*Planned and built 2026-12-31, PR #48. The plan as agreed, then "As built".*
+
+**Goal.** The tiling of one arena, as a relation on the memory, and theorem 2 of §4 for every
+block primitive but `add_block`: `link_after`, `split_block`, `shift_block`, `BlockHeader::unlink`
+(`merge`) and the flag writes keep the arena tiled, each as an edit of its list of blocks.
+
+**Decisions** (2026-12-31):
+- **Step 3b is two pull requests**: 3b-i, this one; 3b-ii, `add_block`, `Inv`'s layout parts over
+  every arena (disjoint, page-aligned, at least `65536`, below `2^63`), and each primitive lifted
+  to them (§5).
+- **The ghost list holds an arena's real blocks only.** The chain is `base :: xs ++ [end]`, the
+  fences given by the arena's base and length, as the list's sentinel is in `Ring` (step 3a).
+- **A `_needs_` theorem shows that no list tiles the arena** after the operation. Step 3a's
+  review found a counterexample whose conclusion was false in every memory; here, once a
+  hypothesis is dropped, the expected list is often impossible in every memory too. So each
+  counterexample concludes that no ghost list at all tiles the arena, through a walk along
+  `next` and a lemma that a tiling's list is that walk.
+- **The relation carries the arena's extent**: a base that is a multiple of 16, and `base + len
+  < 2^63` (§2, decision 6). Each theorem about one arena is then self-contained.
+
+**What planning found** (the note checked against the code):
+- §4 says theorem 2 builds on `Arith.lean`'s `split_spec`, `shift_spec`, `merge_spec` and
+  `addBlock_spec`. Those are stated on `Usize` addresses, and the model's addresses are `Nat`
+  (`Mem/Block.lean`). What carries over is `hdr_fields`, the header word's two fields, and the
+  facts that a size sum does not wrap (`splitBlock`'s `(n + 16).toNat`, `addBlock`'s `(size -
+  16).toNat`). The positions are `Nat` arithmetic.
+- `shift_block`'s `offs > 0` is a `debug_assert!`: a shift by 0 unlinks the block and links it
+  back in place, which keeps the tiling, so the theorem does not take it. Its preconditions, from
+  both call sites (`alloc_aligned`, `realloc_aligned`), are an offset that is a multiple of 16
+  and a shifted block keeping at least a normalized size, so at least 48. Its predecessor can be
+  the front fence (record #0 of `alloc-aligned.record`).
+- `split_block`'s size is a normalized size (at least 48) or a padding block's `offs - 16`, with
+  `offs ≥ 56` a multiple of 16, so at least 48 too.
+
+**Design.**
+- `Mem/Rd.lean`, extended: a header's `prev`, `size` and `used` after a write elsewhere and after
+  its own writes (`setSize` writes the size and keeps the flag, for a size that is a multiple of
+  4, through `hdr_fields`; `setUsed` and `setUnused` keep the size); `linkAfter_reads`, the six
+  facts `link_after` establishes.
+- `Mem/Tiled.lean`:
+  ```lean
+  -- Sketch.
+  def endFence (base len : Addr) : Addr := base + len - 16
+  def HdrLinked (m : σ) : List Addr → Prop  -- next m x = y ∧ prev m y = x, along the list
+  structure Tiled (m : σ) (base len : Addr) (xs : List Addr) : Prop where
+    chain  : HdrLinked m (base :: xs ++ [endFence base len])
+    extent : base % 16 = 0 ∧ base + len < 2^63
+    front  : prev m base = null ∧ used m base = true ∧ (size m base).toNat % 16 = 0
+    back   : used m (endFence base len) = true ∧ size m (endFence base len) = 0
+    real   : ∀ x ∈ xs, 48 ≤ (size m x).toNat ∧ (size m x).toNat % 16 = 0
+  ```
+  - lemmas: every header a multiple of 16, strictly between the fences, in increasing order; a
+    memory that agrees on the arena's bytes keeps it tiled (the frame); the walk along `next`
+    (a proof device), a tiling's chain being that walk, so the list is unique and `Tiled` and
+    "some list tiles the arena" are decidable;
+  - theorem 2, each with its edit and its write set (every other word reads as before):
+    `link_after` inserts a header (`l ++ r` to `l ++ this :: r`); `unlink` removes one (`l ++ t
+    :: r` to `l ++ r`, the predecessor grown, its flags kept); `set_used` and `set_unused` keep
+    the list; `split_block` cuts a block (`l ++ b :: r` to `l ++ b :: (b + 16 + n) :: r`, for
+    `n` a multiple of 16, `48 ≤ n` and `n + 56 ≤ size b`, the new block unused); `shift_block`
+    moves a boundary (`l ++ b :: r` to `l ++ (b + o) :: r`, for `o` a multiple of 16 and `o + 48
+    ≤ size b`, the predecessor, fence or real, grown by `o`);
+  - the `M` functions (`splitBlock`, `shiftBlock`, `merge`, `split`, `shift`): the run succeeds
+    and changes only the memory, and the log by its one event;
+  - `_needs_` theorems on concrete arenas, each concluding that no list tiles the arena:
+    `split_block` without each of its three conditions, `shift_block` without each of its two,
+    `unlink` of an address that is not a header, and `split_block` from an untiled arena.
+
+**Risks, measured first.** Reading header words after `set_next`'s read-modify-write, through
+`hdr_fields` and `BitVec.ofNat` (`linkAfter_reads`, commit 2, with its build time); `decide
++kernel` on `Tiled` for a concrete arena (commit 3).
+
+*Measured, commit 2:* `linkAfter_reads` is one `simp` over the header lemmas, its side
+conditions discharged by `omega`, and `Mem/Rd.lean` builds in 1.6 s with it. The read-modify-write
+costs nothing beyond `hdr_fields` and one `BitVec.toNat_ofNat`. `omega` ignores a goal `a ≠ b`
+between `Addr`s even where it reads the hypotheses, so the discharger unfolds `Addr` in the goal
+as well (`dsimp only [Addr] at *`).
+
+*Measured, commit 3:* `decide +kernel` settles `Tiled` and "some list tiles the arena" (through
+`walk`) on concrete function memories in well under a second each: a 256-byte arena with two
+real blocks, a 65536-byte arena with one, and each with a size made wrong (no list tiles it),
+in a scratch file. The `_needs_` theorems can be decided as planned. In the tree, commit 6's
+eight `_needs_` theorems run the same decisions: `lake env lean Oris/Mem/Tiled.lean`, imports
+and those included, takes about 4.3 s.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 3b-i` (this section; §5's row 3b split).
+2. `lean: header reads after writes (Mem/Rd.lean)`, with the risk measurement.
+3. `lean: the tiling of an arena (Mem/Tiled.lean)`.
+4. `lean: link_after, unlink and the flag writes keep an arena tiled`.
+5. `lean: split_block and shift_block keep an arena tiled`, with the `M` functions.
+6. `lean: the _needs_ theorems of theorem 2's primitives`.
+7. `docs: memory layer step 3b-i` (`CONVENTIONS.md` § *Finishing a step*).
+8. `lean: step 3b-i consistency pass` (a fresh reviewer, given `block.rs`, `tree.rs`,
+   `Mem/Block.lean` and `Mem/Tree.lean`).
+9. The pull request's number here.
+
+**Verification.** `lake build --wfail`, `lake exe audit`, `lake env leanchecker --fresh Oris`,
+the cross-check and `lake exe memreplay`, each as `Lean/CLAUDE.md` says, before each commit.
+
+**Not in this change.** `add_block`, the layout over every arena and `grow` (3b-ii); `Inv`'s
+store, tree and list parts, `attach`, `detach` and `coalesce_block` (step 4); any change to the
+model or to the Rust.
+
+### As built
+
+- **`Mem/Rd.lean`**, beyond the plan: the write sets, `unlink_frame` (no hypothesis) and
+  `linkAfter_frame` (under `linkAfter_reads`'s conditions, since the addresses `link_after`
+  writes come from what it reads); `hdr_of_rd`, which turns a word's frame into a header's
+  fields; and `toNat_size_setNext_self`, `set_next`'s size as a number.
+- **`Mem/Tiled.lean`** holds the relation, the theorems and the `_needs_` theorems, and imports
+  `Mem/Tree.lean` for the model's functions. One tool serves every edit: `HdrLinked.splice`
+  re-links the chain between two headers, given what the new memory reads there and what it
+  leaves alone elsewhere; the headers being multiples of 16 apart and in order, the write sets
+  keep the other headers' words.
+- **`linkAfter_tiled`'s conditions** are `nw` a multiple of 16, at least 48 bytes before the
+  next header, and `link + 16 ≤ nw` with `link = base ∨ link + 64 ≤ nw`: the front fence can
+  hold 0 bytes, and `shift_block` links a block back after it (a shift by 0, or the first
+  block). The Rust's parameter `this` is `nw` there: an anonymous `have` in a proof would bind
+  `this`.
+- **Beyond the plan**: `splitBlock_reads` and `shiftBlock_reads` (what the two blocks hold
+  afterwards, and their flags), `unlink_pred` (the predecessor grows by the block, header
+  included), `Tiled.lt_end` and `Tiled.next_bound`. The `M` functions run by `rfl`
+  (`splitBlock_run`, `shiftBlock_run`, `merge_run`, `split_run`, `shift_run`).
+- **Deviation**: the plan named "`unlink` of an address that is not a header" as a `_needs_`
+  theorem. A zeroed payload word, or a stale header whose neighbours still match, can be
+  unlinked without breaking the tiling, so `unlink_tiled_needs_member` repeats a merge on a
+  stale header after its block merged again, which does break it.
+- **The `_needs_` theorems** drop one condition each and show the others hold:
+  `splitBlock_tiled_needs_room`, `_needs_min`, `_needs_multiple`, `_needs_tiled`,
+  `shiftBlock_tiled_needs_room`, `_needs_multiple`, `unlink_tiled_needs_member`,
+  `linkAfter_tiled_needs_multiple`, `_needs_room`, `_needs_real`, `_needs_link`,
+  `setUsed_tiled_needs_member` and `setUnused_tiled_needs_member`. That the arena is tiled to
+  begin with is needed trivially; one witness shows it (`splitBlock_tiled_needs_tiled`).
+- **Write sets**: stated for `link_after` and `unlink` (`linkAfter_frame`, `unlink_frame`),
+  which `split_block` and `shift_block` compose with the flag writes; no separate theorem
+  states theirs.
+- **Departures**: none added. Within these primitives on a tiled arena, `set_next`'s
+  subtraction never truncates (each call's target is at or after the payload); that it never
+  does in any run waits for the whole invariant (step 4).
+
+**Review** (a fresh reviewer, given `block.rs`, `tree.rs`, the model files and
+`CONVENTIONS.md`): one must-fix, `cexStale`'s doc described a history its words did not match
+(the second stale header's `prev` held `65616`, where a merge writes `65552`); it is now built by
+the two `unlink`s it describes (`cexBeforeMerges`). Applied nits: `_needs_` theorems for
+`linkAfter_tiled` and the flag writes, which the README's "each condition" covered; the trivial
+tiled witness and the write sets recorded above; doc comments on `decHdrLinked`, the `Tiled`
+instance and `hdrLinked_cons_cons`; `cexArena`'s doc names its theorems; the departure row for
+`set_next`'s subtraction no longer claims what no theorem states. Declined: stating
+`setUsed_tiled` for the fences too (the Rust sets fence flags only in `add_block`, step 3b-ii).

@@ -12,6 +12,19 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the block primitives keep an arena tiled** (step 3b-i of `Lean/docs/memory-layer.md`;
+  `Lean/Oris/Mem/Tiled.lean`), theorem 2 but for `add_block`. `Tiled m base len xs` states an
+  arena's layout, a front fence, the real blocks `xs` and a back fence, linked by their headers;
+  over any memory with the laws, `splitBlock_tiled` (a block cut in two), `shiftBlock_tiled` (a
+  header moved up) and `unlink_tiled` (a block merged into the one before) each turn the list
+  into the expected one, beneath them `linkAfter_tiled`, `setUsed_tiled` and `setUnused_tiled`,
+  with `splitBlock_reads`, `shiftBlock_reads` and `unlink_pred` (the blocks' sizes and flags
+  afterwards). The `_needs_` theorems `splitBlock_tiled_needs_room`, `_needs_min`,
+  `_needs_multiple`, `_needs_tiled`, `shiftBlock_tiled_needs_room`, `_needs_multiple`,
+  `unlink_tiled_needs_member`, `linkAfter_tiled_needs_multiple`, `_needs_room`, `_needs_real`,
+  `_needs_link`, `setUsed_tiled_needs_member` and `setUnused_tiled_needs_member` show each
+  condition needed. `Lean/Oris/Mem/Rd.lean` gains the
+  header read-after-write lemmas and the primitives' write sets.
 - **Lean: the list ring** (step 3a of `Lean/docs/memory-layer.md`; `Lean/Oris/Mem/Ring.lean`),
   the first of the memory layer's invariant theorems. `list.rs`'s `push_back` and `unlink_node`
   keep the list a ring of two-word links whose elements are the expected list, over any memory

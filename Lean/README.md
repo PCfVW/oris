@@ -47,7 +47,7 @@ CI runs all five (`../.github/workflows/lean-ci.yml`).
 | `Oris/Arith.lean` | Size arithmetic: `round_up`, `normalize_size`, `MAX_ALLOCATION`, `Tree::grow`, `alloc_aligned`'s guard, the bucket size classes, the tree path's block arithmetic (the memory layer's step 1) |
 | `Oris/RB/Fixup.lean` | `rbtree.rs`'s `insert_fixup`, `insert_counted`, `erase_fixup` and `erase_counted` (its `Node` branch), on zippers |
 | `Oris/RB/Heap.lean`, `Oris/RB/Heap/` | The same functions as pointer code on a model heap, one write per Rust write (`Heap/Model.lean`); the abstraction relation to zippers (`Heap/Rep.lean`), and refinement proofs for `rotate`, `attach_to`, `substitute_with`, `switch_with` (`Heap/Structural.lean`), `insert_fixup` (`Heap/InsertFixup.lean`) and `erase_fixup` (`Heap/EraseFixup.lean`), the agreement of `erase_fixup`'s two root readings (`Heap/CachedRoot.lean`), the counted operations' descents and `Node` branches (`Heap/Counted.lean`), what the tree's pointer code leaves alone (`Heap/Footprint.lean`), the equal-key chains, every branch of the counted operations (`Heap/Chains.lean`), and the transfer theorems, `insert_spec` and `eraseAt_spec` for the pointer code, and order and validity across a `Promote` (`Heap/Spec.lean`); `Heap.lean` gives the overview (the plan: `docs/heap-layer.md`) |
-| `Oris/Mem.lean`, `Oris/Mem/` | The memory layer's model (`docs/memory-layer.md`, steps 2a and 2b): one word memory, generic over its representation, with `block.rs` and `list.rs` (`Mem/Block.lean`), the tree as a view of it with the write-back's obligations (`Mem/View.lean`), `tree.rs` with its events (`Mem/Tree.lean`), kernel-checked runs against corpus records (`Mem/Smoke.lean`), a hash-map memory for the replay (`Mem/HashMem.lean`), and `orisnik.rs`'s routing (`Mem/Route.lean`); its proofs (step 3a on): reading after writes (`Mem/Rd.lean`) and the list ring (`Mem/Ring.lean`) |
+| `Oris/Mem.lean`, `Oris/Mem/` | The memory layer's model (`docs/memory-layer.md`, steps 2a and 2b): one word memory, generic over its representation, with `block.rs` and `list.rs` (`Mem/Block.lean`), the tree as a view of it with the write-back's obligations (`Mem/View.lean`), `tree.rs` with its events (`Mem/Tree.lean`), kernel-checked runs against corpus records (`Mem/Smoke.lean`), a hash-map memory for the replay (`Mem/HashMem.lean`), and `orisnik.rs`'s routing (`Mem/Route.lean`); its proofs (step 3a on): reading after writes (`Mem/Rd.lean`), the list ring (`Mem/Ring.lean`) and the tiling of an arena (`Mem/Tiled.lean`) |
 | `Oris.lean` | Imports every proof module (what the kernel replay checks) |
 | `Tools/Audit.lean` | `lake exe audit`: the axiom audit, the import and namespace checks, and the lint, run outside the build |
 | `Tools/XCheck.lean` | `lake exe xcheck`: replays `rbtree.rs`'s cross-check trace through both models |
@@ -227,6 +227,21 @@ memory with the laws:
 - `pushBack_frame`, `unlinkNode_frame`: every word but the ones written reads as before. Each
   hypothesis about the starting state has a `_needs_` theorem.
 
+**The memory layer's arenas** (`Oris/Mem/Tiled.lean`; step 3b-i of `docs/memory-layer.md`), over
+any memory with the laws. `Tiled m base len xs`: the arena from `base` to `base + len` is a front
+fence, the real blocks `xs` end to end, and a back fence, each header's `next` the following one
+and its `prev` the one before, as `add_block` lays an arena out; the list is determined by the
+memory (`Tiled.unique`).
+
+- `splitBlock_tiled`: `split_block` cuts a block in two, `l ++ b :: r` becoming `l ++ b :: (b +
+  16 + n) :: r`, for a size its contract allows.
+- `shiftBlock_tiled`: `shift_block` moves a block's header up, its first bytes joining the block
+  before; `unlink_tiled`: `BlockHeader::unlink` (`merge`) removes a block, with no other
+  condition.
+- Beneath them `linkAfter_tiled`, `setUsed_tiled` and `setUnused_tiled`, the blocks' sizes and
+  flags afterwards, and the model's functions running to those memories. Each condition has a
+  `_needs_` theorem: without it, no list tiles the arena afterwards.
+
 **The model agrees with the Rust code.** `rbtree.rs`'s ignored test
 `print_lean_model_cross_check_trace` runs 20,000 inserts and erases and prints, after each, the
 rotation count and kind, the whole tree of keys with every node's colour, the whole tree again
@@ -280,9 +295,9 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
   replays through `orisnik.rs`'s routing and the model (`lake exe memreplay`), and its tree lines
   and the results of the operations that reach the tree come out identical (22,110 operations,
   7,489 of them with tree lines). That is a test, not a theorem. Step 3a proves theorem 3, the
-  list ring (above); beyond that, the memories' laws and `Mem/Smoke.lean`'s runs, nothing is
-  proven about the model yet. Next: step 3b, the invariant's
-  layout parts and theorem 2.
+  list ring (above), and step 3b-i proves theorem 2 for every block primitive but `add_block`,
+  on one arena; beyond that, the memories' laws and `Mem/Smoke.lean`'s runs, nothing is proven about
+  the model yet. Next: step 3b-ii, `add_block` and the layout over every arena.
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.
 - **`orisnitsa`.** The theorems are about `orisnik`; they carry over to `orisnitsa` to the extent
