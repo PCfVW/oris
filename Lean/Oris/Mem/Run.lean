@@ -32,7 +32,7 @@ variable {σ : Type} [WordMem σ]
 /-! ## Runs -/
 
 /-- One step of a program. `os` is what the OS answers if the operation asks for memory, `None` for
-a refusal; it is not read otherwise. -/
+a refusal. If the operation asks for nothing, it is not read, and `None` describes the same run. -/
 inductive Op where
   /-- `Tree::alloc(size)`. -/
   | alloc (os : Option Addr) (size : Usize)
@@ -51,7 +51,8 @@ structure World (σ : Type) where
   /-- The live allocations: each pointer returned and not yet freed, with the size asked for. -/
   live : List (Addr × Nat)
   /-- The last word the program wrote at an address since the allocation there was made; `none` if
-  it has written nothing. -/
+  it has written nothing. Outside the live allocations it means nothing: `free` leaves it as it
+  is. -/
   wrote : Addr → Option Word
 
 /-- The start: `Tree::new()`, nothing allocated, nothing written. -/
@@ -84,7 +85,8 @@ def run (fuel : Nat) : World σ → List Op → Option (World σ)
 
 /-- **The contract of one operation**, in the world where it is called.
 - `alloc`, `alloc_aligned`: an answer of the OS is as `OsAnswer` says, for the bytes `grow` asks
-  for and the regions the log says are mapped. Any size will do.
+  for and the regions the log says are mapped, even where the operation does not ask (`os` can then
+  be `None`). Any size will do.
 - `alloc_aligned`: the alignment is not 0. The Rust's contract asks for a power of two, which only
   the alignment of the payload needs (`allocAligned_spec`).
 - `free`: a live pointer.
@@ -129,9 +131,19 @@ def Good (w : World σ) : Prop := ∃ as xs, GoodAt w as xs
 
 /-- **Live allocations do not overlap.** -/
 theorem Good.apart {w : World σ} (h : Good w) {x y : Addr × Nat} (hx : x ∈ w.live)
-    (hy : y ∈ w.live) (hne : x.1 ≠ y.1) : x.1 + x.2 ≤ y.1 ∨ y.1 + y.2 ≤ x.1 :=
-  let ⟨_, _, h⟩ := h
-  (h.live x hx).apart h.inv.layout (h.live y hy) hne
+    (hy : y ∈ w.live) (hne : x ≠ y) : x.1 + x.2 ≤ y.1 ∨ y.1 + y.2 ≤ x.1 := by
+  obtain ⟨_, _, h⟩ := h
+  refine (h.live x hx).apart h.inv.layout (h.live y hy) fun e => hne ?_
+  have hp := List.pairwise_map.1 h.once
+  generalize w.live = l at hx hy hp
+  induction hp with
+  | nil => cases hx
+  | cons hz _ ih =>
+    rcases List.mem_cons.1 hx with rfl | hx' <;> rcases List.mem_cons.1 hy with rfl | hy'
+    · rfl
+    · exact absurd e (hz y hy')
+    · exact absurd e.symm (hz x hx')
+    · exact ih hx' hy'
 
 /-- **Nothing leaks**: with no live allocation, each arena is one block, and it is free. -/
 theorem Good.no_leak {w : World σ} (h : Good w) (h0 : w.live = []) :
@@ -284,8 +296,10 @@ theorem run_good_from {fuel : Nat} : ∀ (ops : List Op) {w : World σ}, Good w 
 allocations, frees and writes of the program, each meeting its contract when its turn comes
 (`Meets`): the run succeeds, and `Good` holds after it. The invariant holds, every live allocation
 is a used block's payload of at least the size asked for, no two overlap (`Good.apart`), each word
-the program wrote in them is the last one it wrote there, and every used block is a live allocation
-(`Good.no_leak`). The fuel, a device of the model, need only be twice the number of operations. -/
+the program wrote in them is the last one it wrote there, and every used block is a live
+allocation's (`GoodAt.all`), so nothing leaks (`Good.no_leak`). What each operation returns, its
+alignment and the reasons for `None`, is in `alloc_spec`, `allocAligned_spec` and `free_spec`. The
+fuel, a device of the model, need only be twice the number of operations. -/
 theorem run_good {fuel : Nat} {ops : List Op} (ha : Allowed fuel (World.empty : World σ) ops)
     (hf : 2 * ops.length ≤ fuel) :
     ∃ w, run fuel (World.empty : World σ) ops = some w ∧ Good w :=
@@ -365,21 +379,31 @@ theorem run_good_needs_inside :
 run. -/
 theorem run_good_needs_nonzero :
     Good (World.empty : World Mem) ∧
+      (∀ base sz, some 65536 = some base → normalizeSize 100 = some sz →
+        sz.toNat + (0 : Usize).toNat ≤ MAX_ALLOCATION.toNat →
+        OsAnswer base (growSize (sz + 0)).toNat (mapped (World.empty : World Mem).s.log)) ∧
       ¬ Meets (World.empty : World Mem) (.allocAligned (some 65536) 100 0) ∧
       ∃ w', step 10 (World.empty : World Mem) (.allocAligned (some 65536) 100 0) = some w' ∧
         ¬ Good w' := by
-  refine ⟨good_empty, fun h => h.1 rfl, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
-  have := h.live (18446744073709551616, 100) (by decide +kernel)
-  exact absurd (h.inv.layout.header_bounds this.real.header).2.2 (by decide)
+  refine ⟨good_empty, fun base sz e hs _ => ?_, fun h => h.1 rfl, _,
+    step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  · cases e
+    rw [show normalizeSize 100 = some 112 by decide +kernel] at hs
+    cases hs
+    exact ⟨by decide, by decide +kernel, fun x hx => by cases hx⟩
+  · have := h.live (18446744073709551616, 100) (by decide +kernel)
+    exact absurd (h.inv.layout.header_bounds this.real.header).2.2 (by decide)
 
 /-- **The headline theorem needs the OS's answers disjoint from what is mapped.** Answering 65536
-twice: both allocations of 65000 bytes are at 65568. -/
+twice, which would do if nothing were mapped: both allocations of 65000 bytes are at 65568. -/
 theorem run_good_needs_answer :
     let w := cexRun [.alloc (some 65536) 65000]
-    Good w ∧ ¬ Meets w (.alloc (some 65536) 65000) ∧
+    Good w ∧ OsAnswer 65536 (growSize 65008).toNat [] ∧ normalizeSize 65000 = some 65008 ∧
+      ¬ Meets w (.alloc (some 65536) 65000) ∧
       ∃ w', step 10 w (.alloc (some 65536) 65000) = some w' ∧ ¬ Good w' := by
   refine ⟨cexRun_good ⟨meets_first (by decide +kernel), fun _ _ => trivial⟩ (by decide),
-    fun h => ?_, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+    ⟨by decide, by decide +kernel, by simp⟩, by decide +kernel, fun h => ?_, _,
+    step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
   · have := (h 65536 65008 rfl (by decide +kernel)).apart (65536, 65536) (by decide +kernel)
     exact absurd this (by decide +kernel)
   · exact absurd h.once (by decide +kernel)

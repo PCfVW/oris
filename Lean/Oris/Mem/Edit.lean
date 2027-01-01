@@ -767,9 +767,10 @@ theorem write_inv {s : State σ} {as : List Arena} {xs hand : List Addr} {a b : 
 
 /-! ## Each condition is needed
 
-The conditions on sizes and offsets are those of `splitBlock_tiled` and `shiftBlock_tiled`, and
-`grow_inv`'s are `grow_spec`'s: their `_needs_` theorems are in `Mem/Tiled.lean` and
-`Mem/Layout.lean`. Below are the conditions on the stores. -/
+The conditions on sizes and offsets are those of `splitBlock_tiled` and `shiftBlock_tiled`, whose
+`_needs_` theorems are in `Mem/Tiled.lean`. `grow_inv`'s are `grow_spec`'s: `Mem/Layout.lean` shows
+its size and its disjoint answer needed, and says why the answer's page and bound have none. Below
+are the conditions on the stores. -/
 
 /-- `split_inv_needs_unstored`'s state before its one `attach`: 65552 (size 304), free and cached;
 the rest used. -/
@@ -866,6 +867,16 @@ theorem setUnused_inv_needs_used :
   refine ⟨cexInList_inv, real_iff.2 (by decide +kernel), by decide +kernel, fun ⟨xs, hI⟩ => ?_⟩
   have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
   exact (hI.distinct.2.2 65808 (by simp)).2.2 (List.mem_map.2 ⟨_, hm, by decide +kernel⟩)
+
+/-- **`setUnused_inv` needs a real block.** The front fence, 65536, is a used header but no block:
+once unused, it is in no arena's list, so no list gives the invariant with it in hand. -/
+theorem setUnused_inv_needs_real :
+    Inv cexInList [⟨65536, 65536, [65552, 65808, 65920]⟩] [65824] [] ∧
+    ¬ Real [⟨65536, 65536, [65552, 65808, 65920]⟩] 65536 ∧ used cexInList.m 65536 = true ∧
+    ¬ ∃ xs, Inv { cexInList with m := setUnused cexInList.m 65536 }
+      [⟨65536, 65536, [65552, 65808, 65920]⟩] xs [65536] :=
+  ⟨cexInList_inv, fun h => absurd (real_iff.1 h) (by decide +kernel), by decide +kernel,
+    fun ⟨_, h⟩ => absurd (real_iff.1 (h.free (b := 65536) (by simp [held])).1) (by decide +kernel)⟩
 
 /-- A list whose one element must be 65824 is `[65824]`. For the two theorems below. -/
 private theorem eq_single {s : State Mem} {xs : List Addr}

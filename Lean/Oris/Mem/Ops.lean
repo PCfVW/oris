@@ -174,9 +174,9 @@ theorem carve_whole {s : State σ} {fuel : Nat} {sz : Usize} {b : Addr}
   simp [h, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
     getMem, withMem, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
-/-- **The shared end returns the block in hand**, used, with at least `sz` bytes, and puts what
-remains in the cache. The header after the block must be used: the remainder is attached as it is,
-next to it. The one before may be free: `alloc_aligned`'s gap. -/
+/-- **The shared end returns the block in hand**, used, with at least `sz` bytes, and leaves nothing
+in hand. The header after the block must be used: the remainder is attached as it is, next to it.
+The one before may be free: `alloc_aligned`'s gap. -/
 theorem carve_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} {fuel : Nat}
     {sz : Usize} (h : Inv s as xs [b]) (hn : used s.m (next s.m b) = true)
     (h16 : sz.toNat % 16 = 0) (h48 : 48 ≤ sz.toNat) (hsz : sz.toNat ≤ (size s.m b).toNat)
@@ -203,7 +203,8 @@ theorem carve_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} 
     have hpc : prev s₁.m (b + 16 + sz.toNat) = b := by
       have := Tiled.around (b := b) (l := l) (r := (b + 16 + sz.toNat) :: r)
         (hL1.tiled ⟨base, len, _⟩ (by simp))
-      rw [← n1]; exact this.2.2.1
+      obtain ⟨-, -, hpn, -⟩ := this
+      rw [← n1]; exact hpn
     obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, es, hes, hlog⟩ :=
       attach_spec (bl := some (b + 16 + sz.toNat)) (hand := [b]) hI1
         (hI1.coalesced.shrink hL1 (.inl (by rw [n1', u1', hn])) (.inr (by rw [hpc]; simp)))
@@ -425,8 +426,7 @@ theorem alignBlock_same {s : State σ} {fuel : Nat} {align : Usize} {b : Addr}
 
 /-- **The aligned block**: for a block in hand, between two used headers, with `sz` bytes left past
 its gap, the block in hand afterwards has at least `sz` bytes, a used header after it and, if the
-alignment is a power of two, an aligned payload. The gap is now a free block in the cache, or has
-lengthened the block before. -/
+alignment is a power of two, an aligned payload. It is the only block in hand: the gap is not. -/
 theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} {fuel : Nat}
     {sz align : Usize} (h : Inv s as xs [b]) (hn : used s.m (next s.m b) = true)
     (hp : used s.m (prev s.m b) = true) (h48 : 48 ≤ sz.toNat)
@@ -753,13 +753,29 @@ theorem free_spec_needs_inv :
     by decide +kernel, _, rfl, fun ⟨_, _, hI⟩ =>
       (hI.distinct.1 65552 (by decide +kernel)).1 (by decide +kernel)⟩
 
+/-- On an empty tree, 65536 is an answer as `OsAnswer` asks for 100 bytes with a small alignment.
+For the two theorems below. -/
+private theorem first_answer {align : Usize} (h : growSize (112 + align) = 65536) (base : Addr)
+    (sz : Usize) (e : some 65536 = some base) (hs : normalizeSize 100 = some sz) :
+    OsAnswer base (growSize (sz + align)).toNat (([] : List Arena).map Arena.span) := by
+  cases e
+  rw [show normalizeSize 100 = some 112 by decide +kernel] at hs
+  cases hs
+  rw [h]
+  exact ⟨by decide, by decide, by simp⟩
+
 /-- **The alignment clause of `allocAligned_spec` needs a power of two.** From an empty tree, 100
 bytes aligned to 48 come back at 65600, 32 past a multiple of 48. -/
 theorem allocAligned_spec_needs_power :
-    (¬ ∃ k, (48 : Usize).toNat = 2 ^ k) ∧ (48 : Usize) ≠ 0 ∧
+    Inv (State.empty : State Mem) [] [] [] ∧ (48 : Usize) ≠ 0 ∧
+      (∀ base sz, some 65536 = some base → normalizeSize 100 = some sz →
+        sz.toNat + (48 : Usize).toNat ≤ MAX_ALLOCATION.toNat →
+        OsAnswer base (growSize (sz + 48)).toNat (([] : List Arena).map Arena.span)) ∧
+      (State.empty : State Mem).indexed.length + 2 ≤ 2 ∧ (¬ ∃ k, (48 : Usize).toNat = 2 ^ k) ∧
       ∃ s', allocAligned 2 (some 65536) 100 48 (State.empty : State Mem) = some (some 65600, s') ∧
         ¬ 65600 % (48 : Usize).toNat = 0 := by
-  refine ⟨fun ⟨k, hk⟩ => ?_, by decide, _, rfl, by decide⟩
+  refine ⟨inv_empty, by decide, fun b sz e hs _ => first_answer (by decide +kernel) b sz e hs,
+    Nat.le_refl _, fun ⟨k, hk⟩ => ?_, _, rfl, by decide⟩
   change 48 = 2 ^ k at hk
   by_cases h : k < 6
   · have : ∀ k < 6, 48 ≠ 2 ^ k := by decide
@@ -771,11 +787,16 @@ theorem allocAligned_spec_needs_power :
 the gap wraps to `2^64 - 65568`, and the payload returned, at `2^64`, is no block's. -/
 theorem allocAligned_spec_needs_nonzero :
     Inv (State.empty : State Mem) [] [] [] ∧
+      (∀ base sz, some 65536 = some base → normalizeSize 100 = some sz →
+        sz.toNat + (0 : Usize).toNat ≤ MAX_ALLOCATION.toNat →
+        OsAnswer base (growSize (sz + 0)).toNat (([] : List Arena).map Arena.span)) ∧
+      (State.empty : State Mem).indexed.length + 2 ≤ 2 ∧
       ∃ s', allocAligned 2 (some 65536) 100 0 (State.empty : State Mem) =
           some (some 18446744073709551616, s') ∧
         ¬ ∃ as' xs' why, Inv s' as' xs' [] ∧
           Returned (State.empty : State Mem) [] s' as' 100 why (some 18446744073709551616) := by
-  refine ⟨inv_empty, _, rfl, fun ⟨as', xs', why, hI, hR⟩ => ?_⟩
+  refine ⟨inv_empty, fun b sz e hs _ => first_answer (by decide +kernel) b sz e hs,
+    Nat.le_refl _, _, rfl, fun ⟨as', xs', why, hI, hR⟩ => ?_⟩
   cases hR with
   | payload hp _ _ _ =>
     have := (hI.layout.header_bounds hp.real.header).2.2

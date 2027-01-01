@@ -344,8 +344,8 @@ def nextFree (m : σ) (b : Addr) : List Addr := if used m (next m b) then [] els
 
 /-- **The first half of `coalesce_block`**: a free next neighbour is detached and merged into `b`,
 which is then followed by a used header. Nothing before `b` changes but its stores' links: each
-header there keeps its flag, size and `prev`, and is cached if and only if it was. No block is new.
--/
+header there keeps its flag, size and `prev`, and is cached if and only if it was; and no block is
+new. -/
 theorem absorb_next [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base len b : Addr}
     {l r xs : List Addr}
     {fuel : Nat} (h : Inv s (L ++ ⟨base, len, l ++ b :: (nextFree s.m b ++ r)⟩ :: R) xs [b])
@@ -448,10 +448,9 @@ returns the free block `c` that replaces, in its arena's list, `b` and its free 
 starts where they start (`b`, or its free `prev`) and ends where they end. Both neighbours of `c`
 are used, so the run is maximal, and no two free neighbours are left. `c` is the only block in
 hand. Every used block survives with its payload, and no block is new or changes its flag. The
-events are, for the next neighbour and then
-for the previous one, its `detach` and a `merge`, of the next neighbour and then of `b`. The fuel
-is the number of indexed nodes. That a free neighbour is in a store is needed
-(`coalesceBlock_spec_needs_stored`). -/
+events are, for the next neighbour and then for the previous one, its `detach` and a `merge`, of the
+next neighbour and then of `b`. The fuel is the number of indexed nodes. That a free neighbour is in
+a store is needed (`coalesceBlock_spec_needs_stored`). -/
 theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs : List Addr}
     {b : Addr}
     {fuel : Nat} (h : Inv s as xs [b]) (hf : s.indexed.length ≤ fuel) :
