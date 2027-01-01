@@ -27,8 +27,7 @@ namespace Oris.Mem
 
 open Oris.Arith (Usize BLOCK_HEADER MAX_ALLOCATION MAX_ALLOCATION_toNat SPLIT_REMAINDER_MIN growSize
   normalizeSize normalizeSize_spec alignmentOffs alignmentOffs_spec alignmentOffs_mod16
-  alignedShift_front
-  alignmentOffs_lt alloc_aligned_guard alignedSplit_spec)
+  alignedShift_front alignmentOffs_lt alloc_aligned_guard alignedSplit_spec)
 open Oris.RB.Heap (Addr null)
 
 variable {σ : Type} [WordMem σ]
@@ -214,7 +213,7 @@ theorem carve_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} 
         (hL1.tiled ⟨base, len, _⟩ (by simp))
       obtain ⟨-, -, hpn, -⟩ := this
       rw [← n1]; exact hpn
-    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, es, hes, hlog⟩ :=
+    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, -, es, hes, hlog⟩ :=
       attach_spec (bl := some (b + 16 + sz.toNat)) (hand := [b]) hI1
         (hI1.coalesced.shrink hL1 (.inl (by rw [n1', u1', hn])) (.inr (by rw [hpc]; simp)))
         (by rw [i1]; exact hf)
@@ -487,7 +486,7 @@ theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : A
     have hL1 := hI1.layout
     have hbr1 := (hI1.free (b := b) (by simp [held])).1
     have hcr1 := (hI1.free (b := b + 16 + (o - BLOCK_HEADER).toNat) (by simp [held])).1
-    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, es, hes, hlog⟩ :=
+    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, -, es, hes, hlog⟩ :=
       attach_spec (bl := some b) (hand := [b + 16 + (o - BLOCK_HEADER).toNat])
         (hI1.perm (List.Perm.swap _ _ _)) ((hI1.perm (List.Perm.swap _ _ _)).coalesced.shrink hL1
           (.inr (by rw [n1]; simp)) (.inl (by rw [pv, upv, hp]))) (by rw [i1]; exact hf)
@@ -695,7 +694,7 @@ theorem putBack_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel : N
   obtain ⟨hbr, -⟩ := h.free (b := b) (by simp [held])
   obtain ⟨s₁, xs₁, c, L, R, base, len, l, r, run1, e, hc, hnc, hI2, -, -, hco, hi1, hk1, hb1, e₁,
     e₂, hD1, hD2, hlog1⟩ := coalesceBlock_spec h (Nat.le_of_succ_le hf)
-  obtain ⟨s₂, xs₂, run2, hI3, hmr, hi2, hkh, hkp, es, hes, hlog2⟩ :=
+  obtain ⟨s₂, xs₂, run2, hI3, hmr, hi2, hkh, hkp, -, es, hes, hlog2⟩ :=
     attach_spec (bl := some c) (hand := []) hI2 hco (Nat.le_trans (Nat.succ_le_succ hi1) hf)
   have E2 : Evolves s as s₁ (L ++ ⟨base, len, l ++ c :: r⟩ :: R) none none := by
     refine ⟨fun x hx hu _ => ?_, fun x hx hu => .inr ?_, fun hm => ?_, fun hb => ?_⟩

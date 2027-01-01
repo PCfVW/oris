@@ -119,7 +119,7 @@ theorem trim_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} {
       obtain ⟨-, -, this, -⟩ := Tiled.around (b := b) (l := l) (r := (b + 16 + sz.toNat) :: r)
         (hL1.tiled ⟨base, len, _⟩ (by simp))
       rw [← n1]; exact this
-    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, es, hes, hlog⟩ :=
+    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, -, es, hes, hlog⟩ :=
       attach_spec (bl := some (b + 16 + sz.toNat)) (hand := []) hI1
         (hI1.coalesced.shrink hL1 (.inl (by rw [n1', u1', hn])) (.inl (by rw [hcp, u1, hu])))
         (by rw [i1]; exact hf)

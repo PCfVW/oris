@@ -144,6 +144,10 @@ def KeepsHeaders (m m' : σ) (as : List Arena) : Prop :=
 def KeepsPayloads (m m' : σ) (as : List Arena) (ps : List Addr) : Prop :=
   ∀ b, Real as b → b ∉ ps → ∀ w, b + 16 ≤ w → w < b + 16 + (size m b).toNat → rd m' w = rd m w
 
+/-- `m'` has every word past the sentinels and outside every arena. -/
+def KeepsOutside (m m' : σ) (as : List Arena) : Prop :=
+  ∀ w, 64 ≤ w → (∀ a ∈ as, w < a.base ∨ a.base + a.len ≤ w) → rd m' w = rd m w
+
 /-- **A tiling depends on its header words only**: a memory that agrees on the two words of every
 header is tiled by the same list (`Tiled.frame` asks for the whole arena). -/
 theorem Tiled.frame_headers {m m' : σ} {base len : Addr} {xs : List Addr}
@@ -459,19 +463,25 @@ theorem Coalesced.congr {m m' : σ} {as : List Arena} {hand : List Addr}
   exact hc b hb (e.used ▸ h1) h2
 
 /-- **Writing in the nodes of stored blocks changes no header and no other payload**: not a used
-block's, and not that of a block in hand. -/
+block's, and not that of a block in hand. It changes nothing outside the arenas either. -/
 theorem Inv.keeps {s : State σ} {m' : σ} {as : List Arena} {xs hand ns : List Addr}
     (h : Inv s as xs hand) (hn : ∀ n ∈ ns, ∃ b ∈ held s xs [], n = mem b)
     (hw : ∀ w : Addr, 64 ≤ w → (∀ n ∈ ns, w < n ∨ n + 40 ≤ w) → rd m' w = rd s.m w) :
-    KeepsHeaders s.m m' as ∧ KeepsPayloads s.m m' as (held s xs []) := by
+    KeepsHeaders s.m m' as ∧ KeepsPayloads s.m m' as (held s xs []) ∧ KeepsOutside s.m m' as := by
   have hp : PayloadsOnly s.m m' (held s xs []) := fun w h64 hb => by
     refine hw w h64 fun n hn' => ?_
     obtain ⟨b, hbp, rfl⟩ := hn n hn'
     have h1 := hb b hbp
     have h2 := h.layout.real_size (h.free_stored hbp).1
     rw [mem_eq]; dsimp only [Addr] at *; omega
-  exact ⟨hp.headers h.layout fun b hb => (h.free_stored hb).1,
-    hp.payloads h.layout fun b hb => (h.free_stored hb).1⟩
+  refine ⟨hp.headers h.layout fun b hb => (h.free_stored hb).1,
+    hp.payloads h.layout fun b hb => (h.free_stored hb).1, fun w h64 ho => hp w h64 fun b hb => ?_⟩
+  obtain ⟨a, ha, hba⟩ := (h.free_stored hb).1
+  have h1 := (h.layout.tiled a ha).bounds b (by simp [hba])
+  have h2 := (h.layout.tiled a ha).next_bound hba
+  have h3 := ho a ha
+  rw [next_eq] at h2
+  dsimp only [Addr] at *; omega
 
 /-- **Writing in the tree's nodes keeps the list**: the tree's sentinel and the records of blocks
 that are not in the list share no word with it. -/
@@ -624,10 +634,11 @@ theorem attach_list {s : State σ} {fuel : Nat} {last : Addr} (bl : Option Addr)
 
 /-- **Theorem 4, `attach`.** With `bl` in hand (or `None`), and no two free neighbours outside what
 stays in hand, `attach(bl)` succeeds, moves the block cached so far to the tree or to the list, and
-caches `bl`, which is no longer in hand. No header changes, and no word of the payload of a block
-that was in no store, used or in hand. The fuel is one more than the number of indexed nodes. That
-`bl` is in hand is needed (`attach_spec_needs_hand`); `Coalesced` for what stays in hand is part of
-the conclusion, where no header has changed, so it cannot be dropped. -/
+caches `bl`, which is no longer in hand. No header changes, no word of the payload of a block that
+was in no store, used or in hand, and no word outside the arenas but the sentinels'. The fuel is one
+more than the number of indexed nodes. That `bl` is in hand is needed (`attach_spec_needs_hand`);
+`Coalesced` for what stays in hand is part of the conclusion, where no header has changed, so it
+cannot be dropped. -/
 theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand : List Addr}
     {bl : Option Addr}
     {fuel : Nat} (h : Inv s as xs (bl.toList ++ hand)) (hc : Coalesced s.m as hand)
@@ -635,11 +646,12 @@ theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
     ∃ s' xs', attach fuel bl s = some ((), s') ∧ Inv s' as xs' hand ∧ s'.mr = bl ∧
       s'.indexed.length ≤ s.indexed.length + 1 ∧
       KeepsHeaders s.m s'.m as ∧ KeepsPayloads s.m s'.m as (held s xs []) ∧
+      KeepsOutside s.m s'.m as ∧
       ∃ es, Attached s es ∧ s'.log = s.log ++ es ++ [.mr bl] := by
   cases hmr : s.mr with
   | none =>
     refine ⟨_, xs, attach_none fuel bl hmr, ?_, rfl, Nat.le_succ _,
-      fun _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ => rfl, [], .empty hmr, by simp⟩
+      fun _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ => rfl, fun _ _ _ => rfl, [], .empty hmr, by simp⟩
     refine h.move (fun _ _ => ⟨rfl, rfl⟩) rfl h.tree h.list ?_ h.large h.small hc
     refine List.perm_iff_count.2 fun a => ?_
     simp only [count_held, hmr, Option.toList_none, List.count_nil, List.count_append]; omega
@@ -669,7 +681,7 @@ theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
           · have h1 := h.indexed_block hn
             exact ⟨_, (h.free_stored h1.2).1, h.distinct.2.1 _ (List.mem_map_of_mem hn),
               h1.1.symm⟩) hw
-      refine ⟨_, xs, attach_tree bl hmr hsz hi, ?_, rfl, Nat.le_refl _, hk.1, hk.2, _,
+      refine ⟨_, xs, attach_tree bl hmr hsz hi, ?_, rfl, Nat.le_refl _, hk.1, hk.2.1, hk.2.2, _,
         .tree hmr hsz hrot hch, rfl⟩
       refine h.move hk.1 rfl ⟨t', g', hF'⟩ hl ?_ (fun n hn => ?_) h.small hc
       · refine List.perm_iff_count.2 fun a => ?_
@@ -701,8 +713,8 @@ theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
             exact ⟨_, (h.free_stored h1.2).1, fun e => h.distinct.2.1 _ e (List.mem_map_of_mem hn),
               h1.1.symm⟩) hw
       obtain ⟨t, g, hF⟩ := h.tree
-      refine ⟨_, xs ++ [mem last], attach_list bl hmr hsz, ?_, rfl, Nat.le_succ _, hk.1, hk.2, _,
-        .list hmr (BitVec.not_lt.1 hsz), rfl⟩
+      refine ⟨_, xs ++ [mem last], attach_list bl hmr hsz, ?_, rfl, Nat.le_succ _, hk.1, hk.2.1,
+        hk.2.2, _, .list hmr (BitVec.not_lt.1 hsz), rfl⟩
       refine h.move hk.1 rfl ⟨t, g, ht _ _ hF⟩ hl ?_ h.large (fun x hx => ?_) hc
       · refine List.perm_iff_count.2 fun a => ?_
         simp only [count_held, hmr, Option.toList_some, List.count_append, List.count_cons,
@@ -751,10 +763,10 @@ theorem detach_list {s : State σ} {b : Addr} (fuel : Nat) (h : s.mr ≠ some b)
     modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, emit, withMem, getMem]
 
 /-- **Theorem 4, `detach`.** A block in one of the three stores leaves it, and is in hand
-afterwards. No header changes, and no word of the payload of a block that was in no store, used or
-in hand. The walk of the tree loses the block's node, if it had one, and keeps its order. The fuel
-is the number of indexed nodes. That the block is in a store is needed
-(`detach_spec_needs_stored`). -/
+afterwards. No header changes, no word of the payload of a block that was in no store, used or in
+hand, and no word outside the arenas but the sentinels'. The walk of the tree loses the block's
+node, if it had one, and keeps its order. The fuel is the number of indexed nodes. That the block is
+in a store is needed (`detach_spec_needs_stored`). -/
 theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand : List Addr}
     {b : Addr}
     {fuel : Nat} (h : Inv s as xs hand) (hb : b ∈ held s xs []) (hf : s.indexed.length ≤ fuel) :
@@ -763,8 +775,9 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
       s'.indexed.length ≤ s.indexed.length ∧
       KeepsHeaders s.m s'.m as ∧ KeepsPayloads s.m s'.m as (held s xs []) ∧
       Detached s b e ∧ s'.log = s.log ++ [e] ∧
-      ∀ t g, FreeTree s.m t g s.indexed → ∃ t' g', FreeTree s'.m t' g' s'.indexed ∧
-        inOrder t' g' = (inOrder t g).erase (mem b) := by
+      (∀ t g, FreeTree s.m t g s.indexed → ∃ t' g', FreeTree s'.m t' g' s'.indexed ∧
+        inOrder t' g' = (inOrder t g).erase (mem b)) ∧
+      KeepsOutside s.m s'.m as := by
   have hno : mem b ∉ s.indexed → ∀ t g, FreeTree s.m t g s.indexed →
       (inOrder t g).erase (mem b) = inOrder t g := fun hn t g hF =>
     List.erase_of_not_mem fun hm => hn ((hF.stored _).1 (mem_inOrder.1 hm))
@@ -774,7 +787,7 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
   · refine ⟨_, xs, _, detach_cached fuel hmr, ?_, fun c => ?_, Nat.le_refl _,
       fun _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ => rfl, .cached hmr, rfl,
       fun t g hF => ⟨t, g, hF, (hno (fun hn => (h.distinct.1 b hmr).1 (by
-        rw [← headerOf_mem b]; exact List.mem_map_of_mem hn)) t g hF).symm⟩⟩
+        rw [← headerOf_mem b]; exact List.mem_map_of_mem hn)) t g hF).symm⟩, fun _ _ _ => rfl⟩
     · refine h.move (fun _ _ => ⟨rfl, rfl⟩) rfl h.tree h.list ?_ h.large h.small hc
       refine List.perm_iff_count.2 fun a => ?_
       simp only [count_held, hmr, Option.toList_some, Option.toList_none, List.count_cons,
@@ -816,7 +829,7 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
           exact ⟨_, (h.free_stored h1.2).1, h.distinct.2.1 _ (List.mem_map_of_mem hn),
             h1.1.symm⟩) hw
       refine ⟨_, xs, _, detach_tree hmr hsz hi, ?_, hmr',
-        List.erase_sublist.length_le, hk.1, hk.2, .tree hmr hsz hrot hch, rfl, hwalk⟩
+        List.erase_sublist.length_le, hk.1, hk.2.1, .tree hmr hsz hrot hch, rfl, hwalk, hk.2.2⟩
       refine h.move hk.1 rfl ⟨t', g', hF'⟩ hl ?_ (fun n hn => h.large n (List.mem_of_mem_erase hn))
         h.small hc
       have hp := (List.perm_cons_erase hn).map headerOf
@@ -841,10 +854,10 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
           have h1 := h.listed_block hn
           exact ⟨_, (h.free_stored h1.2).1, fun e => h.distinct.2.1 _ e (List.mem_map_of_mem hn),
               h1.1.symm⟩) hw
-      refine ⟨_, l₁ ++ l₂, _, detach_list fuel hmr hsz, ?_, hmr', Nat.le_refl _, hk.1, hk.2,
+      refine ⟨_, l₁ ++ l₂, _, detach_list fuel hmr hsz, ?_, hmr', Nat.le_refl _, hk.1, hk.2.1,
         .list hmr (BitVec.not_lt.1 hsz), rfl,
         fun t g hF => ⟨t, g, ht _ _ hF, (hno (fun hn => hsz (by
-          have := h.large _ hn; rwa [headerOf_mem] at this)) t g hF).symm⟩⟩
+          have := h.large _ hn; rwa [headerOf_mem] at this)) t g hF).symm⟩, hk.2.2⟩
       obtain ⟨t, g, hF⟩ := h.tree
       refine h.move hk.1 rfl ⟨t, g, ht _ _ hF⟩ (unlinkNode_spec h.list) ?_ h.large
         (fun x hx => h.small x ?_) hc

@@ -868,10 +868,10 @@ theorem alignmentOffs_mod16 (mem align : Usize) (h16 : mem.toNat % 16 = 0) :
     (alignmentOffs mem align).toNat % 16 = 0 :=
   alignmentOffs_modPow mem align (j := 4) (by decide) h16
 
-/-- **An arena's first block moves once, by 32 bytes.** Its payload is 32 bytes after the arena's
-base, which is a multiple of 64, and a shift is of 1 to 55 bytes. A payload that is a multiple of 32
-and is shifted at all was 32 bytes past a multiple of 64, and moves by 32 bytes, to one: it is not
-shifted again. This holds whatever the alignment. -/
+/-- **Why an arena's first block moves at most once, by 32 bytes** (`alignBlock_spec`). Its payload
+starts 32 bytes after the base, a multiple of 64, and a shift is of 1 to 55 bytes. A payload that is
+a multiple of 32 and is shifted at all was 32 bytes past a multiple of 64, and moves by 32 bytes, to
+one: it is not shifted again. This holds whatever the alignment. -/
 theorem alignedShift_front (mem align : Usize) (h32 : mem.toNat % 32 = 0)
     (h0 : 0 < (alignmentOffs mem align).toNat) (h56 : (alignmentOffs mem align).toNat < 56) :
     mem.toNat % 64 = 32 ∧ (alignmentOffs mem align).toNat = 32 := by

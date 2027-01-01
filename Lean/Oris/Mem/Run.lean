@@ -54,8 +54,8 @@ inductive Op where
   | write (a : Addr) (v : Word)
   /-- `Tree::purge()`. -/
   | purge
-  /-- Something other than the program and `tree.rs` writes the word `v` at `a`, outside every
-  mapped region: in memory that was never Oris's, or that `purge` has given back. -/
+  /-- Anyone but `tree.rs`, the program included, writes the word `v` at `a`, outside every mapped
+  region: in memory that was never Oris's, or that `purge` has given back. -/
   | outside (a : Addr) (v : Word)
 
 /-- The model's state, and beside it what the program knows (ghost state: `tree.rs` keeps none of
@@ -127,8 +127,9 @@ def run (fuel : Nat) : World σ → List Op → Option (World σ)
 - A write: a word's address, a multiple of 8, inside a live allocation. At another address the
   model's write is not the machine's, and a reallocation, which copies words, would not carry it.
 - `purge`: none.
-- A write from outside: past the sentinels, which the model puts below 64, and in no region that the
-  log says is mapped. -/
+- A write from outside: a word's address, past the sentinels, which the model puts below 64, and in
+  no region that the log says is mapped. The proof does not use the multiple of 8: without it, a
+  write 4 bytes before a region would reach into it on the machine, and not in the model. -/
 def Meets (w : World σ) : Op → Prop
   | .alloc os size => ∀ base sz, os = some base → normalizeSize size = some sz →
       OsAnswer base (growSize sz).toNat (mapped w.s.log)
@@ -147,7 +148,7 @@ def Meets (w : World σ) : Op → Prop
   | .resize ptr _ => ∃ n, (ptr, n) ∈ w.live
   | .write a _ => a % 8 = 0 ∧ ∃ p n, (p, n) ∈ w.live ∧ p ≤ a ∧ a < p + n
   | .purge => True
-  | .outside a _ => 64 ≤ a ∧ ∀ r ∈ mapped w.s.log, a < r.1 ∨ r.1 + r.2 ≤ a
+  | .outside a _ => a % 8 = 0 ∧ 64 ≤ a ∧ ∀ r ∈ mapped w.s.log, a < r.1 ∨ r.1 + r.2 ≤ a
 
 /-- **Every operation of the run meets its contract** when its turn comes. -/
 def Allowed (fuel : Nat) : World σ → List Op → Prop
@@ -485,11 +486,11 @@ theorem step_good {w : World σ} {op : Op} {fuel : Nat} (h : Good w) (hm : Meets
       · next e => rw [e]; exact ha8
       · exact h.words c u hu
   | purge =>
-    obtain ⟨s', as', xs', e, hI, -, hi, -, -, -, hE⟩ := purge_spec (fuel := fuel) h.inv (by omega)
-    exact ⟨_, by simp only [step, e, Option.map_some], ⟨as', xs', h.evolved hI hE⟩,
+    obtain ⟨s', as', xs', e, hI, -, hi, hP⟩ := purge_spec (fuel := fuel) h.inv (by omega)
+    exact ⟨_, by simp only [step, e, Option.map_some], ⟨as', xs', h.evolved hI hP.evolves⟩,
       by show s'.indexed.length ≤ _; omega⟩
   | outside a v =>
-    obtain ⟨h64, hm⟩ := hm
+    obtain ⟨-, h64, hm⟩ := hm
     obtain ⟨hI, hE⟩ := h.inv.elsewhere (m' := wr w.s.m a v)
       (fun x hx => rd_wr_of_ne (by dsimp only [Addr] at *; omega)) fun b hb x h1 h2 =>
         rd_wr_of_ne fun e => by
@@ -504,18 +505,19 @@ theorem Good.purge {w : World σ} {fuel : Nat} (h : Good w) (hf : w.s.indexed.le
     ∃ w', step fuel w .purge = some w' ∧ Good w' ∧ w'.live = w.live ∧
       ∀ r ∈ mapped w'.s.log, ∃ x ∈ w.live, r.1 ≤ x.1 ∧ x.1 + x.2 ≤ r.1 + r.2 := by
   obtain ⟨as, xs, h⟩ := h
-  obtain ⟨s', as', xs', e, hI, -, -, -, -, hid, hE⟩ := purge_spec (fuel := fuel) h.inv hf
-  have h' := h.evolved hI hE
+  obtain ⟨s', as', xs', e, hI, -, -, hP⟩ := purge_spec (fuel := fuel) h.inv hf
+  have h' := h.evolved hI hP.evolves
   refine ⟨_, by simp only [step, e, Option.map_some], ⟨as', xs', h'⟩, rfl, fun r hr => ?_⟩
   rw [← h'.arenas] at hr
   obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hr
-  exact (h'.idle_or_live ha).resolve_left (hid h.fronts a ha)
+  exact (h'.idle_or_live ha).resolve_left (hP.complete h.fronts a ha)
 
 /-- **Once everything is freed, `purge` gives everything back**: nothing is mapped, and
 `allocated_bytes` is 0. -/
 theorem Good.purge_all {w : World σ} {fuel : Nat} (h : Good w) (h0 : w.live = [])
     (hf : w.s.indexed.length + 2 ≤ fuel) :
-    ∃ w', step fuel w .purge = some w' ∧ mapped w'.s.log = [] ∧ w'.s.allocated = 0 := by
+    ∃ w', step fuel w .purge = some w' ∧ Good w' ∧ mapped w'.s.log = [] ∧
+      w'.s.allocated = 0 := by
   obtain ⟨w', e, ⟨as, xs, h'⟩, -, hr⟩ := h.purge hf
   have hm : mapped w'.s.log = [] := List.eq_nil_iff_forall_not_mem.2 fun r hm => by
     obtain ⟨x, hx, -⟩ := hr r hm
@@ -523,7 +525,7 @@ theorem Good.purge_all {w : World σ} {fuel : Nat} (h : Good w) (h0 : w.live = [
   have hc := h'.inv.counted
   unfold Counted at hc
   rw [h'.arenas, hm] at hc
-  exact ⟨w', e, hm, BitVec.eq_of_toNat_eq hc⟩
+  exact ⟨w', e, ⟨as, xs, h'⟩, hm, BitVec.eq_of_toNat_eq hc⟩
 
 /-- The empty `Tree` is `Good`. -/
 theorem good_empty : Good (World.empty : World σ) :=
@@ -678,11 +680,11 @@ theorem run_good_needs_answer_allocAligned :
 clears the size word of the block of a live allocation: the block is free, and its size is 0. -/
 theorem run_good_needs_unmapped :
     let w := cexRun [.alloc (some 65536) 100]
-    Good w ∧ 64 ≤ 65560 ∧ ¬ Meets w (.outside 65560 0) ∧
+    Good w ∧ 65560 % 8 = 0 ∧ 64 ≤ 65560 ∧ ¬ Meets w (.outside 65560 0) ∧
       ∃ w', step 10 w (.outside 65560 0) = some w' ∧ ¬ Good w' := by
   refine ⟨cexRun_good ⟨meets_first (by decide +kernel), fun _ _ => trivial⟩ (by decide),
-    by decide, fun h => ?_, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
-  · exact absurd (h.2 (65536, 65536) (by decide +kernel)) (by decide)
+    by decide, by decide, fun h => ?_, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  · exact absurd (h.2.2 (65536, 65536) (by decide +kernel)) (by decide)
   · exact absurd (h.live (65568, 100) (by decide +kernel)).used (by decide +kernel)
 
 /-- **The headline theorem needs writes from outside to stay off the sentinels**, which are
@@ -690,11 +692,12 @@ theorem run_good_needs_unmapped :
 with a node at 72. -/
 theorem run_good_needs_past_sentinels :
     let w := cexRun [.alloc (some 65536) 100]
-    Good w ∧ (∀ r ∈ mapped w.s.log, 8 < r.1 ∨ r.1 + r.2 ≤ 8) ∧ ¬ Meets w (.outside 8 72) ∧
+    Good w ∧ 8 % 8 = 0 ∧ (∀ r ∈ mapped w.s.log, 8 < r.1 ∨ r.1 + r.2 ≤ 8) ∧
+      ¬ Meets w (.outside 8 72) ∧
       ∃ w', step 10 w (.outside 8 72) = some w' ∧ ¬ Good w' := by
   refine ⟨cexRun_good ⟨meets_first (by decide +kernel), fun _ _ => trivial⟩ (by decide),
-    by decide +kernel, fun h => absurd h.1 (by decide), _, step_some (by decide +kernel),
-    fun ⟨_, _, h⟩ => ?_⟩
+    by decide, by decide +kernel, fun h => absurd h.2.1 (by decide), _,
+    step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
   have hm := h.inv.list.last_mem (by decide +kernel) (by decide +kernel)
   exact absurd (h.inv.list.arena _ hm).1 (by decide +kernel)
 
