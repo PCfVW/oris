@@ -378,7 +378,8 @@ theorem split_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
         ((b + 16 + n.toNat) :: hand) ∧
       ((size s'.m b).toNat = n.toNat ∧ used s'.m b = used s.m b ∧
         next s'.m b = b + 16 + n.toNat ∧ next s'.m (b + 16 + n.toNat) = next s.m b ∧
-        used s'.m (next s.m b) = used s.m (next s.m b)) ∧
+        used s'.m (next s.m b) = used s.m (next s.m b) ∧ prev s'.m b = prev s.m b ∧
+        used s'.m (prev s.m b) = used s.m (prev s.m b)) ∧
       (∀ w, b + 16 ≤ w → w < b + 16 + n.toNat → rd s'.m w = rd s.m w) ∧
       s'.indexed = s.indexed ∧
       Evolves s (L ++ ⟨base, len, l ++ b :: r⟩ :: R) s'
@@ -432,8 +433,8 @@ theorem split_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
   refine ⟨_, hrun, h.relayout hL' (h.counted.edit rfl) rfl rfl (fun w hw => ?_) (fun d hd => ?_)
     (fun d => ?_) (List.nodup_cons.2 ⟨fun hm => hcn ((h.hand_iff c).1 hm).1.header,
       (List.nodup_append.1 h.once).2.1⟩) fun d hd h1 h2 => ?_,
-    ⟨hzb, hub, hnb, ?_, hus _ hN⟩, fun w h1 h2 => ?_, rfl, ?_, ?_, fun e => ?_,
-    blocks_edit (by simp)⟩
+    ⟨hzb, hub, hnb, ?_, hus _ hN, ?_, hus _ (hL.prev_header hbr)⟩, fun w h1 h2 => ?_, rfl, ?_, ?_,
+    fun e => ?_, blocks_edit (by simp)⟩
   · exact fr w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
       (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
   · have hdr := (h.free_stored hd).1
@@ -467,6 +468,8 @@ theorem split_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
       exact (h.coalesced d hd h1 h2).imp (List.mem_cons_of_mem _) (List.mem_cons_of_mem _)
   · show next m' c = _
     rw [next_eq]; dsimp only [Addr] at *; omega
+  · exact hdr_of_rd.1 (fr b (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+      (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega))
   · exact fr w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
       (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
   · intro d hd hu ho

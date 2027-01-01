@@ -29,6 +29,7 @@ import Oris.Mem.Stores
 import Oris.Mem.Coalesce
 import Oris.Mem.Edit
 import Oris.Mem.Search
+import Oris.Mem.Ops
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem
