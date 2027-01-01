@@ -23,6 +23,7 @@ import Oris.Mem.Tiled
 import Oris.Mem.Layout
 import Oris.Mem.View
 import Oris.Mem.WriteBack
+import Oris.Mem.FreeTree
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem

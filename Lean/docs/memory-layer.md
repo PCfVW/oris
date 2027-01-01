@@ -1080,7 +1080,8 @@ stores, `attach`, `detach` and `coalesce_block` (theorems 4 and 5), with its own
   both: each changed pointer holds the sentinel or a node of the tree.
 - Records 40 bytes apart are not enough. A node's key is its block's size, 8 bytes before the
   node, so nodes 40 bytes apart could have one's record cover the other's key. The relation asks
-  for 56 bytes; the headers of real blocks are at least 64 apart (`Tiled`).
+  for 48 bytes, a record and a size word (the plan said 56, more than is needed); the headers of
+  real blocks are at least 64 apart (`Tiled`).
 - The sentinel is all zero until its first touch (`treeHeadPtr`), so the relation has a fresh
   case, as `ListRing` does.
 
@@ -1098,7 +1099,7 @@ structure FreeTree (m : σ) (t : RBNode Addr) (g : Addr → List Addr) (L : List
   ordered, balanced, groups, keyed   -- the heap layer's, with key m and cmpWord
   stored   : ∀ x, Stored t g x ↔ x ∈ L
   nodup    : L.Nodup
-  apart    : L.Pairwise (56 bytes apart)
+  apart    : L.Pairwise (48 bytes apart)
   arena    : every node a multiple of 8, past the first page, its record ending below 2^63
 ```
 - Obligation 2 from the round trip of one record, its tag bits included; obligation 1 from

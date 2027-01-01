@@ -1,0 +1,217 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+import Oris.Mem.Layout
+import Oris.Mem.WriteBack
+import Oris.RB.Heap.Multi
+
+/-!
+# The memory layer: the free tree
+
+Step 4a of the memory layer (`Lean/docs/memory-layer.md`, §14): `tree.rs`'s free tree, whose
+nodes are the payloads of free blocks, in the same memory as the headers that hold its keys.
+
+- `FreeTree m t g L`: memory `m` holds the multi-tree (`Heap/Multi.lean`) of the nodes `L`, keyed
+  by their blocks' sizes; the nodes are far enough apart that no record covers another's record
+  or size (`NodesApart`).
+- `FreeTree.frame`: it depends on the sentinel's and the nodes' records and sizes only.
+- `FreeTree.touch`: `head_ptr`'s first touch keeps it.
+- §2's obligation 1: a counted operation changes only the records its write-back covers
+  (`insertWritesWithin`, `eraseWritesWithin`).
+-/
+
+namespace Oris.Mem
+open Oris.Arith (Usize)
+open RBTree (RBNode)
+open Oris.RB (Side InsertKind EraseKind)
+open Oris.RB.Heap
+
+/-- Nodes at `a` and `b` are at least 48 bytes apart: neither's 40-byte record covers the other's
+record, or the 8 bytes before it, which hold its block's size, its key. The headers of real blocks
+are at least 64 bytes apart (`Tiled`). -/
+def NodesApart (a b : Addr) : Prop := a + 48 ≤ b ∨ b + 48 ≤ a
+
+/-- Where a node may be: a multiple of 8, past the first page (so clear of the two sentinels), its
+record ending at most at `2^63`. -/
+structure NodeAt (a : Addr) : Prop where
+  /-- The node is past the first page. -/
+  page : 65536 ≤ a
+  /-- The node is a multiple of 8. -/
+  aligned : a % 8 = 0
+  /-- The node's record ends at most at `2^63`. -/
+  fits : a + 40 ≤ 2 ^ 63
+
+/-- **The free tree in memory**: the memory `m` holds, at `treeHead`, the multi-tree with attached
+nodes `t` and equal-size groups `g`, whose nodes are exactly `L`, keyed by the sizes of their
+blocks. Before the first touch (`treeHeadPtr`) the sentinel is all zero and the tree empty. -/
+structure FreeTree {σ : Type} [WordMem σ] (m : σ) (t : RBNode Addr) (g : Addr → List Addr)
+    (L : List Addr) : Prop where
+  /-- The sentinel is fresh and the tree empty, or memory holds the multi-tree. -/
+  state : (toAddr (rd m (childAddr treeHead .right)) = null ∧ t = .nil) ∨
+    MultiTree cmpWord (key m) (nodes m) treeHead t g
+  /-- `L` lists exactly the stored nodes. -/
+  stored : ∀ x, Stored t g x ↔ x ∈ L
+  /-- No node's record covers another's record or size word. -/
+  apart : L.Pairwise NodesApart
+  /-- Every node is where a node may be. -/
+  arena : ∀ a ∈ L, NodeAt a
+
+/-- `usize`'s order is transitive. -/
+instance : Std.TransCmp cmpWord := transCmp_comap (cmp := (compare : Nat → Nat → Ordering)) _
+
+/-- Nodes apart are distinct. -/
+theorem nodup_of_nodesApart {L : List Addr} (h : L.Pairwise NodesApart) : L.Nodup :=
+  h.imp fun {a b} hab e => by
+    subst e; unfold NodesApart at hab; dsimp only [Addr] at *; omega
+
+/-- The records the write-back covers, the sentinel's and the nodes', share no word. -/
+theorem recordsApart_of_nodes {L : List Addr} (h : L.Pairwise NodesApart)
+    (ha : ∀ a ∈ L, NodeAt a) : (treeHead :: L).Pairwise RecordsApart := by
+  refine List.pairwise_cons.2 ⟨fun a hm => ?_, h.imp fun {a b} hab => ?_⟩
+  · have := (ha a hm).page
+    unfold RecordsApart treeHead; dsimp only [Addr] at *; omega
+  · unfold NodesApart at hab; unfold RecordsApart; dsimp only [Addr] at *; omega
+
+variable {σ : Type} [WordMem σ]
+
+/-- A node's key depends on the 8 bytes before it alone. -/
+theorem key_congr {m m' : σ} {a : Addr} (ha : 16 ≤ a) (h : rd m' (a - 8) = rd m (a - 8)) :
+    key m' a = key m a := by
+  have e : sfAddr (headerOf a) = a - 8 := by
+    show a - 16 + 8 = a - 8
+    dsimp only [Addr] at *; omega
+  unfold key size; rw [e, h]
+
+/-- A tree is at most as deep as the number of stored nodes. -/
+theorem depth_le_of_stored {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    (hnd : t.toList.Nodup) (hS : ∀ x, Stored t g x ↔ x ∈ L) : t.depth ≤ L.length := by
+  have hd : ∀ t : RBNode Addr, t.depth ≤ t.toList.length := fun t => by
+    induction t with
+    | nil => exact Nat.zero_le _
+    | node c l v r ihl ihr =>
+      simp only [RBNode.depth, RBNode.toList_node, List.length_append, List.length_cons]; omega
+  exact Nat.le_trans (hd t) (hnd.length_le_of_subset fun x hx => (hS x).1 (.inl hx))
+
+/-- The free tree is at most as deep as the number of indexed nodes: what bounds the fuel. -/
+theorem FreeTree.depth_le {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    (hF : FreeTree m t g L) : t.depth ≤ L.length := by
+  refine depth_le_of_stored ?_ hF.stored
+  rcases hF.state with ⟨-, rfl⟩ | hM
+  · exact List.nodup_nil
+  · exact hM.tree.1.nodup
+
+/-- **The free tree depends on its own words only**: a memory that agrees on the records of the
+sentinel and the nodes, and on the nodes' size words, holds the same free tree. -/
+theorem FreeTree.frame {m m' : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    (hF : FreeTree m t g L)
+    (hr : ∀ a ∈ treeHead :: L, ∀ x, a ≤ x → x < a + 40 → rd m' x = rd m x)
+    (hk : ∀ a ∈ L, rd m' (a - 8) = rd m (a - 8)) : FreeTree m' t g L := by
+  refine ⟨?_, hF.stored, hF.apart, hF.arena⟩
+  rcases hF.state with ⟨h0, rfl⟩ | hM
+  · exact .inl ⟨by rw [hr treeHead List.mem_cons_self _ (by decide) (by decide)]; exact h0, rfl⟩
+  · refine .inr (hM.congr (readRec_congr (hr _ List.mem_cons_self)) (fun x hx => ?_)
+      fun x hx => ?_)
+    · exact readRec_congr (hr x (List.mem_cons_of_mem _ ((hF.stored x).1 hx)))
+    · have hx := (hF.stored x).1 hx
+      have := (hF.arena x hx).page
+      exact key_congr (by dsimp only [Addr] at *; omega) (hk x hx)
+
+/-- Writing only addresses that are below `2^64` and multiples of 4 keeps records encodable. -/
+theorem encodable_of_writes {V : Addr → Prop} {h H : Heap} (hW : Writes V h H)
+    (hV : ∀ v, V v → v < 2 ^ 64 ∧ v % 4 = 0) {a : Addr} (he : Encodable (h a)) :
+    Encodable (H a) where
+  left := (hW.left a).elim (fun e => e ▸ he.left) fun e => (hV _ e).1
+  right := (hW.right a).elim (fun e => e ▸ he.right) fun e => (hV _ e).1
+  prev := (hW.prev a).elim (fun e => e ▸ he.prev) fun e => (hV _ e).1
+  next := (hW.next a).elim (fun e => e ▸ he.next) fun e => (hV _ e).1
+  parent := (hW.parent a).elim (fun e => e ▸ he.parent) fun e => hV _ e
+
+/-- Every address the tree may write (`StoredOr`) fits a word and leaves the tag bits free. -/
+theorem FreeTree.values {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    (hF : FreeTree m t g L) {v : Addr} (hv : StoredOr treeHead t g v) :
+    v < 2 ^ 64 ∧ v % 4 = 0 := by
+  rcases hv with rfl | rfl | hv
+  · decide
+  · decide
+  · have h := hF.arena v ((hF.stored v).1 hv)
+    have h1 := h.fits
+    have h2 := h.aligned
+    dsimp only [Addr] at *; omega
+
+variable [LawfulWordMem σ]
+
+/-- **The first touch**: after `head_ptr`, memory holds the same multi-tree with its sentinel
+initialised, and no word outside the sentinel's record has changed. -/
+theorem FreeTree.touch {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    (hF : FreeTree m t g L) :
+    MultiTree cmpWord (key (treeHeadPtr m)) (nodes (treeHeadPtr m)) treeHead t g ∧
+      ∀ x : Addr, x < treeHead ∨ treeHead + 40 ≤ x → rd (treeHeadPtr m) x = rd m x := by
+  rcases hF.state with ⟨h0, rfl⟩ | hM
+  · have e : treeHeadPtr m = writeRec m treeHead
+        ⟨treeHead, treeHead, treeHead, treeHead, treeHead, false, .left⟩ := by
+      unfold treeHeadPtr; rw [h0]; rfl
+    rw [e]
+    have hr : nodes _ treeHead = _ := readRec_writeRec m treeHead
+      (r := ⟨treeHead, treeHead, treeHead, treeHead, treeHead, false, .left⟩)
+      ⟨by decide, by decide, by decide, by decide, by decide, by decide⟩
+    exact ⟨.nil ⟨by rw [hr]; exact .nil, by rw [hr], by rw [hr]⟩,
+      fun x hx => writeRec_frame m _ hx⟩
+  · have e : treeHeadPtr m = m := by
+      have h1 : toAddr (rd m (childAddr treeHead .right)) = treeHead := hM.tree.2.1
+      unfold treeHeadPtr; rw [h1]; rfl
+    rw [e]; exact ⟨hM, fun _ _ => rfl⟩
+
+/-- The first touch keeps the free tree. -/
+theorem FreeTree.touched {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    (hF : FreeTree m t g L) : FreeTree (treeHeadPtr m) t g L :=
+  ⟨.inr hF.touch.1, hF.stored, hF.apart, hF.arena⟩
+
+/-- **The write-back carries a multi-tree to memory**: when a heap holds a multi-tree for the keys
+in memory, writing back a list `W` of apart nodes that includes the stored ones gives a memory that
+holds the same free tree. The keys survive because no record covers a size word. -/
+theorem freeTree_writeBack {m : σ} {H : Heap} {t : RBNode Addr} {g : Addr → List Addr}
+    {W L : List Addr} (hM : MultiTree cmpWord (key m) H treeHead t g)
+    (hS : ∀ x, Stored t g x ↔ x ∈ L) (hsub : L.Sublist W) (hap : W.Pairwise NodesApart)
+    (har : ∀ a ∈ W, NodeAt a) (he : ∀ a, Encodable (H a)) :
+    FreeTree (writeBack m (treeHead :: W) H) t g L := by
+  have hn := nodes_writeBack (treeHead :: W) m H (recordsApart_of_nodes hap har) fun a _ => he a
+  have hmem := fun {x} (hx : Stored t g x) => hsub.subset ((hS x).1 hx)
+  refine ⟨.inr (hM.congr (hn _ List.mem_cons_self) (fun x hx => hn x (List.mem_cons_of_mem _
+    (hmem hx))) fun x hx => ?_), hS, hap.sublist hsub, fun a ha => har a (hsub.subset ha)⟩
+  have hxW := hmem hx
+  have hp := (har x hxW).page
+  refine key_congr (by dsimp only [Addr] at *; omega) (writeBack_frame _ m H fun a ha => ?_)
+  rcases List.mem_cons.1 ha with rfl | ha
+  · unfold treeHead; dsimp only [Addr] at *; omega
+  · have hxa := pairwise_mem (fun {_ _} (h : NodesApart _ _) => Or.symm h) hap hxW ha
+    unfold NodesApart at hxa; dsimp only [Addr] at *; omega
+
+/-- **§2's obligation 1, for `insert_counted`**: on the free tree, after the first touch, inserting
+a node that is not indexed changes no record but the sentinel's, the node's and the indexed nodes'.
+-/
+theorem insertWritesWithin {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    {node : Addr} {fuel : Nat} (hF : FreeTree m t g L) (hn : NodeAt node) (hnL : node ∉ L)
+    (hf : L.length + 1 ≤ fuel) : InsertWritesWithin fuel (treeHeadPtr m) L node := by
+  intro H kind rot hH a ha
+  have hM := hF.touch.1
+  have hpage := hn.page
+  have hnh : node ≠ treeHead := by unfold treeHead; dsimp only [Addr] at *; omega
+  have hn0 : node ≠ null := by unfold null; dsimp only [Addr] at *; omega
+  have hd := hF.depth_le
+  obtain ⟨H', _, _, _, _, hH', -, -, -, -, hoff, -⟩ :=
+    hM.insert (fuel := fuel) hnh hn0 (fun h => hnL ((hF.stored node).1 h)) (by omega)
+  obtain rfl : H = H' := congrArg Prod.fst (Option.some.inj (hH.symm.trans hH'))
+  simp only [List.mem_cons, not_or] at ha
+  exact hoff a ha.1 ha.2.1 fun h => ha.2.2 ((hF.stored a).1 h)
+
+/-- **§2's obligation 1, for `erase_counted`**: on the free tree, after the first touch, erasing an
+indexed node changes no record but the sentinel's and the indexed nodes'. -/
+theorem eraseWritesWithin {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    {node : Addr} {fuel : Nat} (hF : FreeTree m t g L) (hn : node ∈ L) (hf : L.length ≤ fuel) :
+    EraseWritesWithin fuel (treeHeadPtr m) L node := by
+  intro H kind rot hH a ha
+  obtain ⟨H', _, _, _, _, hH', -, -, -, -, hoff, -⟩ := hF.touch.1.erase (fuel := fuel)
+    (by decide) ((hF.stored node).2 hn) (Nat.le_trans hF.depth_le hf)
+  obtain rfl : H = H' := congrArg Prod.fst (Option.some.inj (hH.symm.trans hH'))
+  simp only [List.mem_cons, not_or] at ha
+  exact hoff a ha.1 fun h => ha.2 ((hF.stored a).1 h)
+
+end Oris.Mem

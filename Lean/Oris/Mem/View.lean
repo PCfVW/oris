@@ -33,8 +33,9 @@ records it may have written are written back (`writeBack`).
   Rust writes only the words it changes, one at a time. The model relies on the heap layer's
   operation writing nothing outside that list and on the records not overlapping, so that the
   words it rewrites unchanged keep their values: §2's two obligations, stated here
-  (`InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack`). The second is proven in
-  `Mem/WriteBack.lean` (`writeBack_readsBack`); step 4 proves the first.
+  (`InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack`). They are proven in
+  `Mem/FreeTree.lean` (`insertWritesWithin`, `eraseWritesWithin`) and `Mem/WriteBack.lean`
+  (`writeBack_readsBack`).
 - The heap layer's own departures (its loops' fuel) carry over.
 -/
 
@@ -159,11 +160,12 @@ def treeSucc (fuel : Nat) (m : σ) (node : Addr) : Option (σ × Option Addr) :=
 /-- `rbtree.rs` `next(node)` on memory: the node's right chain neighbour. -/
 def treeNext (m : σ) (node : Addr) : Addr := Oris.RB.Heap.next (nodes m) node
 
-/-! ## §2's two obligations, stated for step 4
+/-! ## §2's two obligations, stated
 
 These are propositions, not theorems. `writeBack_readsBack` (`Mem/WriteBack.lean`) proves the
-second as it stands. Step 4 proves the first under the invariant (`Inv`, §3), whose `tree` part
-says that `L` holds exactly the indexed nodes. -/
+second as it stands. `insertWritesWithin` and `eraseWritesWithin` (`Mem/FreeTree.lean`) prove
+the first on a memory that holds the free tree of `L` (`FreeTree`), so that `L` lists exactly the
+indexed nodes. -/
 
 /-- Obligation 1, for `insert_counted`: every record the heap layer's operation changes is in
 `treeHead :: node :: L`. -/
