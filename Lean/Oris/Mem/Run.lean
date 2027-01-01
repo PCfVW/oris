@@ -674,6 +674,30 @@ theorem run_good_needs_answer_allocAligned :
     exact absurd this (by decide +kernel)
   · exact absurd h.once (by decide +kernel)
 
+/-- **The headline theorem needs writes from outside to stay out of the mapped regions.** One that
+clears the size word of the block of a live allocation: the block is free, and its size is 0. -/
+theorem run_good_needs_unmapped :
+    let w := cexRun [.alloc (some 65536) 100]
+    Good w ∧ 64 ≤ 65560 ∧ ¬ Meets w (.outside 65560 0) ∧
+      ∃ w', step 10 w (.outside 65560 0) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexRun_good ⟨meets_first (by decide +kernel), fun _ _ => trivial⟩ (by decide),
+    by decide, fun h => ?_, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  · exact absurd (h.2 (65536, 65536) (by decide +kernel)) (by decide)
+  · exact absurd (h.live (65568, 100) (by decide +kernel)).used (by decide +kernel)
+
+/-- **The headline theorem needs writes from outside to stay off the sentinels**, which are
+`tree.rs`'s own words, in no mapped region. One that changes the list's `prev`: the list would end
+with a node at 72. -/
+theorem run_good_needs_past_sentinels :
+    let w := cexRun [.alloc (some 65536) 100]
+    Good w ∧ (∀ r ∈ mapped w.s.log, 8 < r.1 ∨ r.1 + r.2 ≤ 8) ∧ ¬ Meets w (.outside 8 72) ∧
+      ∃ w', step 10 w (.outside 8 72) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexRun_good ⟨meets_first (by decide +kernel), fun _ _ => trivial⟩ (by decide),
+    by decide +kernel, fun h => absurd h.1 (by decide), _, step_some (by decide +kernel),
+    fun ⟨_, _, h⟩ => ?_⟩
+  have hm := h.inv.list.last_mem (by decide +kernel) (by decide +kernel)
+  exact absurd (h.inv.list.arena _ hm).1 (by decide +kernel)
+
 /-! ### `realloc`, `realloc_aligned` and `resize` -/
 
 /-- The state of the theorems below: one live allocation of 100 bytes, at 65568. -/

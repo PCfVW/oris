@@ -16,6 +16,9 @@ the two laws: `purge` gives back to the OS exactly the arenas that are one free 
   it leaves no idle arena.
 - **No unmapped word matters** (`purgeWith_spec`): all of it holds if each arena's words change in
   any way the moment it is unmapped.
+- **What they need**: the invariant (`purge_spec_needs_inv`), the first blocks near their bases for
+  the last point of `purge_spec` (`purge_spec_needs_fronts`), and words that change in the region
+  unmapped only (`purgeWith_spec_needs_scrubs`).
 -/
 
 namespace Oris.Mem
@@ -444,7 +447,8 @@ unmaps are idle, the others stay, and the invariant holds on them, with an empty
 allocation keeps its place, its size and its data. If every arena's first block is where `Near`
 says, which holds in every run (`run_good`), none that is idle is left. All of it whatever becomes
 of the words of an arena once it is unmapped (`scrub`). The fuel is two more than the number of
-indexed nodes: the flush may index one. -/
+indexed nodes: the flush may index one. `purge_spec_needs_inv`, `purge_spec_needs_fronts` and
+`purgeWith_spec_needs_scrubs` show that each condition is needed. -/
 theorem purgeWith_spec {scrub : σ → Addr → Usize → σ} (hscr : Scrubs scrub) {s : State σ}
     {as : List Arena} {xs : List Addr} {fuel : Nat} (h : Inv s as xs [])
     (hf : s.indexed.length + 2 ≤ fuel) :
@@ -541,5 +545,86 @@ theorem purge_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel : Nat
       Evolves s as s' as' none none := by
   have := purgeWith_spec (scrub := fun m _ _ => m) (fun _ _ _ _ _ => rfl) h hf
   rwa [purgeWith_id] at this
+
+/-! ## Each condition is needed -/
+
+/-- A `purge` that does not run out of fuel, with its result as a term, so that only the kernel
+computes it. -/
+private theorem purgeWith_isSome {scrub : Mem → Addr → Usize → Mem} {fuel : Nat} {s : State Mem}
+    (h : (purgeWith scrub fuel s).isSome = true) :
+    purgeWith scrub fuel s = some ((), ((purgeWith scrub fuel s).getD ((), State.empty)).2) := by
+  obtain ⟨⟨⟨⟩, s'⟩, e⟩ := Option.isSome_iff_exists.1 h
+  rw [e]; rfl
+
+/-- `purge_spec_needs_inv`'s state: one arena of one page, whose one block, 65552, is cached and
+used, as when a program writes through a freed pointer. -/
+private noncomputable def cexReused : State Mem := { cexCut [] [65552] with mr := some 65552 }
+
+/-- **`purge_spec` needs the invariant.** The cached block is used: `purge` unmaps its arena, and
+what the block holds is lost. -/
+theorem purge_spec_needs_inv :
+    (¬ ∃ xs, Inv cexReused [⟨65536, 65536, [65552]⟩] xs []) ∧ cexReused.indexed.length + 2 ≤ 3 ∧
+    ∃ s', purge 3 cexReused = some ((), s') ∧
+      ¬ ∃ as', Evolves cexReused [⟨65536, 65536, [65552]⟩] s' as' none none := by
+  rw [← purgeWith_id]
+  refine ⟨fun ⟨xs, h⟩ => ?_, by decide +kernel, _, purgeWith_isSome (by decide +kernel),
+    fun ⟨as', h⟩ => ?_⟩
+  · exact absurd (h.free (b := 65552) (by simp [held, cexReused])).2 (by decide +kernel)
+  · obtain ⟨⟨a, ha, -⟩, -⟩ := h.kept 65552 (real_iff.2 (by decide)) (by decide +kernel) (by simp)
+    have := (h.arenas (by decide +kernel)).trans (b := _) (c := []) (by decide +kernel)
+    rw [List.map_eq_nil_iff.1 this] at ha
+    cases ha
+
+/-- `purge_spec_needs_fronts`'s state: one arena of one page, whose one block, free and cached, is
+64 bytes after the base: a shift by 48 bytes, which `alignBlock_spec` rules out. -/
+private noncomputable def cexSkipped : State Mem :=
+  match shift 65552 48 (cexCut [] []) with
+  | some (b, s) => { s with mr := some b }
+  | none => State.empty
+
+/-- **`purge_spec`'s last but one clause needs the arenas' first blocks near their bases.** The
+block has 65,440 bytes, less than the 65,448 of `min_purgeable`: `purge` leaves its idle arena
+mapped. -/
+theorem purge_spec_needs_fronts :
+    Inv cexSkipped [⟨65536, 65536, [65600]⟩] [] [] ∧ cexSkipped.indexed.length + 2 ≤ 3 ∧
+    (¬ ∀ a ∈ [(⟨65536, 65536, [65600]⟩ : Arena)], a.Fronted) ∧
+    ∃ s', purge 3 cexSkipped = some ((), s') ∧
+      ¬ ∃ as' xs', Inv s' as' xs' [] ∧ (∀ a ∈ as', ¬ Idle s'.m a) ∧
+        Evolves cexSkipped [⟨65536, 65536, [65600]⟩] s' as' none none := by
+  rw [← purgeWith_id]
+  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, fun h => ?_, _,
+    purgeWith_isSome (by decide +kernel), fun ⟨as', xs', hI, hid, h⟩ => ?_⟩
+  · obtain ⟨b, hb, hn⟩ := h _ (List.mem_singleton.2 rfl)
+    rw [← Option.some.inj hb] at hn
+    exact absurd hn (by unfold Near; decide)
+  · have := (h.arenas (by decide +kernel)).trans (b := _) (c := [(65536, 65536)])
+      (by decide +kernel)
+    obtain ⟨a, as₂, rfl, ha, -⟩ := List.map_eq_cons_iff.1 this
+    obtain ⟨base, len, bs⟩ := a
+    cases ha
+    have e := Tiled.unique (base := 65536) (len := 65536) (ys := [65600])
+      (hI.layout.tiled _ List.mem_cons_self) (by decide +kernel)
+    exact hid _ List.mem_cons_self ⟨65600, e, by decide +kernel⟩
+
+/-- `purgeWith_spec_needs_scrubs`'s state: two arenas of one page, the one at 65536 a used block,
+the one at 131072 a free one, cached. -/
+private noncomputable def cexTwoArenas : State Mem :=
+  match grow 0 (some 131072) 256 (cexCut [] [65552]) with
+  | some (b, s) => { s with mr := b }
+  | none => State.empty
+
+/-- **`purgeWith_spec` needs `scrub` to stay in the region unmapped.** Here it clears the size word
+of a block of the other arena: the block is no longer used. -/
+theorem purgeWith_spec_needs_scrubs :
+    let scrub : Mem → Addr → Usize → Mem := fun m _ _ => wr m 65560 0
+    let as : List Arena := [⟨131072, 65536, [131088]⟩, ⟨65536, 65536, [65552]⟩]
+    ¬ Scrubs scrub ∧ Inv cexTwoArenas as [] [] ∧ cexTwoArenas.indexed.length + 2 ≤ 3 ∧
+    ∃ s', purgeWith scrub 3 cexTwoArenas = some ((), s') ∧
+      ¬ ∃ as', Evolves cexTwoArenas as s' as' none none := by
+  refine ⟨fun h => ?_, Checks.inv (by decide +kernel), by decide +kernel, _,
+    purgeWith_isSome (by decide +kernel), fun ⟨as', h⟩ => ?_⟩
+  · exact absurd (h cexTwoArenas.m 131072 65536 65560 (.inl (by decide))) (by decide +kernel)
+  · exact absurd (h.kept 65552 (real_iff.2 (by decide)) (by decide +kernel) (by simp)).2.1
+      (by decide +kernel)
 
 end Oris.Mem
