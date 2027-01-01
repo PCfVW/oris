@@ -449,7 +449,8 @@ contract).
 | `Oris/Mem/Route.lean` | `orisnik.rs`'s routing, the bucket path an input, with its departures |
 | `Oris/Mem/Rd.lean` | Reading after writes, over any memory with the laws: the `simp` lemmas the memory layer's proofs start from, a link's and a header's, and the block primitives' write sets |
 | `Oris/Mem/Ring.lean` | Theorem 3: `push_back` and `unlink_node` keep the list a ring (`ListRing`) |
-| `Oris/Mem/Tiled.lean` | The tiling of an arena (`Tiled`); theorem 2 for every block primitive but `add_block` |
+| `Oris/Mem/Tiled.lean` | The tiling of an arena (`Tiled`); theorem 2 for every block primitive |
+| `Oris/Mem/Layout.lean` | The layout over every arena (`Layout`) and the byte counter (`Counted`); the block primitives and `grow` keep them |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer; `MemReplay.lean`, the trace corpus through the memory layer's model) |
 | `docs/` | Design notes (`heap-layer.md`, `memory-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
 | `RBTree/` | Vendored, verbatim |

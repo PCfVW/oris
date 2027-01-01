@@ -6,7 +6,8 @@ import Oris.Mem.Tree
 /-!
 # The tiling of an arena
 
-Step 3b-i of the memory layer (`Lean/docs/memory-layer.md`, §4 theorem 2 and §12). An arena,
+Step 3b of the memory layer, for one arena (`Lean/docs/memory-layer.md`, §4 theorem 2, §12 and
+§13; `Mem/Layout.lean` is about every arena at once). An arena,
 `base` to `base + len`, is tiled by block headers: `add_block` (`Rust/src/tree.rs`) lays out a
 front fence at `base`, a back fence 16 bytes before the end, and real blocks between them, and
 every block primitive keeps the headers linked, each block running from its header to the next
@@ -1046,8 +1047,9 @@ theorem shift_run (s : State σ) (bl : Addr) (offs : Usize) :
 calls `coalesce_block`, which finds a fence on each side and does nothing. It assumes nothing of
 the memory before: every header it lays out ends with a size and a flag it wrote. -/
 
-/-- The memory after `add_block`'s header writes, before its `coalesce_block`: `addBlock`'s own
-writes, in its order (`addBlock_eq`). -/
+/-- **Proof device** (`CONVENTIONS.md` § *Proof devices*): the memory after `addBlock`'s eleven
+header writes, in its order, before its `coalesce_block`; `addBlock_eq` proves that `addBlock`
+performs exactly them. -/
 def addBlockMem (m : σ) (base : Addr) (sz : Usize) : σ :=
   let realFront := mem base
   let endFence := base + (sz - BLOCK_HEADER).toNat

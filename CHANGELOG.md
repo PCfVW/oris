@@ -12,6 +12,17 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the layout over every arena** (step 3b-ii of `Lean/docs/memory-layer.md`;
+  `Lean/Oris/Mem/Layout.lean`), which completes theorem 2. `addBlock_spec`: `add_block` lays out
+  an arena over any prior contents, with one unused block. `Layout` states that every arena is
+  tiled, on whole pages, and that no two overlap; `Counted`, that `allocated_bytes` is the sum of
+  their lengths. On the model's functions, `split_layout`, `shift_layout` and `merge_layout` each
+  edit one arena's block list and change no word outside it, `setUsed_layout` and
+  `setUnused_layout` edit none, and `grow_spec` adds an arena and its bytes, for an `os::map`
+  answer disjoint from every arena (`grow_none`: without an answer, nothing changes). The
+  `_needs_` theorems `addBlock_spec_needs_min`, `_needs_multiple`, `grow_spec_needs_size`,
+  `_needs_disjoint`, `split_layout_needs_disjoint` and `shift_layout_needs_disjoint` show
+  conditions needed.
 - **Lean: the block primitives keep an arena tiled** (step 3b-i of `Lean/docs/memory-layer.md`;
   `Lean/Oris/Mem/Tiled.lean`), theorem 2 but for `add_block`. `Tiled m base len xs` states an
   arena's layout, a front fence, the real blocks `xs` and a back fence, linked by their headers;
