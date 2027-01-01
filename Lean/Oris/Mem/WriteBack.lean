@@ -117,4 +117,29 @@ theorem writeBack_readsBack (L : List Addr) : WriteBackReadsBack σ L := fun m h
     have := hx a ha
     dsimp only [Addr] at *; omega⟩
 
+/-! ## Each hypothesis is needed -/
+
+/-- **`writeBack_readsBack` needs the records apart**: with two records 8 bytes apart, the second
+written covers words of the first, which does not read back. -/
+theorem writeBack_readsBack_needs_apart :
+    ∃ h : Heap, (¬ [65536, 65544].Pairwise RecordsApart) ∧
+      (∀ a ∈ [65536, 65544], Encodable (h a)) ∧
+      ¬ ∀ a ∈ [65536, 65544], nodes (writeBack (WordMem.empty : Mem) [65536, 65544] h) a = h a := by
+  refine ⟨fun a => { right := a }, by unfold RecordsApart; decide, fun a ha => ?_, fun h => ?_⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl <;>
+      exact ⟨by decide, by decide, by decide, by decide, by decide⟩
+  · have := congrArg NodeRec.right (h 65536 (by decide))
+    exact absurd this (by decide +kernel)
+
+/-- **`writeBack_readsBack` needs the records encodable**: a `parent` of 2 reads back as 0, its bit
+taken for the side's. -/
+theorem writeBack_readsBack_needs_encodable :
+    ∃ h : Heap, [65536].Pairwise RecordsApart ∧ ¬ Encodable (h 65536) ∧
+      ¬ ∀ a ∈ [65536], nodes (writeBack (WordMem.empty : Mem) [65536] h) a = h a := by
+  refine ⟨fun _ => { parent := 2 }, List.pairwise_singleton _ _,
+    fun h => absurd h.parent.2 (by decide), fun h => ?_⟩
+  have := congrArg NodeRec.parent (h 65536 (by decide))
+  exact absurd this (by decide +kernel)
+
 end Oris.Mem

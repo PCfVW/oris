@@ -18,6 +18,10 @@ nodes are the payloads of free blocks, in the same memory as the headers that ho
   (`insertWritesWithin`, `eraseWritesWithin`).
 - `treeInsert_spec`: `insert_counted` keeps the free tree, and writes nowhere else.
 - `treeErase_spec`: `erase_counted` keeps the free tree, and writes nowhere else.
+- **Each hypothesis about the starting state is needed**: `treeInsert_spec_needs_apart`,
+  `_needs_fresh`, `_needs_page`, `_needs_aligned`, `_needs_fits`, `_needs_freeTree`;
+  `treeErase_spec_needs_member`, `_needs_freeTree`; `FreeTree.frame_needs_sizes`. Not shown for
+  the records of `FreeTree.frame`, which hold the tree itself.
 -/
 
 namespace Oris.Mem
@@ -271,5 +275,282 @@ theorem treeErase_spec {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : 
       encodable_of_writes hW (fun v hv => hF.values hv) (encodable_readRec _ a)
     rw [hS', hF.stored, (nodup_of_nodesApart hF.apart).mem_erase_iff]
   · rw [writeBack_frame _ _ H hx]; exact h0 x (hx _ List.mem_cons_self)
+
+/-! ## Each hypothesis is needed
+
+The starting memories are runs of the model from a memory holding sizes alone, so that
+`treeInsert_spec` and `treeErase_spec` prove they hold the free tree. What fails afterwards is
+`Holds`, shown by the kernel refuting a decidable consequence of it (`looksLike`). -/
+
+/-- A subtree's nodes in order, read from a heap at a slot, checking each node's `parent` and side;
+`none` when one is wrong or the fuel runs out. Used by the `_needs_` theorems below. -/
+private noncomputable def inorder (h : Heap) (head : Addr) :
+    Nat → Addr → Addr → Side → Option (List Addr)
+  | 0, a, _, _ => if a = head then some [] else none
+  | n + 1, a, p, s =>
+    if a = head then some []
+    else if (h a).parent = p ∧ (h a).side = s then
+      match inorder h head n (h a).left a .left, inorder h head n (h a).right a .right with
+      | some l, some r => some (l ++ a :: r)
+      | _, _ => none
+    else none
+
+/-- On a heap that represents a tree, `inorder` reads its nodes. -/
+private theorem inorder_of_rep {h : Heap} {head a p : Addr} {s : Side} {t : RBNode Addr}
+    (hr : Rep h head a p s t) : ∀ {n}, t.depth ≤ n → inorder h head n a p s = some t.toList := by
+  induction hr with
+  | nil => intro n _; cases n <;> simp [inorder]
+  | @node a p s c l r ha _ hp hs _ _ _ ihl ihr =>
+    intro n hn
+    cases n with
+    | zero => simp [RBNode.depth] at hn
+    | succ n =>
+      simp only [RBNode.depth] at hn
+      simp [inorder, ha, hp, hs, ihl (n := n) (by omega), ihr (n := n) (by omega)]
+
+/-- A decidable consequence of `Holds` (`looksLike_of`): the nodes read in order have increasing
+keys, and every node of `L` is among them or has a null `parent`, as a group's members do. The
+`_needs_` theorems refute it. -/
+private noncomputable def looksLike (m : Mem) (L : List Addr) : Bool :=
+  match inorder (nodes m) treeHead L.length (nodes m treeHead).left treeHead .left with
+  | none => false
+  | some l => decide (l.Pairwise fun a b => (key m a).toNat < (key m b).toNat) &&
+      L.all fun x => decide (x ∈ l) || decide ((nodes m x).parent = null)
+
+/-- A memory that holds the free tree of `L` looks like it. -/
+private theorem looksLike_of {m : Mem} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    (hM : MultiTree cmpWord (key m) (nodes m) treeHead t g) (hS : ∀ x, Stored t g x ↔ x ∈ L) :
+    looksLike m L = true := by
+  have hd : t.depth ≤ L.length := depth_le_of_stored hM.tree.1.nodup hS
+  unfold looksLike
+  rw [inorder_of_rep hM.tree.1 hd]
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.or_eq_true]
+  constructor
+  · have := transCmp_comap (cmp := cmpWord) (key m)
+    refine (RBNode.ordered_iff.1 hM.ordered).imp fun {a b} h => ?_
+    have h := RBNode.cmpLT_iff.1 h
+    exact Nat.compare_eq_lt.1 h
+  · intro x hx
+    rcases (hS x).2 hx with h | ⟨a, ha, h⟩
+    · exact .inl h
+    · exact .inr (hM.groups.detached a ha x h)
+
+/-- The memory after an insert, for the counterexamples. -/
+private noncomputable def ins (m : Mem) (L : List Addr) (node : Addr) : Mem :=
+  match treeInsert (L.length + 1) m L node with
+  | some (m, _) => m
+  | none => m
+
+/-- `ins` keeps the free tree: how the counterexamples' starting memories are built. -/
+private theorem freeTree_ins {m : Mem} {L : List Addr} {node : Addr} (h : ∃ t g, FreeTree m t g L)
+    (hn : NodeAt node) (hap : ∀ b ∈ L, NodesApart node b) :
+    ∃ t g, FreeTree (ins m L node) t g (node :: L) := by
+  obtain ⟨t, g, h⟩ := h
+  obtain ⟨m', _, _, t', g', e, h', -⟩ := treeInsert_spec h hn hap (Nat.le_refl _)
+  exact ⟨t', g', by unfold ins; rw [e]; exact h'⟩
+
+/-- The memory holding only the given nodes' sizes, each in the word before its node. -/
+private noncomputable def sizes (l : List (Addr × Nat)) : Mem :=
+  l.foldl (fun m p => wr m (p.1 - 8) (ofAddr p.2)) (WordMem.empty : Mem)
+
+
+/-- The memory after an erase, for the counterexamples. -/
+private noncomputable def del (m : Mem) (L : List Addr) (node : Addr) : Mem :=
+  match treeErase L.length m L node with
+  | some (m, _) => m
+  | none => m
+
+/-- `del` keeps the free tree. -/
+private theorem freeTree_del {m : Mem} {L : List Addr} {node : Addr} (h : ∃ t g, FreeTree m t g L)
+    (hn : node ∈ L) : ∃ t g, FreeTree (del m L node) t g (L.erase node) := by
+  obtain ⟨t, g, h⟩ := h
+  obtain ⟨m', _, _, t', g', e, h', -⟩ := treeErase_spec h hn (Nat.le_refl _)
+  exact ⟨t', g', by unfold del; rw [e]; exact h'⟩
+
+/-- Memory holds a valid multi-tree whose nodes are exactly `L`: `FreeTree` without what it says of
+`L` itself, so that the `_needs_` theorems falsify more than a restated hypothesis. -/
+def Holds (m : Mem) (L : List Addr) : Prop :=
+  ∃ t g, MultiTree cmpWord (key m) (nodes m) treeHead t g ∧ ∀ x, Stored t g x ↔ x ∈ L
+
+/-- What does not look like the free tree of `L` does not hold it. -/
+private theorem not_holds {m : Mem} {L : List Addr} (h : looksLike m L = false) : ¬ Holds m L :=
+  fun ⟨_, _, hM, hS⟩ => by rw [looksLike_of hM hS] at h; cases h
+
+/-- An insert whose memory does not look like the free tree does not keep it. -/
+private theorem not_insert {m : Mem} {L : List Addr} {node : Addr}
+    (h : looksLike (ins m L node) (node :: L) = false) :
+    ¬ ∃ m' kind rot, treeInsert (L.length + 1) m L node = some (m', kind, rot) ∧
+      Holds m' (node :: L) := by
+  rintro ⟨m', kind, rot, e, h'⟩
+  refine not_holds h ?_
+  unfold ins; rw [e]; exact h'
+
+/-- An erase whose memory does not look like the free tree does not keep it. -/
+private theorem not_erase {m : Mem} {L : List Addr} {node : Addr}
+    (h : looksLike (del m L node) (L.erase node) = false) :
+    ¬ ∃ m' kind rot, treeErase L.length m L node = some (m', kind, rot) ∧
+      Holds m' (L.erase node) := by
+  rintro ⟨m', kind, rot, e, h'⟩
+  refine not_holds h ?_
+  unfold del; rw [e]; exact h'
+
+/-- An initialised sentinel whose tree does not look like `L`'s is not its free tree. -/
+private theorem not_freeTree {m : Mem} {L : List Addr} (h0 : rd m (treeHead + 8) ≠ 0)
+    (h : looksLike m L = false) : ¬ ∃ t g, FreeTree m t g L := by
+  rintro ⟨t, g, hF⟩
+  rcases hF.state with ⟨e, -⟩ | hM
+  · exact h0 (BitVec.eq_of_toNat_eq e)
+  · exact not_holds h ⟨t, g, hM, hF.stored⟩
+
+/-- Before any insert, the free tree is empty. -/
+private theorem freeTree_sizes (l : List (Addr × Nat)) (h : rd (sizes l) (treeHead + 8) = 0) :
+    ∃ t g, FreeTree (sizes l) t g [] :=
+  ⟨.nil, fun _ => [], .inl ⟨congrArg toAddr h, rfl⟩, fun x => by simp [Stored], .nil,
+    fun a ha => by simp at ha⟩
+
+/-- A free tree of one node, `65600`, of size `s`, with the sizes of nodes to come. Used by
+`cexCovered` and `cexTwoNodes`. -/
+private noncomputable def cexOneNode (s : Nat) (l : List (Addr × Nat)) : Mem :=
+  ins (sizes ((65600, s) :: l)) [] 65600
+
+/-- `cexOneNode` holds the free tree of its node. -/
+private theorem cexOneNode_freeTree (s : Nat) (l : List (Addr × Nat))
+    (h : rd (sizes ((65600, s) :: l)) (treeHead + 8) = 0) :
+    ∃ t g, FreeTree (cexOneNode s l) t g [65600] :=
+  freeTree_ins (freeTree_sizes _ h) ⟨by decide, by decide, by decide⟩ (by simp)
+
+/-- A free tree of two nodes, `65600` (size 64) and `65728` (size 128), and the sizes of two more:
+the memory of `treeInsert_spec_needs_fresh`, `_needs_aligned` and `FreeTree.frame_needs_sizes`. -/
+private noncomputable def cexTwoNodes : Mem :=
+  ins (cexOneNode 64 [(65728, 128), (65824, 96), (65826, 96)]) [65600] 65728
+
+/-- `cexTwoNodes` holds the free tree of its two nodes. -/
+private theorem cexTwoNodes_freeTree : ∃ t g, FreeTree cexTwoNodes t g [65728, 65600] :=
+  freeTree_ins (cexOneNode_freeTree _ _ (by decide +kernel)) ⟨by decide, by decide, by decide⟩
+    (by unfold NodesApart; decide)
+
+/-- `treeInsert_spec_needs_apart`'s memory: the node `65600` (size 64) indexed, and a size 128
+before `65560`. -/
+private noncomputable def cexCovered : Mem := cexOneNode 64 [(65560, 128)]
+
+/-- **`treeInsert_spec` needs the node's record clear of the others' sizes**: `65560`'s record ends
+where `65600`'s begins, so the two share no word, but its `parent` word is `65600`'s size. The
+insert gives `65600` a size larger than 128, and the tree is out of order. -/
+theorem treeInsert_spec_needs_apart :
+    (∃ t g, FreeTree cexCovered t g [65600]) ∧ NodeAt 65560 ∧
+      (¬ ∀ b ∈ [65600], NodesApart 65560 b) ∧ (∀ b ∈ [65600], RecordsApart 65560 b) ∧
+      ¬ ∃ m' kind rot, treeInsert 2 cexCovered [65600] 65560 = some (m', kind, rot) ∧
+        Holds m' [65560, 65600] :=
+  ⟨cexOneNode_freeTree _ _ (by decide +kernel), ⟨by decide, by decide, by decide⟩,
+    by unfold NodesApart; decide, by unfold RecordsApart; decide, not_insert (by decide +kernel)⟩
+
+/-- **`treeInsert_spec` needs the node not indexed already**, which the same hypothesis asks (no
+node is apart from itself): inserting `65600` a second time chains it to itself, and its tree is
+lost. -/
+theorem treeInsert_spec_needs_fresh :
+    (∃ t g, FreeTree cexTwoNodes t g [65728, 65600]) ∧ NodeAt 65600 ∧
+      (¬ ∀ b ∈ [65728, 65600], NodesApart 65600 b) ∧
+      ¬ ∃ m' kind rot, treeInsert 3 cexTwoNodes [65728, 65600] 65600 = some (m', kind, rot) ∧
+        Holds m' [65728, 65600] := by
+  refine ⟨cexTwoNodes_freeTree, ⟨by decide, by decide, by decide⟩,
+    by unfold NodesApart; decide, ?_⟩
+  rintro ⟨m', kind, rot, e, h'⟩
+  have h : looksLike (ins cexTwoNodes [65728, 65600] 65600) [65728, 65600] = false := by
+    decide +kernel
+  have hi : ins cexTwoNodes [65728, 65600] 65600 = m' := by
+    show (match treeInsert 3 cexTwoNodes [65728, 65600] 65600 with
+      | some (m, _) => m
+      | none => cexTwoNodes) = m'
+    rw [e]
+  exact not_holds h (hi ▸ h')
+
+/-- **`treeInsert_spec` needs the node past the first page**: at `16`, the node's right child word
+is the sentinel's left, its root, which the write-back then overwrites, and the node is lost. -/
+theorem treeInsert_spec_needs_page :
+    (∃ t g, FreeTree (WordMem.empty : Mem) t g []) ∧
+      (¬ 65536 ≤ (16 : Addr)) ∧ (16 : Addr) % 8 = 0 ∧ (16 : Addr) + 40 ≤ 2 ^ 63 ∧
+      ¬ ∃ m' kind rot, treeInsert 1 (WordMem.empty : Mem) [] 16 = some (m', kind, rot) ∧
+        Holds m' [16] :=
+  ⟨freeTree_sizes [] rfl, by decide, by decide, by decide, not_insert (by decide +kernel)⟩
+
+/-- **`treeInsert_spec` needs the node aligned**: `65826` is not a multiple of 4. A rotation puts
+it at the root, and its children's `parent` words, whose two low bits are the colour and the side,
+cannot hold it. (The encoding asks for a multiple of 4: `Encodable`.) -/
+theorem treeInsert_spec_needs_aligned :
+    (∃ t g, FreeTree cexTwoNodes t g [65728, 65600]) ∧
+      65536 ≤ (65826 : Addr) ∧ (¬ (65826 : Addr) % 8 = 0) ∧ (65826 : Addr) + 40 ≤ 2 ^ 63 ∧
+      (∀ b ∈ [65728, 65600], NodesApart 65826 b) ∧
+      ¬ ∃ m' kind rot, treeInsert 3 cexTwoNodes [65728, 65600] 65826 = some (m', kind, rot) ∧
+        Holds m' [65826, 65728, 65600] :=
+  ⟨cexTwoNodes_freeTree, by decide, by decide, by decide, by unfold NodesApart; decide,
+    not_insert (by decide +kernel)⟩
+
+/-- **`treeInsert_spec` needs the node's address to fit**: `2^64 + 65536` is stored as `65536`, and
+the root's record is not where the sentinel says. (The encoding asks for an address below `2^64`:
+`Encodable`.) -/
+theorem treeInsert_spec_needs_fits :
+    (∃ t g, FreeTree (WordMem.empty : Mem) t g []) ∧
+      65536 ≤ (2 ^ 64 + 65536 : Addr) ∧ (2 ^ 64 + 65536 : Addr) % 8 = 0 ∧
+      (¬ (2 ^ 64 + 65536 : Addr) + 40 ≤ 2 ^ 63) ∧
+      ¬ ∃ m' kind rot, treeInsert 1 (WordMem.empty : Mem) [] (2 ^ 64 + 65536) =
+          some (m', kind, rot) ∧ Holds m' [2 ^ 64 + 65536] :=
+  ⟨freeTree_sizes [] rfl, by decide, by decide, by decide, not_insert (by decide +kernel)⟩
+
+/-- `cexTwoNodes` after the size of its root, `65600`, was overwritten with 256: the memory of
+`treeInsert_spec_needs_freeTree` and `FreeTree.frame_needs_sizes`. -/
+private noncomputable def cexStaleKey : Mem := wr cexTwoNodes (65600 - 8) 256
+
+/-- **`treeInsert_spec` needs the free tree to start from**: with an indexed block's size changed
+in place, the tree is out of order, and stays so after an insert. -/
+theorem treeInsert_spec_needs_freeTree :
+    (¬ ∃ t g, FreeTree cexStaleKey t g [65728, 65600]) ∧ NodeAt 65824 ∧
+      (∀ b ∈ [65728, 65600], NodesApart 65824 b) ∧
+      ¬ ∃ m' kind rot, treeInsert 3 cexStaleKey [65728, 65600] 65824 = some (m', kind, rot) ∧
+        Holds m' [65824, 65728, 65600] :=
+  ⟨not_freeTree (by decide +kernel) (by decide +kernel), ⟨by decide, by decide, by decide⟩,
+    by unfold NodesApart; decide, not_insert (by decide +kernel)⟩
+
+/-- `treeErase_spec_needs_freeTree`'s memory: three nodes, then the size of `65600` overwritten
+with 256. -/
+private noncomputable def cexThreeStale : Mem :=
+  wr (ins cexTwoNodes [65728, 65600] 65824) (65600 - 8) 256
+
+/-- **`treeErase_spec` needs the free tree to start from**: with an indexed block's size changed in
+place, the tree of the other nodes is out of order after an erase. -/
+theorem treeErase_spec_needs_freeTree :
+    (¬ ∃ t g, FreeTree cexThreeStale t g [65824, 65728, 65600]) ∧
+      65824 ∈ [65824, 65728, 65600] ∧
+      ¬ ∃ m' kind rot, treeErase 3 cexThreeStale [65824, 65728, 65600] 65824 =
+          some (m', kind, rot) ∧ Holds m' ([65824, 65728, 65600].erase 65824) :=
+  ⟨not_freeTree (by decide +kernel) (by decide +kernel), by decide,
+    not_erase (by decide +kernel)⟩
+
+/-- `treeErase_spec_needs_member`'s memory: `65728` erased from `cexTwoNodes`, then `65824`
+inserted where it was. -/
+private noncomputable def cexErased : Mem :=
+  ins (del cexTwoNodes [65728, 65600] 65728) [65600] 65824
+
+/-- **`treeErase_spec` needs the node indexed**: erasing `65728` again, through the links its
+record still holds, cuts `65824` off the tree. -/
+theorem treeErase_spec_needs_member :
+    (∃ t g, FreeTree cexErased t g [65824, 65600]) ∧ 65728 ∉ [65824, 65600] ∧
+      ¬ ∃ m' kind rot, treeErase 2 cexErased [65824, 65600] 65728 = some (m', kind, rot) ∧
+        Holds m' ([65824, 65600].erase 65728) :=
+  ⟨freeTree_ins (freeTree_del cexTwoNodes_freeTree (by decide)) ⟨by decide, by decide, by decide⟩
+      (by unfold NodesApart; decide), by decide, not_erase (by decide +kernel)⟩
+
+/-- **`FreeTree.frame` needs the nodes' size words kept**: overwriting one changes no record, and
+the tree is out of order. -/
+theorem FreeTree.frame_needs_sizes :
+    (∃ t g, FreeTree cexTwoNodes t g [65728, 65600]) ∧
+      (∀ a ∈ treeHead :: [65728, 65600], ∀ x, a ≤ x → x < a + 40 →
+        rd cexStaleKey x = rd cexTwoNodes x) ∧
+      (¬ ∀ a ∈ [65728, 65600], rd cexStaleKey (a - 8) = rd cexTwoNodes (a - 8)) ∧
+      ¬ ∃ t g, FreeTree cexStaleKey t g [65728, 65600] := by
+  refine ⟨cexTwoNodes_freeTree, fun a ha x h1 h2 => rd_wr_of_ne ?_, by decide +kernel,
+    not_freeTree (by decide +kernel) (by decide +kernel)⟩
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+  unfold treeHead at ha
+  dsimp only [Addr] at *; omega
 
 end Oris.Mem
