@@ -19,12 +19,13 @@ memory, and the invariant they keep together.
   of a split while the block it will return is still free. `Tree::new()` satisfies it
   (`inv_empty`), and moving blocks between the places keeps it (`Inv.move`).
 - **Theorem 4, `attach`** (`attach_spec`).
+- **Theorem 4, `detach`** (`detach_spec`).
 -/
 
 namespace Oris.Mem
 
 open Oris.Arith (ArenaDisjoint)
-open Oris.RB (InsertKind)
+open Oris.RB (InsertKind EraseKind)
 open Oris.RB.Heap (Addr null exists_concat_of_ne_nil)
 
 variable {σ : Type} [WordMem σ]
@@ -661,5 +662,124 @@ theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
       · rcases List.mem_append.1 hx with hx | hx
         · exact h.small x hx
         · rw [List.mem_singleton.1 hx, headerOf_mem]; exact BitVec.not_lt.1 hsz
+
+/-! ## `detach` -/
+
+/-- **What `detach` logs**: `mr -` for the cached block; otherwise `tree-` (at most three
+rotations, none when the block had equal-size companions) or `list-`, by its size. -/
+inductive Detached (s : State σ) (b : Addr) : Event → Prop
+  | cached : s.mr = some b → Detached s b (.mr none)
+  | tree {kind : EraseKind} {rot : Nat} : s.mr ≠ some b → MAX_SMALL_ALLOCATION < size s.m b →
+      rot ≤ 3 → (kind ≠ .node → rot = 0) → Detached s b (.treeErase b (size s.m b) kind rot)
+  | list : s.mr ≠ some b → size s.m b ≤ MAX_SMALL_ALLOCATION →
+      Detached s b (.listErase b (size s.m b))
+
+/-- `detach` of the cached block. -/
+theorem detach_cached {s : State σ} {b : Addr} (fuel : Nat) (h : s.mr = some b) :
+    detach fuel b s = some ((), { s with mr := none, log := s.log ++ [.mr none] }) := by
+  unfold detach
+  simp [h, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, modify,
+    modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, emit]
+
+/-- `detach` of a block of the tree. -/
+theorem detach_tree {s : State σ} {fuel : Nat} {b : Addr} {m' : σ} {kind : EraseKind}
+    {rot : Nat} (h : s.mr ≠ some b) (hsz : MAX_SMALL_ALLOCATION < size s.m b)
+    (hi : treeErase fuel s.m s.indexed (mem b) = some (m', kind, rot)) :
+    detach fuel b s = some ((), { s with
+      m := m', indexed := s.indexed.erase (mem b),
+      log := s.log ++ [.treeErase b (size s.m b) kind rot] }) := by
+  unfold detach
+  simp [h, hsz, hi, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    StateT.pure, set, StateT.set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, emit,
+    getMem, liftOpt]
+
+/-- `detach` of a block of the list. -/
+theorem detach_list {s : State σ} {b : Addr} (fuel : Nat) (h : s.mr ≠ some b)
+    (hsz : ¬ MAX_SMALL_ALLOCATION < size s.m b) :
+    detach fuel b s = some ((), { s with
+      m := unlinkNode s.m (mem b), log := s.log ++ [.listErase b (size s.m b)] }) := by
+  unfold detach
+  simp [h, hsz, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
+    modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, emit, withMem, getMem]
+
+/-- **Theorem 4, `detach`.** A block in one of the three stores leaves it, and is in hand
+afterwards. No header changes and no word of a used payload changes. The fuel is the number of
+indexed nodes. That the block is in a store is needed (`detach_spec_needs_stored`). -/
+theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand : List Addr}
+    {b : Addr}
+    {fuel : Nat} (h : Inv s as xs hand) (hb : b ∈ held s xs []) (hf : s.indexed.length ≤ fuel) :
+    ∃ s' xs' e, detach fuel b s = some ((), s') ∧ Inv s' as xs' (b :: hand) ∧
+      (∀ c, s'.mr = some c ↔ s.mr = some c ∧ c ≠ b) ∧
+      s'.indexed.length ≤ s.indexed.length ∧
+      KeepsHeaders s.m s'.m as ∧ KeepsUsed s.m s'.m as ∧
+      Detached s b e ∧ s'.log = s.log ++ [e] := by
+  have hc : Coalesced s.m as (b :: hand) := fun c h1 h2 h3 =>
+    (h.coalesced c h1 h2 h3).imp (List.mem_cons_of_mem _) (List.mem_cons_of_mem _)
+  by_cases hmr : s.mr = some b
+  · refine ⟨_, xs, _, detach_cached fuel hmr, ?_, fun c => ?_, Nat.le_refl _,
+      fun _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ => rfl, .cached hmr, rfl⟩
+    · refine h.move (fun _ _ => ⟨rfl, rfl⟩) rfl h.tree h.list ?_ h.large h.small hc
+      refine List.perm_iff_count.2 fun a => ?_
+      simp [held, hmr, List.count_append, List.count_cons]; omega
+    · rw [hmr]; simp; exact fun h => h.symm
+  · have hmr' : ∀ c, s.mr = some c ↔ s.mr = some c ∧ c ≠ b :=
+      fun c => ⟨fun e => ⟨e, fun e' => hmr (e' ▸ e)⟩, And.left⟩
+    have hin : b ∈ s.indexed.map headerOf ∨ b ∈ xs.map headerOf := by
+      simp only [held, List.append_nil, List.mem_append] at hb
+      rcases hb with (hb | hb) | hb
+      · exact absurd (by simpa using hb) hmr
+      · exact .inl hb
+      · exact .inr hb
+    by_cases hsz : MAX_SMALL_ALLOCATION < size s.m b
+    · have hn : mem b ∈ s.indexed := by
+        rcases hin with hb | hb
+        · obtain ⟨n, hn, rfl⟩ := List.mem_map.1 hb
+          rwa [(h.indexed_block hn).1]
+        · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hb
+          exact absurd hsz (BitVec.not_lt.2 (h.small x hx))
+      obtain ⟨t, g, hF⟩ := h.tree
+      obtain ⟨m', kind, rot, t', g', hi, hF', hrot, hch, hw⟩ :=
+        treeErase_spec (fuel := fuel) hF hn hf
+      have hk := h.keeps (ns := s.indexed)
+        (fun n hn => ⟨_, (h.indexed_block hn).2, (h.indexed_block hn).1.symm⟩)
+        fun w h64 hn => hw w fun a ha => by
+          rcases List.mem_cons.1 ha with rfl | ha
+          · exact .inr h64
+          · exact hn a ha
+      have hl := h.list_kept (ns := s.indexed) (fun n hn => by
+          have h1 := h.indexed_block hn
+          exact ⟨_, (h.free h1.2).1, h.distinct.2.1 _ (List.mem_map_of_mem hn), h1.1.symm⟩) hw
+      refine ⟨_, xs, _, detach_tree hmr hsz hi, ?_, hmr',
+        List.erase_sublist.length_le, hk.1, hk.2, .tree hmr hsz hrot hch, rfl⟩
+      refine h.move hk.1 rfl ⟨t', g', hF'⟩ hl ?_ (fun n hn => h.large n (List.mem_of_mem_erase hn))
+        h.small hc
+      have hp := (List.perm_cons_erase hn).map headerOf
+      refine List.perm_iff_count.2 fun a => ?_
+      have := hp.count_eq a
+      simp [held, List.count_append, List.count_cons, headerOf_mem] at this ⊢; omega
+    · have hn : mem b ∈ xs := by
+        rcases hin with hb | hb
+        · obtain ⟨n, hn, rfl⟩ := List.mem_map.1 hb
+          exact absurd (h.large n hn) hsz
+        · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hb
+          rwa [(h.listed_block hx).1]
+      obtain ⟨l₁, l₂, rfl⟩ := List.append_of_mem hn
+      have hw := fun w => unlinkNode_outside h.list (w := w)
+      have hk := h.keeps (ns := l₁ ++ mem b :: l₂)
+        (fun n hn => ⟨_, (h.listed_block hn).2, (h.listed_block hn).1.symm⟩)
+        fun w h64 hn => hw w fun a ha => by
+          rcases List.mem_cons.1 ha with rfl | ha
+          · unfold listHead; dsimp only [Addr] at *; omega
+          · have := hn a ha; dsimp only [Addr] at *; omega
+      have ht := h.tree_kept (ns := l₁ ++ mem b :: l₂) (fun n hn => by
+          have h1 := h.listed_block hn
+          exact ⟨_, (h.free h1.2).1, fun e => h.distinct.2.1 _ e (List.mem_map_of_mem hn),
+              h1.1.symm⟩) hw
+      refine ⟨_, l₁ ++ l₂, _, detach_list fuel hmr hsz, ?_, hmr', Nat.le_refl _, hk.1, hk.2,
+        .list hmr (BitVec.not_lt.1 hsz), rfl⟩
+      refine h.move hk.1 rfl ht (unlinkNode_spec h.list) ?_ h.large (fun x hx => h.small x ?_) hc
+      · refine List.perm_iff_count.2 fun a => ?_
+        simp [held, List.count_append, List.count_cons, headerOf_mem]; omega
+      · rcases List.mem_append.1 hx with hx | hx <;> simp [hx]
 
 end Oris.Mem
