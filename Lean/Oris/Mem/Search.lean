@@ -16,8 +16,10 @@ with the two laws.
   otherwise a block of the smallest fitting size in the tree, detached and in hand; or `None`, when
   no block of the cache or the tree fits (`Searched`). Neither looks at the list, whose blocks are
   at most `MAX_SMALL_ALLOCATION` bytes: `None` says nothing of them.
-- **`extract_aligned` needs its caller's guard** and an alignment that is not 0
+- **What they need**: the invariant (`extract_spec_needs_inv`, `extractAligned_spec_needs_inv`); and
+  for `extract_aligned`, its caller's guard and an alignment that is not 0
   (`extractAligned_spec_needs_guard`, `extractAligned_spec_needs_nonzero`), on runs of the model.
+  That the fuel's bound is needed is not shown.
 -/
 
 namespace Oris.Mem
@@ -174,10 +176,11 @@ inductive Searched (fits : Addr → Prop) (s s' : State σ) (as : List Arena) (x
         ∀ c ∈ s.indexed.map headerOf, fits c → size s.m b ≤ size s.m c)) →
       fits b → Inv s' as xs' (b :: hand) → Detached s b e → s'.log = s.log ++ [e] →
       Searched fits s s' as xs hand (some b)
-  /-- It returned `None`: no block of the cache or the tree fits. The stores are as before, and it
-  logged nothing. -/
+  /-- It returned `None`: no block of the cache or the tree fits. The cache, the tree's
+  nodes and the list are as before, and it logged nothing. -/
   | none : (∀ c, s.mr = some c → ¬ fits c) → (∀ c ∈ s.indexed.map headerOf, ¬ fits c) →
-      Inv s' as xs hand → s'.log = s.log → Searched fits s s' as xs hand none
+      Inv s' as xs hand → s'.mr = s.mr → s'.indexed = s.indexed → s'.log = s.log →
+      Searched fits s s' as xs hand none
 
 /-- What both searches keep, whether they find a block or not. -/
 structure SearchKeeps (s s' : State σ) (as : List Arena) (xs : List Addr) : Prop where
@@ -185,7 +188,7 @@ structure SearchKeeps (s s' : State σ) (as : List Arena) (xs : List Addr) : Pro
   headers : KeepsHeaders s.m s'.m as
   /-- Every payload of a block that was in no store. -/
   payloads : KeepsPayloads s.m s'.m as (held s xs [])
-  /-- No node joins the tree, so the fuel that sufficed still does. -/
+  /-- The tree has no more nodes than before, so the fuel that sufficed still does. -/
   indexed : s'.indexed.length ≤ s.indexed.length
 
 omit [LawfulWordMem σ] in
@@ -249,14 +252,15 @@ private theorem searched_none {fits : Addr → Prop} {s : State σ} {as : List A
     Searched fits s { s with m := treeHeadPtr s.m } as xs hand none ∧
       SearchKeeps s { s with m := treeHeadPtr s.m } as xs := by
   obtain ⟨hI, hk, hp⟩ := h.touch
-  refine ⟨.none hmr (fun c hc => ?_) hI rfl, hk, fun b hb _ => hp b hb (by simp), Nat.le_refl _⟩
+  refine ⟨.none hmr (fun c hc => ?_) hI rfl rfl rfl, hk, fun b hb _ => hp b hb (by simp),
+    Nat.le_refl _⟩
   obtain ⟨n, hn, rfl⟩ := List.mem_map.1 hc; exact hno n hn
 
 /-- **Theorem 6, `extract`.** From the invariant, `extract(size)` succeeds. It returns the cached
 block if it has at least `size` bytes, otherwise a block of the smallest such size in the tree, and
 that block is now in hand; or `None`, and then no block of the cache or the tree has `size` bytes.
-The fuel is one more than the number of indexed nodes. The invariant is part of the conclusion, and
-any `size` will do, so no `_needs_` theorem goes with it. -/
+The fuel is one more than the number of indexed nodes. The invariant is
+needed (`extract_spec_needs_inv`); any `size` will do. -/
 theorem extract_spec {s : State σ} {as : List Arena} {xs hand : List Addr} {fuel : Nat}
     (h : Inv s as xs hand) (sz : Usize) (hf : s.indexed.length + 1 ≤ fuel) :
     ∃ r s', extract fuel sz s = some (r, s') ∧
@@ -287,14 +291,15 @@ theorem extract_spec {s : State σ} {as : List Arena} {xs hand : List Addr} {fue
 
 /-! ## `extract_aligned` -/
 
-/-- The walk's test reads the block's size in full: below the guard, `size + offset` does not
-wrap. -/
+/-- The walk's test reads the block's size in full: once the guard has passed,
+`size + offset` does not wrap. -/
 private theorem fit_iff {sz align o s : Usize}
     (hg : sz.toNat + align.toNat ≤ MAX_ALLOCATION.toNat) (ho : o.toNat < align.toNat) :
     sz + o ≤ s ↔ sz.toNat + o.toNat ≤ s.toNat := by
   rw [BitVec.le_def, (alignedFit sz align o hg ho).1]
 
-/-- **The walk** from a node stops at the first one that is `last` or fits, and changes nothing. -/
+/-- **The walk**, once the sentinel is initialised (`h0`), stops at the first node that is `last` or
+fits, and changes nothing. -/
 theorem extractAlignedLoop_spec {s : State σ} {t : RBNode Addr} {g : Addr → List Addr}
     {fuel : Nat} (hF : FreeTree s.m t g s.indexed) (h0 : treeHeadPtr s.m = s.m)
     (sz align : Usize) (last : Option Addr) (hf : s.indexed.length ≤ fuel) :
@@ -375,10 +380,11 @@ theorem extractAligned_tree {s : State σ} {fuel : Nat} {sz align : Usize} {m m'
 /-- **Theorem 6, `extract_aligned`.** As `extract_spec`, where a block fits if it has `size` bytes
 left after the offset that aligns its own payload. The block is the smallest that fits, in the
 whole tree: the walk goes up in size from `lower_bound(size)`, and when it reaches
-`upper_bound(size + alignment)`, every block of that size fits (`alignedFit`). Below
-`alloc_aligned`'s guard no sum wraps; that and `align ≠ 0` are needed
-(`extractAligned_spec_needs_guard`, `extractAligned_spec_needs_nonzero`). That the alignment is a
-power of two is not: it is what makes the offset land on a multiple of it (`alignmentOffs_spec`). -/
+`upper_bound(size + alignment)`, every block of that size fits (`alignedFit`). Once
+`alloc_aligned`'s guard has passed, no sum wraps. The guard, `align ≠ 0` and the invariant are
+needed (`extractAligned_spec_needs_guard`, `extractAligned_spec_needs_nonzero`,
+`extractAligned_spec_needs_inv`). The alignment need not be a power of two here; when it is, the
+offset lands on a multiple of it (`alignmentOffs_spec`). -/
 theorem extractAligned_spec {s : State σ} {as : List Arena} {xs hand : List Addr} {fuel : Nat}
     (h : Inv s as xs hand) {sz align : Usize} (h0 : align ≠ 0)
     (hg : sz.toNat + align.toNat ≤ MAX_ALLOCATION.toNat) (hf : s.indexed.length + 1 ≤ fuel) :
@@ -466,7 +472,7 @@ theorem extractAligned_spec {s : State σ} {as : List Arena} {xs hand : List Add
             rw [hsz hyL]; exact (fit_iff hg (ho _)).2 hfy
       exact ⟨_, s', by simp only [hif, hd, Option.map_some], hS, hK⟩
 
-/-! ## What `extract_aligned` needs -/
+/-! ## What the two searches need -/
 
 /-- One arena whose only block, 65552 (its payload at 65568, 65488 bytes), is cached. For the
 `_needs_` theorems below. -/
@@ -517,5 +523,50 @@ theorem extractAligned_spec_needs_nonzero :
           (size cexCachedPage.m b).toNat) cexCachedPage s' [⟨65536, 65536, [65552]⟩] [] [] r :=
   ⟨cexCachedPage_inv, by decide, by decide, by decide +kernel,
     not_searched (by decide +kernel) (by decide +kernel)⟩
+
+/-- One arena whose only block, 65552, is cached although it is in use: no list and no hand give
+the invariant. For the two theorems below. -/
+private noncomputable def cexUsed : State Mem := { cexCut [] [65552] with mr := some 65552 }
+
+/-- `cexUsed` does not satisfy the invariant. -/
+private theorem cexUsed_not_inv :
+    ¬ ∃ xs hand, Inv cexUsed [⟨65536, 65536, [65552]⟩] xs hand := fun ⟨xs, hand, h⟩ => by
+  have h1 := (h.free (b := 65552) (by simp [held, cexUsed])).2
+  have h2 : used cexUsed.m 65552 = true := by decide +kernel
+  rw [h2] at h1; cases h1
+
+/-- A search that returned a block in use did not do what `Searched` says, whatever `fits` is. -/
+private theorem not_searched_used {fits : Addr → Prop} {o : Option (Option Addr × State Mem)}
+    {as : List Arena} {xs : List Addr}
+    (hr : o.map (fun p => (p.1, used p.2.m 65552)) = some (some 65552, true)) :
+    ¬ ∃ r s', o = some (r, s') ∧ Searched fits cexUsed s' as xs [] r := by
+  rintro ⟨r, s', e, hS⟩
+  subst e
+  obtain ⟨rfl, h2⟩ := Prod.mk.inj (Option.some.inj hr)
+  cases hS with
+  | found _ _ hI _ _ =>
+    have h1 := (hI.free (b := 65552) (by simp [held])).2
+    exact Bool.false_ne_true (h1.symm.trans h2)
+
+/-- **`extract_spec` needs the invariant**: with a block in use cached, `extract` returns it. -/
+theorem extract_spec_needs_inv :
+    (¬ ∃ xs hand, Inv cexUsed [⟨65536, 65536, [65552]⟩] xs hand) ∧
+      cexUsed.indexed.length + 1 ≤ 1 ∧
+      ∀ xs, ¬ ∃ r s', extract 1 48 cexUsed = some (r, s') ∧
+        Searched (fun b => 48 ≤ size cexUsed.m b) cexUsed s' [⟨65536, 65536, [65552]⟩] xs [] r :=
+  ⟨cexUsed_not_inv, by decide +kernel, fun _ => not_searched_used (by decide +kernel)⟩
+
+/-- **`extractAligned_spec` needs the invariant**: as `extract_spec_needs_inv`, with alignment
+16. -/
+theorem extractAligned_spec_needs_inv :
+    let sz : Usize := 48
+    let align : Usize := 16
+    (¬ ∃ xs hand, Inv cexUsed [⟨65536, 65536, [65552]⟩] xs hand) ∧ align ≠ 0 ∧
+      sz.toNat + align.toNat ≤ MAX_ALLOCATION.toNat ∧ cexUsed.indexed.length + 1 ≤ 1 ∧
+      ∀ xs, ¬ ∃ r s', extractAligned 1 sz align cexUsed = some (r, s') ∧
+        Searched (fun b => sz.toNat + (alignmentOffs (ofAddr (mem b)) align).toNat ≤
+          (size cexUsed.m b).toNat) cexUsed s' [⟨65536, 65536, [65552]⟩] xs [] r :=
+  ⟨cexUsed_not_inv, by decide, by decide, by decide +kernel,
+    fun _ => not_searched_used (by decide +kernel)⟩
 
 end Oris.Mem

@@ -295,6 +295,17 @@ private theorem toExtreme_eq (hnil : isNil h head = true) :
         obtain rfl := (List.cons.injEq .. ▸ e : z = y ∧ _).1
         exact ihl hv.left hlt (by omega)
 
+/-- `pred_or_succ`'s climb stops at the parent of a left child. -/
+private theorem climb_stop {f : Nat} {a p : Addr} (hs : (h a).side = .left) (hf : 1 ≤ f) :
+    climb h .right f a p = some p := by
+  obtain ⟨f, rfl⟩ : ∃ k, f = k + 1 := ⟨f - 1, by omega⟩
+  simp [climb, parentSide, hs]
+
+/-- `pred_or_succ`'s climb goes on from the parent of a right child. -/
+private theorem climb_up {f : Nat} {a p : Addr} (hs : (h a).side = .right) :
+    climb h .right (f + 1) a p = climb h .right f p (h p).parent := by
+  simp [climb, parentSide, parent, hs]
+
 /-- `pred_or_succ` after its chain: from the attached node `x`, the climb or the descent. -/
 private def treeStep (h : Heap) (fuel : Nat) (x : Addr) : Option Addr :=
   if isNil h (childAt h x .right) then climb h .right fuel x (parent h x)
@@ -316,8 +327,7 @@ private theorem treeStep_rep (hnil : isNil h head = true) {a p x : Addr} {s : Si
     · obtain ⟨A, B, e, ⟨y, C, rfl, hy⟩ | ⟨rfl, f, hf', hy⟩⟩ := ihl hx (by omega)
       · exact ⟨A, y :: C ++ a :: r.toList, by rw [e]; simp, .inl ⟨y, _, rfl, hy⟩⟩
       · refine ⟨A, a :: r.toList, by rw [e]; simp, .inl ⟨a, _, rfl, ?_⟩⟩
-        obtain ⟨f, rfl⟩ : ∃ k, f = k + 1 := ⟨f - 1, by omega⟩
-        rw [hy]; simp [climb, parentSide, (hl.root_fields hx).2]
+        rw [hy]; exact climb_stop (hl.root_fields hx).2 (by omega)
     · refine ⟨l.toList, r.toList, rfl, ?_⟩
       by_cases hrn : (h x).right = head
       · have : r = .nil := by
@@ -338,7 +348,7 @@ private theorem treeStep_rep (hnil : isNil h head = true) {a p x : Addr} {s : Si
       · refine ⟨l.toList ++ a :: A, [], by rw [e]; simp, .inr ⟨rfl, ?_⟩⟩
         obtain ⟨f, rfl⟩ : ∃ k, f = k + 1 := ⟨f - 1, by omega⟩
         refine ⟨f, by omega, ?_⟩
-        rw [hy]; simp [climb, parentSide, (hr.root_fields hx).2, parent, hp]
+        rw [hy, climb_up (hr.root_fields hx).2, hp]
 
 /-- From an attached node, the step lands on the tree's next node, or on the sentinel. -/
 private theorem treeStep_eq (hT : Tree h head t) {x : Addr} {A B : List Addr} {fuel : Nat}
@@ -351,8 +361,7 @@ private theorem treeStep_eq (hT : Tree h head t) {x : Addr} {A B : List Addr} {f
   obtain ⟨rfl, rfl⟩ := split_unique hnd e e'
   rcases hs with ⟨y, C, rfl, hy⟩ | ⟨rfl, f, hf', hy⟩
   · exact hy
-  · obtain ⟨f, rfl⟩ : ∃ k, f = k + 1 := ⟨f - 1, by omega⟩
-    rw [hy]; simp [climb, parentSide, (hT.1.root_fields hx).2]
+  · rw [hy]; exact climb_stop (hT.1.root_fields hx).2 (by omega)
 
 /-- An attached node has a `parent`: the sentinel or another node. -/
 private theorem parent_ne_null (hT : Tree h head t) (h0 : head ≠ null) {a : Addr}

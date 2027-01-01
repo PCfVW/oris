@@ -792,8 +792,8 @@ theorem alignmentOffs_spec (mem : Usize) (k : Nat) (hk : k < 64) :
     rw [hoe, show mem.toNat + (2^64 - mem.toNat) = 2^64 by omega]
     exact Nat.mod_eq_zero_of_dvd (Nat.pow_dvd_pow 2 (by omega))
 
-/-- **The offset is less than the alignment**, for any alignment but 0: a power of two or not. What
-`extract_aligned`'s walk needs; that the offset lands on a multiple takes a power of two
+/-- **The offset is less than the alignment**, for any alignment but 0: a power of two or not. It
+is all `extract_aligned`'s walk needs; for a power of two, the offset also lands on a multiple
 (`alignmentOffs_spec`). -/
 theorem alignmentOffs_lt (mem align : Usize) (h : align ≠ 0) :
     (alignmentOffs mem align).toNat < align.toNat := by
