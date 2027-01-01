@@ -16,6 +16,7 @@ nodes are the payloads of free blocks, in the same memory as the headers that ho
 - `FreeTree.touch`: `head_ptr`'s first touch keeps it.
 - §2's obligation 1: a counted operation changes only the records its write-back covers
   (`insertWritesWithin`, `eraseWritesWithin`).
+- `treeInsert_spec`: `insert_counted` keeps the free tree, and writes nowhere else.
 -/
 
 namespace Oris.Mem
@@ -213,5 +214,42 @@ theorem eraseWritesWithin {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L
   obtain rfl : H = H' := congrArg Prod.fst (Option.some.inj (hH.symm.trans hH'))
   simp only [List.mem_cons, not_or] at ha
   exact hoff a ha.1 fun h => ha.2 ((hF.stored a).1 h)
+
+/-- **`insert_counted` keeps the free tree**: inserting a node apart from every indexed one, with
+fuel at least the number of indexed nodes plus one, succeeds; memory then holds the free tree of
+the old nodes and the new one; it took at most two rotations, none when the node joined an
+equal-size group; and no word outside the records of the sentinel, the node and the indexed nodes
+has changed. -/
+theorem treeInsert_spec {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    {node : Addr} {fuel : Nat} (hF : FreeTree m t g L) (hn : NodeAt node)
+    (hap : ∀ b ∈ L, NodesApart node b) (hf : L.length + 1 ≤ fuel) :
+    ∃ m' kind rot t' g', treeInsert fuel m L node = some (m', kind, rot) ∧
+      FreeTree m' t' g' (node :: L) ∧ rot ≤ 2 ∧ (kind = .chain → rot = 0) ∧
+      ∀ x, (∀ a ∈ treeHead :: node :: L, x < a ∨ a + 40 ≤ x) → rd m' x = rd m x := by
+  obtain ⟨hM, h0⟩ := hF.touch
+  have hpage := hn.page
+  have hnh : node ≠ treeHead := by unfold treeHead; dsimp only [Addr] at *; omega
+  have hn0 : node ≠ null := by unfold null; dsimp only [Addr] at *; omega
+  have hfresh : ¬ Stored t g node := fun h => by
+    have := hap node ((hF.stored node).1 h)
+    unfold NodesApart at this; dsimp only [Addr] at *; omega
+  have hd := hF.depth_le
+  obtain ⟨H, kind, rot, t', g', hH, hM', hS', hr, hc, -, hW⟩ :=
+    hM.insert (fuel := fuel) hnh hn0 hfresh (by omega)
+  refine ⟨writeBack (treeHeadPtr m) (treeHead :: node :: L) H, kind, rot, t', g',
+    by unfold treeInsert; simp only [hH, Option.map_some], ?_, hr, hc, fun x hx => ?_⟩
+  · refine freeTree_writeBack hM' (fun x => ?_) (List.Sublist.refl _)
+      (List.pairwise_cons.2 ⟨hap, hF.apart⟩) (fun a ha => ?_) fun a =>
+      encodable_of_writes hW (fun v hv => ?_) (encodable_readRec _ a)
+    · rw [hS', List.mem_cons, hF.stored]
+    · rcases List.mem_cons.1 ha with rfl | ha
+      · exact hn
+      · exact hF.arena a ha
+    · rcases hv with rfl | hv
+      · have h1 := hn.fits
+        have h2 := hn.aligned
+        dsimp only [Addr] at *; omega
+      · exact hF.values hv
+  · rw [writeBack_frame _ _ H hx]; exact h0 x (hx _ List.mem_cons_self)
 
 end Oris.Mem
