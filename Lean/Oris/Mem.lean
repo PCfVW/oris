@@ -12,6 +12,7 @@ import Oris.Mem.Coalesce
 import Oris.Mem.Edit
 import Oris.Mem.Search
 import Oris.Mem.Ops
+import Oris.Mem.Run
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem
@@ -55,6 +56,9 @@ insert and erase (step 4a, §14), the whole invariant, kept by `attach`, `detach
   `extractAligned_spec`), with their `_needs_` theorems.
 - `Mem/Ops.lean`: theorem 7 for `alloc`, `alloc_aligned` and `free` (`alloc_spec`,
   `allocAligned_spec`, `free_spec`), and live payloads (`Payload`).
+- `Mem/Run.lean`: theorem 8 for `alloc`, `alloc_aligned`, `free` and the program's writes: from an
+  empty tree, every run that meets the contracts keeps the invariant and the program's data
+  (`run_good`), and nothing leaks (`Good.no_leak`).
 - `Mem/Tree.lean`: the events, the state, and every `tree.rs` function of §1, one write per Rust
   write and one event per `chronicle!`.
 - `Mem/Smoke.lean`: runs against records of the trace corpus, checked by the kernel
