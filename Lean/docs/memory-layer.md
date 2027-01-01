@@ -1706,3 +1706,64 @@ to their docs.
 - **A lemma that takes an arena out of `Inv`**, its blocks out of the stores.
 - Ready: `Evolves` with nothing excepted and nothing added, `mapped`, which handles `unmap`, and
   `step_good`, if `purge` indexes at most three more nodes.
+
+## 19. Step 7: plan
+
+*Planned 2027-01-01.*
+
+**Goal.** Theorem 9: `purge` unmaps exactly the arenas that are one free block, misses none, and
+keeps the invariant and the program's data. `purge` then joins the runs, which completes the memory
+layer.
+
+**Decisions** (2027-01-01). One pull request. The proof shows that no result depends on what an
+unmapped arena's words become, inside `purge` and between two operations: the model leaves them in
+place, where the program would fault. The comments on `min_purgeable` in `tree.rs` and `tree.zig`
+are corrected (comments only).
+
+**What planning found** (the note and the comments checked against the code):
+- The model's `purge` agrees with `tree.rs`.
+- **The bound on the front fence needs no power of two**, which §4 and §18 assume. If a payload is
+  32 modulo 64, the gap is a multiple of 32; if it is 0 modulo 64, a multiple of 64; for any
+  alignment. A shift is of fewer than 56 bytes, so an arena's first block moves by 32 bytes once,
+  then never. The contracts of the runs stay as they are.
+- The bound is a fact about the ghost layout: an arena's first block starts 16 or 48 bytes after its
+  base. That is stronger than the clause "every arena has a block" of `Evolves`, and replaces it.
+- The three branches of `erase_counted` name the tree and the groups they leave, so the order of a
+  walk after an erase can be read from them; `MultiTree.erase` hides them.
+- The comments on `min_purgeable` say that the smallest free block that is a whole arena is a page
+  less two fences and a header. The constant also subtracts a `FreeNode`, and the smallest block has
+  65,456 bytes, as the fence can hold 32: the margin is what makes the filter right.
+
+**Design.**
+- `RB/Heap/Multi.lean`, `Mem/FreeTree.lean`, `Mem/Stores.lean`: erasing a node takes it out of the
+  walk and leaves the order of the others, for `erase_counted`, then for `detach`.
+- `Arith.lean`, `Mem/Edit.lean`, `Mem/Ops.lean`: the gap modulo 32 and 64; the clause on the first
+  block, carried by `Evolves`.
+- `Mem/Purge.lean`, new. `whole_arena` finds the free block that is alone in its arena, and the
+  arena's base and length. An arena leaves the invariant, whatever its words become. `purge_spec`,
+  on `purge` with an arbitrary change to an arena's words when it is unmapped (a proof device).
+- `Mem/Run.lean`: `purge`, and a write by something else than the program or Oris, outside what is
+  mapped, join the runs. Once everything is freed, `purge` leaves nothing mapped.
+- `_needs_` theorems: the invariant, the bound on the fence, and where an outside write may be.
+
+**Risks, measured first.** (a) The order after an erase, where a node with two children is replaced
+by its successor. (b) The new clause in every proof about `Evolves`. (c) The successor read before
+an arena is unmapped, still right after it.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 7` (this section).
+2. `lean: an erase keeps the walk's order`, with risk (a).
+3. `lean: an arena's first block stays near its base`, with risk (b).
+4. `lean: a whole arena leaves the invariant`.
+5. `lean: purge returns every idle arena`, with risk (c).
+6. `lean: the induction with purge and outside writes`.
+7. `lean: the _needs_ theorems of step 7`.
+8. `docs: say why min_purgeable's margin is enough` (`tree.rs`, `tree.zig`).
+9. `lean: step 7 consistency pass` (a fresh reviewer).
+10. `docs: memory layer step 7`, then the pull request's number here.
+
+**Verification.** The gates of `Lean/CLAUDE.md`, before each commit; for commit 8, also those of the
+two ports that a comment can affect.
+
+**Not in this change.** `release_idle_on_drop` (decision 3); `Buckets::purge` and the bucket path;
+any change to the ports' code.
