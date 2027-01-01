@@ -28,7 +28,8 @@ namespace Oris.Mem
 
 open Oris.Arith (ArenaDisjoint)
 open Oris.RB (InsertKind EraseKind)
-open Oris.RB.Heap (Addr null exists_concat_of_ne_nil)
+open Oris.RB.Heap (Addr null exists_concat_of_ne_nil inOrder mem_inOrder)
+open RBTree (RBNode)
 
 variable {σ : Type} [WordMem σ]
 
@@ -505,11 +506,10 @@ blocks. -/
 theorem Inv.tree_kept {s : State σ} {m' : σ} {as : List Arena} {xs hand ns : List Addr}
     (h : Inv s as xs hand)
     (hn : ∀ n ∈ ns, ∃ b, Real as b ∧ b ∉ s.indexed.map headerOf ∧ n = mem b)
-    (hw : ∀ w, (∀ a ∈ listHead :: ns, w < a ∨ a + 16 ≤ w) → rd m' w = rd s.m w) :
-    ∃ t g, FreeTree m' t g s.indexed := by
-  obtain ⟨t, g, hF⟩ := h.tree
-  refine ⟨t, g, hF.frame (fun a ha w h1 h2 => hw w fun n hn' => ?_)
-    fun a ha => hw _ fun n hn' => ?_⟩
+    (hw : ∀ w, (∀ a ∈ listHead :: ns, w < a ∨ a + 16 ≤ w) → rd m' w = rd s.m w)
+    {t : RBNode Addr} {g : Addr → List Addr} (hF : FreeTree s.m t g s.indexed) :
+    FreeTree m' t g s.indexed := by
+  refine hF.frame (fun a ha w h1 h2 => hw w fun n hn' => ?_) fun a ha => hw _ fun n hn' => ?_
   · rcases List.mem_cons.1 ha with rfl | ha
     · rcases List.mem_cons.1 hn' with rfl | hn'
       · unfold listHead; unfold treeHead at h1 h2; dsimp only [Addr] at *; omega
@@ -695,15 +695,16 @@ theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
           rcases List.mem_cons.1 ha with rfl | ha
           · unfold listHead; dsimp only [Addr] at *; omega
           · have := hn a ha; dsimp only [Addr] at *; omega
-      have ht := h.tree_kept (ns := mem last :: xs) (fun n hn => by
+      have ht := fun t g => h.tree_kept (t := t) (g := g) (ns := mem last :: xs) (fun n hn => by
           rcases List.mem_cons.1 hn with rfl | hn
           · exact ⟨last, hr, hni, rfl⟩
           · have h1 := h.listed_block hn
             exact ⟨_, (h.free_stored h1.2).1, fun e => h.distinct.2.1 _ e (List.mem_map_of_mem hn),
               h1.1.symm⟩) hw
+      obtain ⟨t, g, hF⟩ := h.tree
       refine ⟨_, xs ++ [mem last], attach_list bl hmr hsz, ?_, rfl, Nat.le_succ _, hk.1, hk.2, _,
         .list hmr (BitVec.not_lt.1 hsz), rfl⟩
-      refine h.move hk.1 rfl ht hl ?_ h.large (fun x hx => ?_) hc
+      refine h.move hk.1 rfl ⟨t, g, ht _ _ hF⟩ hl ?_ h.large (fun x hx => ?_) hc
       · refine List.perm_iff_count.2 fun a => ?_
         simp only [count_held, hmr, Option.toList_some, List.count_append, List.count_cons,
           List.count_nil, List.map_append, List.map_cons, List.map_nil, headerOf_mem]; omega
@@ -752,7 +753,8 @@ theorem detach_list {s : State σ} {b : Addr} (fuel : Nat) (h : s.mr ≠ some b)
 
 /-- **Theorem 4, `detach`.** A block in one of the three stores leaves it, and is in hand
 afterwards. No header changes, and no word of the payload of a block that was in no store, used or
-in hand. The fuel is the number of indexed nodes. That the block is in a store is needed
+in hand. The walk of the tree loses the block's node, if it had one, and keeps its order. The fuel
+is the number of indexed nodes. That the block is in a store is needed
 (`detach_spec_needs_stored`). -/
 theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand : List Addr}
     {b : Addr}
@@ -761,12 +763,19 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
       (∀ c, s'.mr = some c ↔ s.mr = some c ∧ c ≠ b) ∧
       s'.indexed.length ≤ s.indexed.length ∧
       KeepsHeaders s.m s'.m as ∧ KeepsPayloads s.m s'.m as (held s xs []) ∧
-      Detached s b e ∧ s'.log = s.log ++ [e] := by
+      Detached s b e ∧ s'.log = s.log ++ [e] ∧
+      ∀ t g, FreeTree s.m t g s.indexed → ∃ t' g', FreeTree s'.m t' g' s'.indexed ∧
+        inOrder t' g' = (inOrder t g).erase (mem b) := by
+  have hno : mem b ∉ s.indexed → ∀ t g, FreeTree s.m t g s.indexed →
+      (inOrder t g).erase (mem b) = inOrder t g := fun hn t g hF =>
+    List.erase_of_not_mem fun hm => hn ((hF.stored _).1 (mem_inOrder.1 hm))
   have hc : Coalesced s.m as (b :: hand) := fun c h1 h2 h3 =>
     (h.coalesced c h1 h2 h3).imp (List.mem_cons_of_mem _) (List.mem_cons_of_mem _)
   by_cases hmr : s.mr = some b
   · refine ⟨_, xs, _, detach_cached fuel hmr, ?_, fun c => ?_, Nat.le_refl _,
-      fun _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ => rfl, .cached hmr, rfl⟩
+      fun _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ => rfl, .cached hmr, rfl,
+      fun t g hF => ⟨t, g, hF, (hno (fun hn => (h.distinct.1 b hmr).1 (by
+        rw [← headerOf_mem b]; exact List.mem_map_of_mem hn)) t g hF).symm⟩⟩
     · refine h.move (fun _ _ => ⟨rfl, rfl⟩) rfl h.tree h.list ?_ h.large h.small hc
       refine List.perm_iff_count.2 fun a => ?_
       simp only [count_held, hmr, Option.toList_some, Option.toList_none, List.count_cons,
@@ -789,8 +798,14 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
         · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hb
           exact absurd hsz (BitVec.not_lt.2 (h.small x hx))
       obtain ⟨t, g, hF⟩ := h.tree
-      obtain ⟨m', kind, rot, t', g', hi, hF', hrot, hch, hw⟩ :=
+      obtain ⟨m', kind, rot, t', g', hi, hF', -, hrot, hch, hw⟩ :=
         treeErase_spec (fuel := fuel) hF hn hf
+      have hwalk : ∀ t g, FreeTree s.m t g s.indexed →
+          ∃ t' g', FreeTree m' t' g' (s.indexed.erase (mem b)) ∧
+            inOrder t' g' = (inOrder t g).erase (mem b) := fun t g hF => by
+        obtain ⟨m₂, kind₂, rot₂, t₂, g₂, hi₂, hF₂, hio, -⟩ := treeErase_spec (fuel := fuel) hF hn hf
+        rw [hi] at hi₂; cases hi₂
+        exact ⟨t₂, g₂, hF₂, hio⟩
       have hk := h.keeps (ns := s.indexed)
         (fun n hn => ⟨_, (h.indexed_block hn).2, (h.indexed_block hn).1.symm⟩)
         fun w h64 hn => hw w fun a ha => by
@@ -802,7 +817,7 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
           exact ⟨_, (h.free_stored h1.2).1, h.distinct.2.1 _ (List.mem_map_of_mem hn),
             h1.1.symm⟩) hw
       refine ⟨_, xs, _, detach_tree hmr hsz hi, ?_, hmr',
-        List.erase_sublist.length_le, hk.1, hk.2, .tree hmr hsz hrot hch, rfl⟩
+        List.erase_sublist.length_le, hk.1, hk.2, .tree hmr hsz hrot hch, rfl, hwalk⟩
       refine h.move hk.1 rfl ⟨t', g', hF'⟩ hl ?_ (fun n hn => h.large n (List.mem_of_mem_erase hn))
         h.small hc
       have hp := (List.perm_cons_erase hn).map headerOf
@@ -823,13 +838,17 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
           rcases List.mem_cons.1 ha with rfl | ha
           · unfold listHead; dsimp only [Addr] at *; omega
           · have := hn a ha; dsimp only [Addr] at *; omega
-      have ht := h.tree_kept (ns := l₁ ++ mem b :: l₂) (fun n hn => by
+      have ht := fun t g => h.tree_kept (t := t) (g := g) (ns := l₁ ++ mem b :: l₂) (fun n hn => by
           have h1 := h.listed_block hn
           exact ⟨_, (h.free_stored h1.2).1, fun e => h.distinct.2.1 _ e (List.mem_map_of_mem hn),
               h1.1.symm⟩) hw
       refine ⟨_, l₁ ++ l₂, _, detach_list fuel hmr hsz, ?_, hmr', Nat.le_refl _, hk.1, hk.2,
-        .list hmr (BitVec.not_lt.1 hsz), rfl⟩
-      refine h.move hk.1 rfl ht (unlinkNode_spec h.list) ?_ h.large (fun x hx => h.small x ?_) hc
+        .list hmr (BitVec.not_lt.1 hsz), rfl,
+        fun t g hF => ⟨t, g, ht _ _ hF, (hno (fun hn => hsz (by
+          have := h.large _ hn; rwa [headerOf_mem] at this)) t g hF).symm⟩⟩
+      obtain ⟨t, g, hF⟩ := h.tree
+      refine h.move hk.1 rfl ⟨t, g, ht _ _ hF⟩ (unlinkNode_spec h.list) ?_ h.large
+        (fun x hx => h.small x ?_) hc
       · refine List.perm_iff_count.2 fun a => ?_
         simp only [count_held, List.map_append, List.map_cons, List.count_append, List.count_cons,
           headerOf_mem]; omega

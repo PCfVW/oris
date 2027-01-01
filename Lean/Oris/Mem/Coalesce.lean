@@ -401,7 +401,7 @@ theorem absorb_next [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base l
       | false =>
         rcases h.coalesced n hnr hu hu2 with e | e <;> rw [List.mem_singleton] at e <;>
           (dsimp only [Addr] at *; omega)
-    obtain ⟨d, xs₁, e, hd, hI, hmr, hlen, hkh, hku, hDe, hlog⟩ := detach_spec h hst hf
+    obtain ⟨d, xs₁, e, hd, hI, hmr, hlen, hkh, hku, hDe, hlog, -⟩ := detach_spec h hst hf
     have fb := hkh.fields hbr.header
     have fn := hkh.fields hnr.header
     have hI' : Inv d (L ++ ⟨base, len, (l ++ [b]) ++ n :: r⟩ :: R) xs₁ (n :: [b]) := by
@@ -527,7 +527,7 @@ theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {
       have := (hI.stored p).2 ⟨hpr, hup.trans hu⟩
       simp only [held, List.mem_append, List.mem_singleton, List.append_nil] at this ⊢
       exact this.resolve_right fun e => by rw [e] at hPlt; exact Nat.lt_irrefl _ hPlt
-    obtain ⟨d, xs₂, e, hd, hI2, -, hlen2, hkh, hku, hDe, hlog2⟩ :=
+    obtain ⟨d, xs₂, e, hd, hI2, -, hlen2, hkh, hku, hDe, hlog2, -⟩ :=
       detach_spec hI hst (Nat.le_trans hlen hf)
     have fb := hkh.fields hbr'.header
     have fp := hkh.fields hpr.header
