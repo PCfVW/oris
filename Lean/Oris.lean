@@ -16,6 +16,7 @@ import Oris.RB.Heap.Footprint
 import Oris.RB.Heap.Chains
 import Oris.RB.Heap.Spec
 import Oris.RB.Heap.Multi
+import Oris.RB.Heap.Search
 import Oris.Mem.Block
 import Oris.Mem.Rd
 import Oris.Mem.Ring
@@ -26,6 +27,7 @@ import Oris.Mem.WriteBack
 import Oris.Mem.FreeTree
 import Oris.Mem.Stores
 import Oris.Mem.Coalesce
+import Oris.Mem.Search
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem

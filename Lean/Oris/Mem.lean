@@ -9,6 +9,7 @@ import Oris.Mem.WriteBack
 import Oris.Mem.FreeTree
 import Oris.Mem.Stores
 import Oris.Mem.Coalesce
+import Oris.Mem.Search
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem
@@ -24,8 +25,9 @@ payloads alike (§2, decision 2), with `orisnik.rs`'s routing in front of it. Th
 trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines. Proven so far: the
 two memories' laws, the runs below, theorem 3, the list ring (step 3a, §11), and theorem 2, the
 block primitives and the layout over every arena (step 3b, §12 and §13), the free tree kept by its
-insert and erase (step 4a, §14), and the whole invariant, kept by `attach`, `detach` and
-`coalesce_block` (theorems 4 and 5, step 4b, §15); steps 5 to 7 prove the rest of the theorems.
+insert and erase (step 4a, §14), the whole invariant, kept by `attach`, `detach` and
+`coalesce_block` (theorems 4 and 5, step 4b, §15), and the best-fit searches (theorem 6, step 5,
+§16); steps 6a, 6b and 7 prove the rest of the theorems.
 
 - `Mem/Block.lean`: the memory, generic over its representation (`WordMem`, its laws
   `LawfulWordMem`, the function memory `Mem`); `block.rs`'s header accessors and `list.rs`'s
@@ -43,6 +45,9 @@ insert and erase (step 4a, §14), and the whole invariant, kept by `attach`, `de
   `detach_spec`).
 - `Mem/Coalesce.lean`: theorem 5, `coalesce_block` returns the maximal free run
   (`coalesceBlock_spec`), and the `_needs_` theorems of both files.
+- `Mem/Search.lean`: the tree's searches on the free tree, and theorem 6, `extract` and
+  `extract_aligned` return a block of the smallest fitting size (`extract_spec`,
+  `extractAligned_spec`), with their `_needs_` theorems.
 - `Mem/Tree.lean`: the events, the state, and every `tree.rs` function of §1, one write per Rust
   write and one event per `chronicle!`.
 - `Mem/Smoke.lean`: runs against records of the trace corpus, checked by the kernel
@@ -64,6 +69,6 @@ insert and erase (step 4a, §14), and the whole invariant, kept by `attach`, `de
   `setUnused_layout`), and `grow`, which adds an arena (`grow_spec`), with their `_needs_`
   theorems.
 
-What remains: steps 5 to 7 prove theorems 6 to 9 (§4), and that every operation keeps the
+What remains: steps 6a, 6b and 7 prove theorems 7 to 9 (§4), and that every operation keeps the
 invariant.
 -/

@@ -379,11 +379,11 @@ pub fn Tree(comptime config: Config) type {
             return best_block;
         }
 
-        /// Extracts a free block of at least `size` bytes whose `mem()` can be aligned
-        /// to `alignment` without more than `size` bytes of slack. Same
-        /// MR-cache-first, chain-neighbour-preferred strategy as `extract`, but must
-        /// additionally walk candidates in `[size, size + alignment)` since a
-        /// merely-big-enough block might not leave room for the alignment padding.
+        /// Extracts a free block that still has `size` bytes left after the padding
+        /// that aligns its `mem()` to `alignment`. Same MR-cache-first,
+        /// chain-neighbour-preferred strategy as `extract`, but must additionally walk
+        /// candidates in `[size, size + alignment]` since a merely-big-enough block
+        /// might not leave room for the alignment padding; any larger block does.
         /// Ports `allocator::tree_extract_aligned`.
         fn extractAligned(self: *Self, size: usize, alignment: usize) ?*BlockHeader {
             if (self.mr_free_block) |best| {
@@ -406,13 +406,13 @@ pub fn Tree(comptime config: Config) type {
             // can't be simplified to higher-level constructs.
             var cur = self.free_tree.lowerBound(size);
             const last_node = self.free_tree.upperBound(size_upper);
-            // EXPLICIT: walks the `[size, size_upper)` candidate sequence looking for
+            // EXPLICIT: walks the `[size, size_upper]` candidate sequence looking for
             // one with enough room for both the payload and the alignment padding;
             // `cur` is the state, not expressible as an iterator over a tree-order
             // walk. A `cur == null` exit (checked by the `while` below) means we
             // walked past the maximum node without reaching `last_node` — only
-            // happens when `last_node` is itself `null` (nothing in the tree is as
-            // large as `size_upper`), matching HPHA's `bestNode == end()`.
+            // happens when `last_node` is itself `null` (nothing in the tree is
+            // larger than `size_upper`), matching HPHA's `bestNode == end()`.
             while (cur) |node| {
                 if (cur == last_node) {
                     // Reached the upper bound without finding a fit; `last_node`

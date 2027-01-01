@@ -2,7 +2,8 @@
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
 decisions. Steps 1, 2a, 2b and 3 done (2a 2026-12-22, 2b 2026-12-29, 3a and 3b-i 2026-12-31,
-3b-ii 2027-01-01; §9 to §13, as built), and step 4 (4a and 4b, 2027-01-01; §14 and §15).*
+3b-ii 2027-01-01; §9 to §13, as built), step 4 (4a and 4b, 2027-01-01; §14 and §15) and step 5
+(2027-01-01; §16).*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -282,7 +283,7 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    Every used block survives with its payload. `coalesceBlock_spec_needs_stored`: a free neighbour
    must be in a store. That the direct attaches of §1 meet `attach_spec`'s conditions is for
    steps 6a and 6b.
-6. **The searches** [step 5]. This needs pointer code the heap layer did not cover:
+6. **The searches** ✅ [step 5]. This needs pointer code the heap layer did not cover:
    `lower_bound`, `upper_bound`, `succ` and `next`, proven against `RBNode` list operations
    (bounds, the in-order successor with duplicates first).
    - `extract` returns a stored block that fits: the cached block if it fits, otherwise a block
@@ -290,6 +291,11 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
      or the tree fits.
    - `extract_aligned` is the same with alignment offsets. That it never misses a fitting block
      relies on every block bigger than `size + alignment` fitting (theorem 1).
+
+   As built (`RB/Heap/Search.lean`, `Mem/Search.lean`, §16): `lowerBound_spec`,
+   `upperBound_spec`, `succ_spec` and `next_spec` on any multi-tree; `extract_spec` and
+   `extractAligned_spec`. `extract_aligned` too returns the smallest fitting size. Neither searches
+   the list, so `None` says nothing of blocks of at most `MAX_SMALL_ALLOCATION` bytes.
 7. **The public operations** [steps 6a, 6b]. What each guarantees:
    - `alloc` and `alloc_aligned` return a used block's payload, at least the size asked for and
      aligned, disjoint from every other live allocation, or `None`;
@@ -393,7 +399,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 3b-ii ✅ | Theorem 2 for `add_block`; `Inv`'s layout parts over every arena, each primitive lifted to them; `grow` (§13) (2027-01-01, PR #49) | — |
 | 4a ✅ | The free tree on memory: the write-back's two obligations (§2), and `insert_counted` and `erase_counted` keep the tree, its groups and its keys (§14) (2027-01-01, PR #50) | The heap layer's transfer theorems used |
 | 4b ✅ | `Inv`'s store, tree and list parts; theorems 4 and 5 (§15) (2027-01-01, PR #51) | The `Tree` doc comments of `tree.rs` and `tree.zig` corrected |
-| 5 | Theorem 6, with the tree searches' pointer proofs | — |
+| 5 ✅ | Theorem 6, with the tree searches' pointer proofs (§16) (2027-01-01, PR #52) | `extract_aligned`'s comments in `tree.rs` and `tree.zig` corrected |
 | 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
 | 6b | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1) | — |
 | 7 | Theorem 9 | — |
@@ -1327,3 +1333,110 @@ comment of `Tree` said that only a block in hand may have a free neighbour, wher
 neighbours at least one is in hand. Applied nits: named fields instead of positional projections
 (`SameHeader`, `MergeKeeps`), `simp only` in the middle of proofs, one counting lemma
 (`count_held`), the dropped condition stated in every `_needs_` theorem, and `attach`'s contract.
+
+## 16. Step 5: plan and as built
+
+*Planned and built 2027-01-01, PR #52. The plan as agreed, then "As built".*
+
+**Goal.** Theorem 6: `extract` and `extract_aligned` return a block that fits, now in hand, with
+`Inv` kept, or `None` only if no block in the cache or the tree fits. With it, the pointer proofs
+of the tree searches they call: `lower_bound`, `upper_bound`, `succ`, `next`.
+
+**Decisions** (2027-01-01). One pull request. It also corrects three inexact sentences in
+`extract_aligned`'s comments, in `tree.rs` and in its twin in `tree.zig` (comments only).
+
+**What planning found** (the note and the Rust's docs checked against the code):
+- Theorem 6 agrees with the code, and can say more: `extract_aligned` too returns a block of the
+  smallest fitting size, since its walk goes up in size and stops at the first fit.
+- `succ` passes through a group's chain before it moves to the tree's next node, and
+  `lower_bound` and `upper_bound` return attached nodes, so a walk misses no duplicate.
+- The searches are not read-only: `head_ptr` may initialise the sentinel. `FreeTree.touch`
+  covers it.
+- `extract_aligned` adds `size + alignment` without a check. `alloc_aligned`'s guard makes it
+  safe, so the theorem takes that guard, and a power of two, as hypotheses.
+- The three sentences: "without more than `size` bytes of slack" (at least `size` bytes must
+  remain after the gap); the walked range `[size, size + alignment)` (its end is included);
+  "nothing in the tree is as large as `size_upper`" (larger than).
+- The list of small blocks is never searched: `None` does not mean that no free block fits.
+
+**Design.** `RB/Heap/Search.lean`, new, for any key and comparison:
+```lean
+-- Sketch. The order a walk follows: each attached node, then its duplicates.
+def inOrder (t : RBNode Addr) (g : Addr → List Addr) : List Addr :=
+  t.toList.flatMap fun a => a :: g a
+-- lowerBound: the first attached node with key ≥ k, or head
+-- upperBound: the first attached node with key > k, or head
+-- succ: if inOrder t g = A ++ x :: B then succ fuel h x = some (B.headD head)
+-- next: a member of the same group
+```
+`Mem/Search.lean`, new, over any memory with the laws: the same four on `FreeTree`, then
+- `extract_spec`: from `Inv s as xs hand`, `extract size` succeeds, changes no header and no
+  payload of a block in no store. Either it returns a block `b` of the cache or the tree, with
+  `size ≤ size b` and `Inv s' as xs' (b :: hand)`; if `b` was not the cached block, that one did
+  not fit, and `b` has the smallest fitting size in the tree. Or it returns `None`, no block of
+  the cache or the tree fits, `Inv` holds as before and no event is logged.
+- `extractAligned_spec`: the same, where a block fits if `size` bytes remain after the gap that
+  aligns its own payload. The walk is an induction along `inOrder`; past it, `alignedFit` shows
+  that the upper bound fits.
+- `_needs_` theorems by runs. Candidates: `lowerBound` without the order; `succ` from an address
+  the tree does not store; `extractAligned` without the guard, and with an alignment that is not
+  a power of two.
+
+**Risks, measured first.** (a) `succ` climbs `parent` pointers, where `Rep` is defined from the
+top down. (b) The walk of `extract_aligned` runs in the state monad and touches the sentinel at
+each step.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 5` (this section).
+2. `lean: lower_bound and upper_bound find the bounds`.
+3. `lean: succ and next walk the multi-tree in order`, with risk (a).
+4. `lean: the searches on the free tree in memory`.
+5. `lean: extract returns the smallest fitting block`.
+6. `lean: extract_aligned returns the smallest fitting block`, with risk (b).
+7. `lean: the _needs_ theorems of step 5`.
+8. `docs: say exactly what extract_aligned walks` (`tree.rs`, `tree.zig`).
+9. `lean: step 5 consistency pass` (a fresh reviewer).
+10. `docs: memory layer step 5`, then the pull request's number here.
+
+**Verification.** The gates of `Lean/CLAUDE.md`, before each commit; for commit 8, also those of
+the two ports that a comment can affect.
+
+**Not in this change.** `purge`'s walk, which erases while it walks (step 7); `alloc`,
+`alloc_aligned`, `free` and the induction (step 6a); `realloc` and the rest (step 6b); any change
+to what the model computes or to the ports' code.
+
+**As built** (2027-01-01).
+- **The risks, measured first.** Neither came true. (a) One induction on `Rep` says where a step
+  from any node of a subtree lands: on the next node of the subtree, or, from its last node, where
+  a climb from the subtree's root does. (b) After the first touch `head_ptr` changes nothing
+  (`treeHeadPtr_of_multi`), so the walk leaves the state as it is.
+- **`FirstIn p l r`** (the first address of a list that satisfies a test, or `none`) states all the
+  searches, at both layers, and the walk of `extract_aligned` (`extractAlignedLoop_spec`).
+- **`Searched`** is the outcome both theorems share, and `SearchKeeps` what both keep: every
+  header, every payload of a block that was in no store, and a tree that did not grow.
+- **The alignment.** The plan asked for a power of two. The proof needs only an alignment that is
+  not 0: the offset is less than any other alignment (`alignmentOffs_lt`, new in `Arith.lean`).
+  That the offset lands on a multiple of the alignment does take a power of two
+  (`alignmentOffs_spec`), which step 6a uses.
+- **The fuel**: the tree's depth plus one for the two bounds, its depth for `succ`, and one more
+  than the number of indexed nodes for `extract` and `extract_aligned`.
+- **The `_needs_` theorems**: `lowerBound_spec_needs_ordered`, `lowerBound_spec_needs_keyed`, the
+  same two for `upperBound_spec`, `succ_spec_needs_headNotNull`, `extract_spec_needs_inv`,
+  `extractAligned_spec_needs_inv`, `_needs_guard` and `_needs_nonzero`.
+- **Without a `_needs_` theorem**: `succ_spec`'s `Tree` and `Groups`, which say what the tree and
+  the groups are, so the plan's `succ` from an address that is not stored has nothing to
+  contradict; and the fuel, as at step 4a.
+- **The comments** of `extract_aligned` (`extractAligned`), in `tree.rs` and `tree.zig`, now say
+  what must remain after the padding, and that the walk includes its upper end.
+- **What step 7 still needs.** `purge` erases while it walks. `succ_spec` gives the next node
+  before an erase, but `detach_spec` does not relate the walk's order after it to the order
+  before.
+- **Departures**: none added.
+
+**Review** (a fresh reviewer, given `rbtree.rs`, `tree.rs`, the model and `CONVENTIONS.md`): no
+false theorem; the searches of the model agree with the Rust's, line by line. Two must-fixes.
+`Searched`'s doc said that the stores are as before when nothing is found, which its statement did
+not say of the cached block and the indexed nodes: it now does. `extract_spec`'s doc said that the
+invariant needs no counterexample since the conclusion states it again, but the conclusion can hold
+without it at the start: both theorems now have one. Applied nits: one lemma per branch of
+`pred_or_succ`'s climb, and the wording of five docs.

@@ -144,6 +144,12 @@ theorem FreeTree.values {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L :
     have h2 := h.aligned
     dsimp only [Addr] at *; omega
 
+/-- Once memory holds the multi-tree, `head_ptr` changes nothing. -/
+theorem treeHeadPtr_of_multi {m : σ} {t : RBNode Addr} {g : Addr → List Addr}
+    (hM : MultiTree cmpWord (key m) (nodes m) treeHead t g) : treeHeadPtr m = m := by
+  have h1 : toAddr (rd m (childAddr treeHead .right)) = treeHead := hM.tree.2.1
+  unfold treeHeadPtr; rw [h1]; rfl
+
 variable [LawfulWordMem σ]
 
 /-- **The first touch**: after `head_ptr`, memory holds the same multi-tree with its sentinel
@@ -162,10 +168,7 @@ theorem FreeTree.touch {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : 
       ⟨by decide, by decide, by decide, by decide, by decide, by decide⟩
     exact ⟨.nil ⟨by rw [hr]; exact .nil, by rw [hr], by rw [hr]⟩,
       fun x hx => writeRec_frame m _ hx⟩
-  · have e : treeHeadPtr m = m := by
-      have h1 : toAddr (rd m (childAddr treeHead .right)) = treeHead := hM.tree.2.1
-      unfold treeHeadPtr; rw [h1]; rfl
-    rw [e]; exact ⟨hM, fun _ _ => rfl⟩
+  · rw [treeHeadPtr_of_multi hM]; exact ⟨hM, fun _ _ => rfl⟩
 
 /-- The first touch keeps the free tree. -/
 theorem FreeTree.touched {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}

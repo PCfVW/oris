@@ -479,11 +479,11 @@ impl Tree {
         Some(best_block.as_ptr())
     }
 
-    /// Extracts a free block of at least `size` bytes whose `mem()` can be aligned to
-    /// `alignment` without more than `size` bytes of slack. Same MR-cache-first,
-    /// chain-neighbour-preferred strategy as [`Tree::extract`], but must additionally
-    /// walk candidates in `[size, size + alignment)` since a merely-big-enough block
-    /// might not leave room for the alignment padding. Ports
+    /// Extracts a free block that still has `size` bytes left after the padding that
+    /// aligns its `mem()` to `alignment`. Same MR-cache-first, chain-neighbour-preferred
+    /// strategy as [`Tree::extract`], but must additionally walk candidates in
+    /// `[size, size + alignment]` since a merely-big-enough block might not leave room
+    /// for the alignment padding; any larger block does. Ports
     /// `allocator::tree_extract_aligned`.
     #[must_use]
     fn extract_aligned(&self, size: usize, alignment: usize) -> Option<*mut BlockHeader> {
@@ -506,12 +506,12 @@ impl Tree {
         // checked, which is why this can't be simplified to iterator adapters.
         let mut cur = self.free_tree.lower_bound(&size);
         let last_node = self.free_tree.upper_bound(&size_upper);
-        // EXPLICIT: walks the `[size, size_upper)` candidate sequence looking for one
+        // EXPLICIT: walks the `[size, size_upper]` candidate sequence looking for one
         // with enough room for both the payload and the alignment padding; `cur` is
         // the state, not expressible as an iterator over a tree-order walk.
         // A `cur == None` exit (checked by `while let` below) means we walked past
         // the maximum node without reaching `last_node` — only happens when
-        // `last_node` is itself `None` (nothing in the tree is as large as
+        // `last_node` is itself `None` (nothing in the tree is larger than
         // `size_upper`), matching HPHA's `bestNode == end()`.
         while let Some(node) = cur {
             if cur == last_node {
