@@ -715,4 +715,70 @@ theorem free_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Na
     change used (setUnused s.m b) b = true at h2
     rw [hbn] at h2; cases h2
 
+/-! ## Each condition is needed
+
+Runs of the model, computed by the kernel. The conditions on the OS's answer and that `free`'s
+pointer is live have theirs in `Mem/Run.lean` (`run_good_needs_answer`, `run_good_needs_live`). -/
+
+/-- An allocation of the block 65552 of `cexUsed`, which was in use, is not one that `Returned`
+describes. -/
+private theorem not_returned_used {size : Nat} {why : Prop} {s' : State Mem} {as' : List Arena}
+    (h : Returned cexUsed [⟨65536, 65536, [65552]⟩] s' as' size why (some 65568)) : False := by
+  cases h with
+  | payload _ _ h _ => exact h ⟨real_iff.2 (by decide +kernel), by decide +kernel⟩
+
+/-- **`alloc_spec` needs the invariant**: with a block in use cached, `alloc` returns it again. -/
+theorem alloc_spec_needs_inv :
+    (¬ ∃ xs hand, Inv cexUsed [⟨65536, 65536, [65552]⟩] xs hand) ∧
+      cexUsed.indexed.length + 1 ≤ 1 ∧
+      ∃ r s', alloc 1 none 48 cexUsed = some (r, s') ∧
+        ∀ as' why, ¬ Returned cexUsed [⟨65536, 65536, [65552]⟩] s' as' 48 why r :=
+  ⟨cexUsed_not_inv, by decide +kernel, _, _, rfl, fun _ _ => not_returned_used⟩
+
+/-- **`allocAligned_spec` needs the invariant**, as `alloc_spec_needs_inv`, with alignment 16. -/
+theorem allocAligned_spec_needs_inv :
+    (¬ ∃ xs hand, Inv cexUsed [⟨65536, 65536, [65552]⟩] xs hand) ∧ (16 : Usize) ≠ 0 ∧
+      cexUsed.indexed.length + 2 ≤ 2 ∧
+      ∃ r s', allocAligned 2 none 48 16 cexUsed = some (r, s') ∧
+        ∀ as' why, ¬ Returned cexUsed [⟨65536, 65536, [65552]⟩] s' as' 48 why r :=
+  ⟨cexUsed_not_inv, by decide, by decide +kernel, _, _, rfl, fun _ _ => not_returned_used⟩
+
+/-- **`free_spec` needs the invariant**: with the block in use cached already, `free` puts it in the
+tree and caches it again. -/
+theorem free_spec_needs_inv :
+    (¬ ∃ xs hand, Inv cexUsed [⟨65536, 65536, [65552]⟩] xs hand) ∧
+      Payload cexUsed.m [⟨65536, 65536, [65552]⟩] 65568 48 ∧ cexUsed.indexed.length + 1 ≤ 1 ∧
+      ∃ s', free 1 65568 cexUsed = some ((), s') ∧ ¬ ∃ as' xs', Inv s' as' xs' [] :=
+  ⟨cexUsed_not_inv, ⟨rfl, real_iff.2 (by decide +kernel), by decide +kernel, by decide +kernel⟩,
+    by decide +kernel, _, rfl, fun ⟨_, _, hI⟩ =>
+      (hI.distinct.1 65552 (by decide +kernel)).1 (by decide +kernel)⟩
+
+/-- **The alignment clause of `allocAligned_spec` needs a power of two.** From an empty tree, 100
+bytes aligned to 48 come back at 65600, 32 past a multiple of 48. -/
+theorem allocAligned_spec_needs_power :
+    (¬ ∃ k, (48 : Usize).toNat = 2 ^ k) ∧ (48 : Usize) ≠ 0 ∧
+      ∃ s', allocAligned 2 (some 65536) 100 48 (State.empty : State Mem) = some (some 65600, s') ∧
+        ¬ 65600 % (48 : Usize).toNat = 0 := by
+  refine ⟨fun ⟨k, hk⟩ => ?_, by decide, _, rfl, by decide⟩
+  change 48 = 2 ^ k at hk
+  by_cases h : k < 6
+  · have : ∀ k < 6, 48 ≠ 2 ^ k := by decide
+    exact this k h hk
+  · have := Nat.pow_le_pow_right (n := 2) (by decide) (Nat.le_of_not_lt h)
+    omega
+
+/-- **`allocAligned_spec` needs an alignment that is not 0.** From an empty tree, with alignment 0,
+the gap wraps to `2^64 - 65568`, and the payload returned, at `2^64`, is no block's. -/
+theorem allocAligned_spec_needs_nonzero :
+    Inv (State.empty : State Mem) [] [] [] ∧
+      ∃ s', allocAligned 2 (some 65536) 100 0 (State.empty : State Mem) =
+          some (some 18446744073709551616, s') ∧
+        ¬ ∃ as' xs' why, Inv s' as' xs' [] ∧
+          Returned (State.empty : State Mem) [] s' as' 100 why (some 18446744073709551616) := by
+  refine ⟨inv_empty, _, rfl, fun ⟨as', xs', why, hI, hR⟩ => ?_⟩
+  cases hR with
+  | payload hp _ _ _ =>
+    have := (hI.layout.header_bounds hp.real.header).2.2
+    exact absurd this (by decide)
+
 end Oris.Mem

@@ -525,11 +525,11 @@ theorem extractAligned_spec_needs_nonzero :
     not_searched (by decide +kernel) (by decide +kernel)⟩
 
 /-- One arena whose only block, 65552, is cached although it is in use: no list and no hand give
-the invariant. For the two theorems below. -/
-private noncomputable def cexUsed : State Mem := { cexCut [] [65552] with mr := some 65552 }
+the invariant. For the two theorems below and `Mem/Ops.lean`'s. -/
+noncomputable def cexUsed : State Mem := { cexCut [] [65552] with mr := some 65552 }
 
 /-- `cexUsed` does not satisfy the invariant. -/
-private theorem cexUsed_not_inv :
+theorem cexUsed_not_inv :
     ¬ ∃ xs hand, Inv cexUsed [⟨65536, 65536, [65552]⟩] xs hand := fun ⟨xs, hand, h⟩ => by
   have h1 := (h.free (b := 65552) (by simp [held, cexUsed])).2
   have h2 : used cexUsed.m 65552 = true := by decide +kernel

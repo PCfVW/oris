@@ -291,4 +291,97 @@ theorem run_good {fuel : Nat} {ops : List Op} (ha : Allowed fuel (World.empty : 
     ∃ w, run fuel (World.empty : World σ) ops = some w ∧ Good w :=
   run_good_from ops good_empty ha (by simpa [World.empty, State.empty] using hf)
 
+/-! ## Each contract is needed
+
+For each, a run from the empty tree, computed by the kernel, whose operations all meet their
+contract, and one more operation that does not, after which `Good` no longer holds. -/
+
+/-- The world after the operations `ops` from an empty tree. For the theorems below. -/
+private noncomputable def cexRun (ops : List Op) : World Mem :=
+  (run 10 (World.empty : World Mem) ops).getD World.empty
+
+/-- A run whose operations meet their contract leads to a `Good` world. -/
+private theorem cexRun_good {ops : List Op} (ha : Allowed 10 (World.empty : World Mem) ops)
+    (hf : 2 * ops.length ≤ 10) : Good (cexRun ops) := by
+  obtain ⟨w, e, h⟩ := run_good ha hf
+  unfold cexRun; rw [e]; exact h
+
+/-- The first operation of each run below: an OS that answers 65536 to a request that fits in one
+page. -/
+private theorem meets_first {n : Usize} (h : (normalizeSize n).map growSize = some 65536) :
+    Meets (World.empty : World Mem) (.alloc (some 65536) n) := fun base sz e hs => by
+  cases e
+  rw [hs] at h
+  rw [Option.some.inj h]
+  exact ⟨by decide, by decide, by intro x hx; cases hx⟩
+
+/-- A step that does not run out of fuel, with its result as a term, so that only the kernel
+computes it. -/
+private theorem step_some {w : World Mem} {op : Op} (h : (step 10 w op).isSome = true) :
+    step 10 w op = some ((step 10 w op).getD World.empty) := by
+  obtain ⟨w', e⟩ := Option.isSome_iff_exists.1 h
+  rw [e]; rfl
+
+/-- What is live after a step, from the step's computation. -/
+private theorem live_of_step {w w' : World Mem} {op : Op} {L : List (Addr × Nat)}
+    (h : step 10 w op = some w') (e : (step 10 w op).map World.live = some L) : w'.live = L := by
+  rw [h] at e; exact Option.some.inj e
+
+/-- **The headline theorem needs `free`'s pointer live.** Freeing 65568 twice: the block is already
+cached, and the second `free` puts it in the tree as well. -/
+theorem run_good_needs_live :
+    let w := cexRun [.alloc (some 65536) 100, .free 65568]
+    Good w ∧ ¬ Meets w (.free 65568) ∧
+      ∃ w', step 10 w (.free 65568) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexRun_good ⟨meets_first (by decide +kernel), fun w' h => ⟨⟨100, ?_⟩, fun _ _ => trivial⟩⟩
+    (by decide), ?_, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  · rw [live_of_step h (L := [(65568, 100)]) (by decide +kernel)]; simp
+  · rintro ⟨n, hn⟩
+    rw [show (cexRun [.alloc (some 65536) 100, .free 65568]).live = [] by decide +kernel] at hn
+    simp at hn
+  · exact (h.inv.distinct.1 65552 (by decide +kernel)).1 (by decide +kernel)
+
+/-- **The headline theorem needs the program's writes inside live allocations.** The program frees
+1000 bytes at 65568, gets 16 bytes at the same address, and writes through the old pointer, 56
+bytes in: the word is now the header of the free block after the new allocation. -/
+theorem run_good_needs_inside :
+    let w := cexRun [.alloc (some 65536) 1000, .free 65568, .alloc none 16]
+    Good w ∧ ¬ Meets w (.write (65568 + 56) 1) ∧
+      ∃ w', step 10 w (.write (65568 + 56) 1) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexRun_good ⟨meets_first (by decide +kernel), fun w' h => ⟨⟨1000, ?_⟩,
+    fun _ _ => ⟨fun _ _ e => (by cases e), fun _ _ => trivial⟩⟩⟩ (by decide), ?_, _,
+    step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  · rw [live_of_step h (L := [(65568, 1000)]) (by decide +kernel)]; simp
+  · rintro ⟨p, n, hn, h1, h2⟩
+    rw [show (cexRun [.alloc (some 65536) 1000, .free 65568, .alloc none 16]).live = [(65568, 16)]
+      by decide +kernel] at hn
+    cases List.mem_singleton.1 hn
+    exact absurd h2 (by decide)
+  · have h1 := (h.inv.free (b := 65616) (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_left _ (by decide +kernel))))).2
+    exact absurd h1 (by decide +kernel)
+
+/-- **The headline theorem needs an alignment that is not 0**: `allocAligned_spec_needs_nonzero`'s
+run. -/
+theorem run_good_needs_nonzero :
+    Good (World.empty : World Mem) ∧
+      ¬ Meets (World.empty : World Mem) (.allocAligned (some 65536) 100 0) ∧
+      ∃ w', step 10 (World.empty : World Mem) (.allocAligned (some 65536) 100 0) = some w' ∧
+        ¬ Good w' := by
+  refine ⟨good_empty, fun h => h.1 rfl, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  have := h.live (18446744073709551616, 100) (by decide +kernel)
+  exact absurd (h.inv.layout.header_bounds this.real.header).2.2 (by decide)
+
+/-- **The headline theorem needs the OS's answers disjoint from what is mapped.** Answering 65536
+twice: both allocations of 65000 bytes are at 65568. -/
+theorem run_good_needs_answer :
+    let w := cexRun [.alloc (some 65536) 65000]
+    Good w ∧ ¬ Meets w (.alloc (some 65536) 65000) ∧
+      ∃ w', step 10 w (.alloc (some 65536) 65000) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexRun_good ⟨meets_first (by decide +kernel), fun _ _ => trivial⟩ (by decide),
+    fun h => ?_, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  · have := (h 65536 65008 rfl (by decide +kernel)).apart (65536, 65536) (by decide +kernel)
+    exact absurd this (by decide +kernel)
+  · exact absurd h.once (by decide +kernel)
+
 end Oris.Mem

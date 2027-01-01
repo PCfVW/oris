@@ -867,4 +867,71 @@ theorem setUnused_inv_needs_used :
   have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
   exact (hI.distinct.2.2 65808 (by simp)).2.2 (List.mem_map.2 ⟨_, hm, by decide +kernel⟩)
 
+/-- A list whose one element must be 65824 is `[65824]`. For the two theorems below. -/
+private theorem eq_single {s : State Mem} {xs : List Addr}
+    (h : Inv s [⟨65536, 65536, [65552, 65808, 65920]⟩] xs [])
+    (h1 : used s.m 65552 = true) (h2 : used s.m 65920 = true) (h3 : 65824 ∈ xs) :
+    xs = [65824] := by
+  have hall : ∀ x ∈ xs, x = 65824 := fun x hx => by
+    obtain ⟨e, hs⟩ := h.listed_block hx
+    obtain ⟨hr, hu⟩ := h.free_stored hs
+    have := real_iff.1 hr
+    simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_cons,
+      List.not_mem_nil, or_false] at this
+    rcases this with e' | e' | e' <;> rw [e'] at hu e
+    · rw [h1] at hu; cases hu
+    · exact e.symm
+    · rw [h2] at hu; cases hu
+  have hn : xs.Nodup := by
+    have := h.once
+    unfold held at this
+    exact (List.pairwise_map.1 (List.nodup_append.1 (List.nodup_append.1 this).1).2.1).imp
+      fun h e => h (congrArg headerOf e)
+  cases xs with
+  | nil => simp at h3
+  | cons x l =>
+    cases l with
+    | nil => rw [hall x (by simp)]
+    | cons y l =>
+      rw [hall x (by simp), hall y (by simp)] at hn
+      simp at hn
+
+/-- **`write_inv` needs the block used.** Writing in the payload of 65808, which is in the list,
+overwrites its link, and no list goes through it any more: a write after `free`. -/
+theorem write_inv_needs_used :
+    Inv cexInList [⟨65536, 65536, [65552, 65808, 65920]⟩] [65824] [] ∧
+    Real [⟨65536, 65536, [65552, 65808, 65920]⟩] 65808 ∧ ¬ used cexInList.m 65808 = true ∧
+    65808 + 16 ≤ 65824 ∧ 65824 < 65808 + 16 + (size cexInList.m 65808).toNat ∧
+    ∃ s', write 65824 1 cexInList = some ((), s') ∧
+      ¬ ∃ xs, Inv s' [⟨65536, 65536, [65552, 65808, 65920]⟩] xs [] := by
+  refine ⟨cexInList_inv, real_iff.2 (by decide +kernel), by decide +kernel, by decide,
+    by decide +kernel, _, rfl, fun ⟨xs, hI⟩ => ?_⟩
+  have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
+  have e := eq_single hI (by decide +kernel) (by decide +kernel)
+    (by rwa [show linkPrev (wr cexInList.m 65824 1) listHead = 65824 by decide +kernel] at hm)
+  subst e
+  exact absurd hI.list (by decide +kernel)
+
+/-- `write_inv_needs_real`'s state: `cexInList`, after the program wrote, in the payload of the used
+block 65552, a word that reads as the header of a used block of 1024 bytes at 65568. -/
+private noncomputable def cexFake : State Mem :=
+  { cexInList with m := wr cexInList.m 65576 1025 }
+
+/-- **`write_inv` needs a real block.** At 65568, inside a payload, the program's own data reads as
+a used block's header; a write in the payload it claims lands in the list, as in
+`write_inv_needs_used`. -/
+theorem write_inv_needs_real :
+    Inv cexFake [⟨65536, 65536, [65552, 65808, 65920]⟩] [65824] [] ∧
+    ¬ Real [⟨65536, 65536, [65552, 65808, 65920]⟩] 65568 ∧ used cexFake.m 65568 = true ∧
+    65568 + 16 ≤ 65824 ∧ 65824 < 65568 + 16 + (size cexFake.m 65568).toNat ∧
+    ∃ s', write 65824 1 cexFake = some ((), s') ∧
+      ¬ ∃ xs, Inv s' [⟨65536, 65536, [65552, 65808, 65920]⟩] xs [] := by
+  refine ⟨Checks.inv (by decide +kernel), fun h => absurd (real_iff.1 h) (by decide +kernel),
+    by decide +kernel, by decide, by decide +kernel, _, rfl, fun ⟨xs, hI⟩ => ?_⟩
+  have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
+  have e := eq_single hI (by decide +kernel) (by decide +kernel)
+    (by rwa [show linkPrev (wr cexFake.m 65824 1) listHead = 65824 by decide +kernel] at hm)
+  subst e
+  exact absurd hI.list (by decide +kernel)
+
 end Oris.Mem
