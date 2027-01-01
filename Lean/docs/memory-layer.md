@@ -1570,3 +1570,76 @@ its doc now says; such a run can be given `None`.
 - Fuel for three insertions, not two, in `realloc_aligned`'s fallback.
 - The fallback passes on a size already normalized, which `alloc` normalizes again: one more case
   to check against `MAX_ALLOCATION`.
+
+## 18. Step 6b: plan
+
+*Planned 2027-01-01.*
+
+**Goal.** Theorems 7 and 8 for `realloc`, `realloc_aligned` and `resize`; the headline theorem
+extended to them; the routing lemma (decision 1).
+
+**Decisions** (2027-01-01). One pull request. It corrects the doc comments of `realloc`,
+`realloc_aligned` and `resize` in `tree.rs` and `tree.zig` (comments only). It models the copy that
+`Orisnik::realloc_aligned` makes when it moves a misaligned tree allocation to another one, and
+proves that the data arrives.
+
+**What planning found** (the note and the comments checked against the code):
+- The model's three functions agree with `tree.rs`, and `Mem/Route.lean`'s `reallocAligned` with
+  `orisnik.rs`, but for the copy it leaves out.
+- §17's list says that nothing covers the `merge` of a used block. `merge_inv` does, in both
+  directions, with the payload absorbed; what is missing is what it does to the used blocks
+  (`Evolves`).
+- `split_inv`, `shift_inv` and `alignBlock_spec` say nothing of the words of the free block in hand.
+  In `realloc_aligned`'s move, the live data lies there.
+- The copies move words of 8 bytes. A model write at an address that is not a multiple of 8 is not
+  the machine's, and a move would lose it: the contract of a write (`Meets`) gains this condition.
+- The fallback of `realloc_aligned` can index three more nodes, one more than any operation so far.
+- The fallback normalizes the size a second time. `MAX_ALLOCATION` is 15 modulo 16, so a request
+  just below it rounds above it, and the inner `alloc` returns `None`.
+- The comments: `resize`'s omits that it shrinks the block; the two others say "in place" of a
+  growth into the previous block, which moves the data.
+
+**Design.**
+- `Mem/Edit.lean`: the payload clauses missing above; what `merge` does to the used blocks; two
+  compositions of `Evolves`; `copyWords_inv`, a copy into a used block.
+- `Mem/Realloc.lean`, new: the code common to the three operations cut into proof devices (shrink,
+  grow into the next block, grow into the previous one), then `realloc_spec`, `reallocAligned_spec`
+  and `resize_spec`. A reallocation returns a used block's payload, of at least the new size, that
+  holds the first bytes of the old one, as many as the smaller of the old block and the new size;
+  or `None`, with the old allocation as it was, and the reason.
+- `Mem/Run.lean`: the three operations join the runs. A live pair becomes the new one, and the words
+  the program wrote go with it, as far as both sizes reach.
+- `Mem/Route.lean`: the copy from tree to tree, whole words and then the last partial word, in
+  little-endian order (a new departure).
+- `Mem/Router.lean`, new: the routing lemma, and for any live tree pointer, aligned or not, an
+  answer from the tree that is aligned and holds the data, byte by byte. The copies from or to a
+  bucket and `calloc`'s zeroing stay a departure: for the tree they are writes inside a live
+  allocation, which the runs allow.
+- `_needs_` theorems: reallocating and resizing through a freed pointer, a write that is not at a
+  word's address, an alignment of 0, an OS answer that overlaps, an unaligned pointer, an alignment
+  that is not a power of two, a copy between ranges in the wrong order, and the invariant.
+
+**Risks, measured first.** (a) The payload clauses, on which the data of a move in place rests.
+(b) The growth into the previous block as one monadic run. (c) The last partial word, without
+`bv_decide`.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 6b` (this section).
+2. `lean: the layout edits keep the payload in hand`, with risk (a).
+3. `lean: a copy into a live block keeps the invariant`.
+4. `lean: resize keeps the payload where it is`.
+5. `lean: realloc keeps the data`, with risk (b).
+6. `lean: realloc_aligned returns an aligned payload`.
+7. `lean: the induction with realloc, realloc_aligned and resize`.
+8. `lean: the router's copy from tree to tree`, with risk (c).
+9. `lean: the routing lemma of realloc_aligned`.
+10. `lean: the _needs_ theorems of step 6b`.
+11. `docs: say how realloc and resize use the neighbours` (`tree.rs`, `tree.zig`).
+12. `lean: step 6b consistency pass` (a fresh reviewer).
+13. `docs: memory layer step 6b`, then the pull request's number here.
+
+**Verification.** The gates of `Lean/CLAUDE.md`, before each commit; for commit 11, also those of
+the two ports that a comment can affect.
+
+**Not in this change.** `purge` (step 7); the bucket path, and the copies from or to a bucket; any
+change to the ports' code.
