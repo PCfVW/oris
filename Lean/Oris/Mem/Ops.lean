@@ -664,35 +664,22 @@ theorem allocAligned_spec {s : State σ} {as : List Arena} {xs : List Addr} {fue
 
 /-! ## Theorem 7, `free` -/
 
-/-- **Theorem 7, `free`.** From the invariant with nothing in hand, `free` of a live payload
-succeeds and keeps it. The block, now unused or absorbed by the one before, is part of the free
-block that the cache then holds. Every other live allocation keeps its data (theorem 8), and no
-block became used. The fuel is one more than the number of indexed nodes. -/
-theorem free_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Nat} {p : Addr}
-    (h : Inv s as xs []) (hp : Payload s.m as p n) (hf : s.indexed.length + 1 ≤ fuel) :
-    ∃ s' as' xs' c, free fuel p s = some ((), s') ∧ Inv s' as' xs' [] ∧
-      (s'.mr = some c ∧ c ≤ headerOf p ∧ next s.m (headerOf p) ≤ next s'.m c) ∧
-      ¬ (Real as' (headerOf p) ∧ used s'.m (headerOf p) = true) ∧
+/-- **`coalesce_block`, then `attach`**: a block alone in hand goes back to the stores. The cache
+then holds a free block that covers it, and the used blocks are as they were, sizes included. The
+fuel is one more than the number of indexed nodes. -/
+theorem putBack_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel : Nat} {b : Addr}
+    (h : Inv s as xs [b]) (hf : s.indexed.length + 1 ≤ fuel) :
+    ∃ s' as' xs' c, (coalesceBlock fuel b >>= fun c => attach fuel (some c)) s = some ((), s') ∧
+      Inv s' as' xs' [] ∧ (s'.mr = some c ∧ c ≤ b ∧ next s.m b ≤ next s'.m c) ∧
       s'.indexed.length ≤ s.indexed.length + 1 ∧
-      Evolves s as s' as' (some (headerOf p)) none := by
-  obtain ⟨hI1, E1⟩ := setUnused_inv h hp.real hp.used
-  have hbn : used (setUnused s.m (headerOf p)) (headerOf p) = false := used_setUnused_self _ _
-  have hbz : next (setUnused s.m (headerOf p)) (headerOf p) = next s.m (headerOf p) :=
-    next_setUnused _ _ _
-  have hrun : ∀ {s₁ s₂ : State σ} {c : Addr},
-      coalesceBlock fuel (headerOf p) { s with m := setUnused s.m (headerOf p) } = some (c, s₁) →
-      attach fuel (some c) s₁ = some ((), s₂) → free fuel p s = some ((), s₂) := by
-    intro s₁ s₂ c h1 h2
-    unfold free
-    rw [bind_run (show withMem _ s = some ((), _) from rfl), bind_run h1]; exact h2
-  have hbr := hp.real
-  generalize headerOf p = b at *
+      (∀ x, Real as x → used s.m x = true → size s'.m x = size s.m x) ∧
+      Evolves s as s' as' none none := by
+  obtain ⟨hbr, -⟩ := h.free (b := b) (by simp [held])
   obtain ⟨s₁, xs₁, c, L, R, base, len, l, r, run1, e, hc, hnc, hI2, -, -, hco, hi1, hk1, hb1, e₁,
-    e₂, hD1, hD2, hlog1⟩ := coalesceBlock_spec hI1 (Nat.le_of_succ_le hf)
+    e₂, hD1, hD2, hlog1⟩ := coalesceBlock_spec h (Nat.le_of_succ_le hf)
   obtain ⟨s₂, xs₂, run2, hI3, hmr, hi2, hkh, hkp, es, hes, hlog2⟩ :=
     attach_spec (bl := some c) (hand := []) hI2 hco (Nat.le_trans (Nat.succ_le_succ hi1) hf)
-  have E2 : Evolves { s with m := setUnused s.m b } as s₁
-      (L ++ ⟨base, len, l ++ c :: r⟩ :: R) none none := by
+  have E2 : Evolves s as s₁ (L ++ ⟨base, len, l ++ c :: r⟩ :: R) none none := by
     refine ⟨fun x hx hu _ => ?_, fun x hx hu => .inr ?_, fun hm => ?_, fun hb => ?_⟩
     · obtain ⟨h1, h2, h3, h4⟩ := hk1 x hx hu
       exact ⟨h1, h2, by rw [h3]; exact Nat.le_refl _, h4⟩
@@ -708,23 +695,40 @@ theorem free_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Na
     (fun c hc => (hI2.free_stored hc).2) (by rw [hlog2]; exact mapped_attached hes.quiet)
   have hcr := ((hI2.hand_iff c).1 (by simp)).1
   have hz1 := next_eq s.m b
-  refine ⟨s₂, _, xs₂, c, hrun run1 run2, hI3, ⟨hmr, ?_, ?_⟩, fun ⟨h1, h2⟩ => ?_,
-    Nat.le_trans hi2 (Nat.succ_le_succ hi1), (E1.trans E2).trans E3⟩
+  refine ⟨s₂, _, xs₂, c, (bind_run run1).trans run2, hI3, ⟨hmr, ?_, ?_⟩,
+    Nat.le_trans hi2 (Nat.succ_le_succ hi1), fun x hx hu => ?_, E2.trans E3⟩
   · rw [hc]; split
     · exact Nat.le_refl _
     · obtain ⟨a, ha, hba⟩ := hbr
-      have := (hI1.layout.tiled a ha).prev_bound hba
+      have := (h.layout.tiled a ha).prev_bound hba
       dsimp only [Addr] at *; omega
   · rw [(hkh.fields hcr.header).next, hnc]
-    show next s.m b ≤ _
-    change _ ≤ if used (setUnused s.m b) (next (setUnused s.m b) b) = true then
-      next (setUnused s.m b) b else next (setUnused s.m b) (next (setUnused s.m b) b)
-    rw [hbz]; split
+    split
     · exact Nat.le_refl _
     · rw [next_eq _ (next s.m b)]; dsimp only [Addr] at *; omega
-  · rw [(hkh.fields h1.header).used, (hb1 b h1).2] at h2
-    change used (setUnused s.m b) b = true at h2
-    rw [hbn] at h2; cases h2
+  · obtain ⟨h1, -, h3, -⟩ := hk1 x hx hu
+    exact (hkh.fields h1.header).size.trans (BitVec.eq_of_toNat_eq (by rw [h3]))
+
+/-- **Theorem 7, `free`.** From the invariant with nothing in hand, `free` of a live payload
+succeeds and keeps it. The block, now unused or absorbed by the one before, is part of the free
+block that the cache then holds. Every other live allocation keeps its data (theorem 8), and no
+block became used. The fuel is one more than the number of indexed nodes. -/
+theorem free_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Nat} {p : Addr}
+    (h : Inv s as xs []) (hp : Payload s.m as p n) (hf : s.indexed.length + 1 ≤ fuel) :
+    ∃ s' as' xs' c, free fuel p s = some ((), s') ∧ Inv s' as' xs' [] ∧
+      (s'.mr = some c ∧ c ≤ headerOf p ∧ next s.m (headerOf p) ≤ next s'.m c) ∧
+      ¬ (Real as' (headerOf p) ∧ used s'.m (headerOf p) = true) ∧
+      s'.indexed.length ≤ s.indexed.length + 1 ∧
+      Evolves s as s' as' (some (headerOf p)) none := by
+  obtain ⟨hI1, E1⟩ := setUnused_inv h hp.real hp.used
+  obtain ⟨s', as', xs', c, run, hI, ⟨h1, h2, h3⟩, hi, -, E2⟩ := putBack_spec hI1 hf
+  refine ⟨s', as', xs', c, ?_, hI, ⟨h1, h2, ?_⟩, fun ⟨h4, h5⟩ => ?_, hi, E1.trans E2⟩
+  · unfold free
+    rw [bind_run (show withMem _ s = some ((), _) from rfl)]; exact run
+  · rw [← next_setUnused s.m (headerOf p) (headerOf p)]; exact h3
+  · obtain ⟨-, h6⟩ := (E2.back _ h4 h5).resolve_left (by simp)
+    change used (setUnused s.m (headerOf p)) (headerOf p) = true at h6
+    rw [used_setUnused_self] at h6; cases h6
 
 /-! ## Each condition is needed
 
