@@ -47,9 +47,9 @@ insert and erase (step 4a, §14), the whole invariant, kept by `attach`, `detach
   `detach_spec`).
 - `Mem/Coalesce.lean`: theorem 5, `coalesce_block` returns the maximal free run
   (`coalesceBlock_spec`), and the `_needs_` theorems of both files.
-- `Mem/Edit.lean`: `split`, `shift`, `set_used`, `set_unused` and `grow` keep the whole invariant
-  (`split_inv`, `shift_inv`, `setUsed_inv`, `setUnused_inv`, `grow_inv`), and what a step does to
-  the used blocks (`Evolves`), with the `_needs_` theorems.
+- `Mem/Edit.lean`: `split`, `shift`, `set_used`, `set_unused`, `grow` and the program's writes keep
+  the whole invariant (`split_inv`, `shift_inv`, `setUsed_inv`, `setUnused_inv`, `grow_inv`,
+  `write_inv`), and what a step does to the used blocks (`Evolves`), with the `_needs_` theorems.
 - `Mem/Search.lean`: the tree's searches on the free tree, and theorem 6, `extract` and
   `extract_aligned` return a block of the smallest fitting size (`extract_spec`,
   `extractAligned_spec`), with their `_needs_` theorems.

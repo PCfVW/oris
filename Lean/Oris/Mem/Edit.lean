@@ -13,6 +13,8 @@ Here each keeps the whole invariant, its stores included.
 - **The edits**: `split_inv`, `shift_inv`, `setUsed_inv`, `setUnused_inv`, `grow_inv`. None may
   touch a stored block: `split_inv_needs_unstored`, `shift_inv_needs_hand`, `shift_inv_needs_prev`,
   `setUsed_inv_needs_hand`, `setUnused_inv_needs_used`.
+- **The program's write** (`write_inv`): inside a used block's payload it disturbs nothing; outside,
+  it may (`write_inv_needs_used`, `write_inv_needs_real`).
 - **What an operation does to the used blocks** (`Evolves`): each keeps its data, and none appears
   from nowhere.
 -/
@@ -728,6 +730,40 @@ theorem grow_inv {s : State σ} {as : List Arena} {xs hand : List Addr} (fuel : 
   · rcases List.mem_cons.1 ha with rfl | ha
     · simp
     · exact hb a ha
+
+/-! ## The program's write -/
+
+/-- **A program that writes inside a used block's payload does not disturb `tree.rs`**: the
+invariant holds after it, no header changes, and no other used block's word. That the block is
+real and that it is used are both needed (`write_inv_needs_real`, `write_inv_needs_used`). -/
+theorem write_inv {s : State σ} {as : List Arena} {xs hand : List Addr} {a b : Addr} {v : Word}
+    (h : Inv s as xs hand) (hr : Real as b) (hu : used s.m b = true) (h1 : b + 16 ≤ a)
+    (h2 : a < b + 16 + (size s.m b).toNat) :
+    ∃ s', write a v s = some ((), s') ∧ Inv s' as xs hand ∧ KeepsHeaders s.m s'.m as ∧
+      rd s'.m a = v ∧ (∀ w, w ≠ a → rd s'.m w = rd s.m w) ∧ s'.indexed = s.indexed ∧
+      Evolves s as s' as (some b) none := by
+  have hL := h.layout
+  have hB := hL.header_bounds hr.header
+  have fr : ∀ w, w ≠ a → rd (wr s.m a v) w = rd s.m w := fun w hw => rd_wr_of_ne hw
+  have hns : b ∉ held s xs [] := fun hm => by rw [(h.free_stored hm).2] at hu; cases hu
+  have hp : PayloadsOnly s.m (wr s.m a v) [b] := fun w _ hw => fr w (by
+    have := hw b (by simp); dsimp only [Addr] at *; omega)
+  have hk := hp.headers hL (by simpa using hr)
+  have hpay := hp.payloads hL (by simpa using hr)
+  refine ⟨_, rfl, h.relayout (hL.frame_headers hk) h.counted rfl rfl
+    (fun w hw => fr w (by dsimp only [Addr] at *; omega)) (fun c hc => ?_) (fun c => ?_)
+    (List.nodup_append.1 h.once).2.1 (h.coalesced.congr hL hk), hk, LawfulWordMem.rd_wr_self _ _ _,
+    fr, rfl, fun c hc hcu ho => ?_, fun c hc hcu => .inr ⟨hc, (hk.fields hc.header).used ▸ hcu⟩, id,
+    id⟩
+  · obtain ⟨hcr, -⟩ := h.free_stored hc
+    have hne : c ≠ b := fun e => hns (e ▸ hc)
+    have h3 := hL.real_apart hcr hr hne
+    exact ⟨hcr, fun w h4 h5 => fr w (by dsimp only [Addr] at *; omega)⟩
+  · rw [h.hand_iff c]
+    exact and_congr_right fun hc => by rw [(hk.fields hc.header).used]
+  · have f := hk.fields hc.header
+    exact ⟨hc, f.used.trans hcu, Nat.le_of_eq (congrArg BitVec.toNat f.size).symm,
+      hpay c hc fun hm => ho (by rw [List.mem_singleton.1 hm])⟩
 
 /-! ## Each condition is needed
 
