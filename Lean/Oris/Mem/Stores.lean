@@ -13,6 +13,11 @@ memory, and the invariant they keep together.
   blocks do not overlap (`Layout.real_apart`). So a layout depends on its header words only
   (`Layout.frame_headers`), the list on its nodes' words only (`ListRing.frame`), and the list's
   operations write in nodes only (`pushBack_outside`, `unlinkNode_outside`).
+- **The invariant** (`Inv`): each free block is in exactly one of four places, the cached block,
+  the tree, the list, or *in hand* (`held`), and no two neighbours are both free unless one is in
+  hand (`Coalesced`). Blocks in hand are needed in mid-operation: `alloc` attaches the remainder
+  of a split while the block it will return is still free. `Tree::new()` satisfies it
+  (`inv_empty`), and moving blocks between the places keeps it (`Inv.move`).
 -/
 
 namespace Oris.Mem
@@ -226,5 +231,307 @@ theorem unlinkNode_outside [LawfulWordMem σ] {m : σ} {l₁ l₂ : List Addr} {
   apply unlinkNode_frame
   · rw [hn]; dsimp only [Addr] at *; omega
   · rw [hp]; dsimp only [Addr] at *; omega
+
+/-! ## Neighbours -/
+
+/-- A real block's `next` is a header of its arena. -/
+theorem Tiled.next_header {m : σ} {base len b : Addr} {xs : List Addr} (h : Tiled m base len xs)
+    (hb : b ∈ xs) : next m b ∈ base :: xs ++ [endFence base len] := by
+  obtain ⟨l, r, rfl⟩ := List.append_of_mem hb
+  obtain ⟨-, -, -, B, hB⟩ := h.around
+  have : next m b ∈ r ++ [endFence base len] := by rw [hB]; simp
+  rcases List.mem_append.1 this with h | h
+  · simp [h]
+  · simp [List.mem_singleton.1 h]
+
+/-- An unused header is a real block's: both fences are used. -/
+theorem Tiled.real_of_unused {m : σ} {base len c : Addr} {xs : List Addr}
+    (h : Tiled m base len xs) (hc : c ∈ base :: xs ++ [endFence base len])
+    (hu : used m c = false) : c ∈ xs := by
+  simp only [List.cons_append, List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | hc | rfl
+  · rw [h.front.2.1] at hu; cases hu
+  · exact hc
+  · rw [h.back.1] at hu; cases hu
+
+/-- A real block's `next` is a header. -/
+theorem Layout.next_header {m : σ} {as : List Arena} (h : Layout m as) {b : Addr}
+    (hb : Real as b) : Header as (next m b) := by
+  obtain ⟨a, ha, hb⟩ := hb
+  exact ⟨a, ha, (h.tiled a ha).next_header hb⟩
+
+/-- A real block's `prev` is a header. -/
+theorem Layout.prev_header {m : σ} {as : List Arena} (h : Layout m as) {b : Addr}
+    (hb : Real as b) : Header as (prev m b) := by
+  obtain ⟨a, ha, hb⟩ := hb
+  have := (h.tiled a ha).bounds b (by simp [hb])
+  have h2 := (h.tiled a ha).prev_bound hb
+  exact ⟨a, ha, ((h.tiled a ha).prev_header (by simp [hb])
+    (by dsimp only [Addr] at *; omega)).1⟩
+
+/-- An unused header is a real block's. -/
+theorem Layout.real_of_unused {m : σ} {as : List Arena} (h : Layout m as) {c : Addr}
+    (hc : Header as c) (hu : used m c = false) : Real as c :=
+  let ⟨a, ha, hc⟩ := hc
+  ⟨a, ha, (h.tiled a ha).real_of_unused hc hu⟩
+
+/-! ## The invariant -/
+
+/-- **The free blocks, by their headers**: the cached one, the tree's, the list's, and those *in
+hand*, which the running operation holds and no store does (ghost state). -/
+def held (s : State σ) (xs hand : List Addr) : List Addr :=
+  s.mr.toList ++ s.indexed.map headerOf ++ xs.map headerOf ++ hand
+
+/-- **No two neighbours are both free**, except around a block in hand. -/
+def Coalesced (m : σ) (as : List Arena) (hand : List Addr) : Prop :=
+  ∀ b, Real as b → used m b = false → used m (next m b) = false → b ∈ hand ∨ next m b ∈ hand
+
+/-- **The invariant of the free blocks.** The arenas `as` are tiled; the tree is a free tree on
+`s.indexed`, the list a ring through `xs`; and every unused real block is in exactly one place: the
+cache, the tree if its size is above `MAX_SMALL_ALLOCATION`, the list if not, or `hand`. Between
+two public operations `hand` is meant to be empty (the induction is step 6a). `as`, `xs` and `hand`
+are ghost state. -/
+structure Inv (s : State σ) (as : List Arena) (xs hand : List Addr) : Prop where
+  layout : Layout s.m as
+  counted : Counted s as
+  tree : ∃ t g, FreeTree s.m t g s.indexed
+  list : ListRing s.m xs
+  stored : ∀ b, b ∈ held s xs hand ↔ Real as b ∧ used s.m b = false
+  once : (held s xs hand).Nodup
+  large : ∀ n ∈ s.indexed, MAX_SMALL_ALLOCATION < size s.m (headerOf n)
+  small : ∀ x ∈ xs, size s.m (headerOf x) ≤ MAX_SMALL_ALLOCATION
+  coalesced : Coalesced s.m as hand
+
+/-- The header of a block's payload is the block. -/
+theorem headerOf_mem (b : Addr) : headerOf (mem b) = b := by
+  rw [mem_eq]; show b + 16 - 16 = b; dsimp only [Addr] at *; omega
+
+/-- The payload of a node's header is the node, past the first page. -/
+theorem mem_headerOf {n : Addr} (h : 65536 ≤ n) : mem (headerOf n) = n := by
+  rw [mem_eq]; show n - 16 + 16 = n; dsimp only [Addr] at *; omega
+
+/-- A held block is a real block, unused. -/
+theorem Inv.free {s : State σ} {as : List Arena} {xs hand : List Addr}
+    (h : Inv s as xs hand) {b : Addr} (hb : b ∈ held s xs hand) :
+    Real as b ∧ used s.m b = false := (h.stored b).1 hb
+
+/-- A node of the tree is the payload of a held block. -/
+theorem Inv.indexed_block {s : State σ} {as : List Arena} {xs hand : List Addr}
+    (h : Inv s as xs hand) {n : Addr} (hn : n ∈ s.indexed) :
+    mem (headerOf n) = n ∧ headerOf n ∈ held s xs hand := by
+  obtain ⟨t, g, hF⟩ := h.tree
+  refine ⟨mem_headerOf (hF.arena n hn).page, ?_⟩
+  unfold held; simp only [List.mem_append]
+  exact .inl (.inl (.inr (List.mem_map_of_mem hn)))
+
+/-- An element of the list is the payload of a held block. -/
+theorem Inv.listed_block {s : State σ} {as : List Arena} {xs hand : List Addr}
+    (h : Inv s as xs hand) {x : Addr} (hx : x ∈ xs) :
+    mem (headerOf x) = x ∧ headerOf x ∈ held s xs hand := by
+  refine ⟨mem_headerOf (h.list.arena x hx).1, ?_⟩
+  unfold held; simp only [List.mem_append]
+  exact .inl (.inr (List.mem_map_of_mem hx))
+
+/-- **The stores share no block**: what `once` says, store by store. -/
+theorem Inv.distinct {s : State σ} {as : List Arena} {xs hand : List Addr}
+    (h : Inv s as xs hand) :
+    (∀ b, s.mr = some b → b ∉ s.indexed.map headerOf ∧ b ∉ xs.map headerOf) ∧
+      (∀ b ∈ s.indexed.map headerOf, b ∉ xs.map headerOf) ∧
+      ∀ b ∈ hand, s.mr ≠ some b ∧ b ∉ s.indexed.map headerOf ∧ b ∉ xs.map headerOf := by
+  have hnd := h.once
+  unfold held at hnd
+  obtain ⟨h1, -, h3⟩ := List.nodup_append.1 hnd
+  obtain ⟨h1, -, h5⟩ := List.nodup_append.1 h1
+  obtain ⟨-, -, h6⟩ := List.nodup_append.1 h1
+  refine ⟨fun b hb => ⟨fun hm => h6 b (by simp [hb]) b hm rfl,
+      fun hm => h5 b (by simp [hb]) b hm rfl⟩,
+    fun b hb hm => h5 b (List.mem_append_right _ hb) b hm rfl,
+    fun b hb => ⟨fun e => h3 b (by simp [e]) b hb rfl,
+      fun hm => h3 b (List.mem_append_left _ (List.mem_append_right _ hm)) b hb rfl,
+      fun hm => h3 b (List.mem_append_right _ hm) b hb rfl⟩⟩
+
+/-- **A real block's payload is a fit place for a node**, apart from every other block's: what
+`treeInsert_spec` asks of a node. -/
+theorem Inv.node {s : State σ} {as : List Arena} {xs hand : List Addr}
+    (h : Inv s as xs hand) {b : Addr} (hb : Real as b) :
+    NodeAt (mem b) ∧ ∀ c, Real as c → b ≠ c → NodesApart (mem b) (mem c) := by
+  have h1 := h.layout.header_bounds hb.header
+  have h2 := h.layout.real_size hb
+  refine ⟨⟨?_, ?_, ?_⟩, fun c hc hne => ?_⟩
+  · rw [mem_eq]; dsimp only [Addr] at *; omega
+  · rw [mem_eq]; dsimp only [Addr] at *; omega
+  · rw [mem_eq]; dsimp only [Addr] at *; omega
+  · have h3 := h.layout.real_apart hb hc hne
+    have h4 := h.layout.real_size hc
+    unfold NodesApart; rw [mem_eq, mem_eq]; dsimp only [Addr] at *; omega
+
+/-! ## Its frame -/
+
+/-- Where the header words are kept, so is every field read from them. -/
+theorem KeepsHeaders.fields {m m' : σ} {as : List Arena} (h : KeepsHeaders m m' as) {c : Addr}
+    (hc : Header as c) : prev m' c = prev m c ∧ size m' c = size m c ∧ used m' c = used m c ∧
+      next m' c = next m c :=
+  ⟨hdr_of_rd.1 (h c hc).1, hdr_of_rd.2 (h c hc).2⟩
+
+/-- Past the two sentinels (which end at 64), `m'` differs from `m` only in the payloads of `ps`.
+-/
+def PayloadsOnly (m m' : σ) (ps : List Addr) : Prop :=
+  ∀ w, 64 ≤ w → (∀ b ∈ ps, w < b + 16 ∨ b + 16 + (size m b).toNat ≤ w) → rd m' w = rd m w
+
+/-- Writing in payloads changes no header. -/
+theorem PayloadsOnly.headers {m m' : σ} {as : List Arena} {ps : List Addr}
+    (hw : PayloadsOnly m m' ps) (h : Layout m as) (hp : ∀ b ∈ ps, Real as b) :
+    KeepsHeaders m m' as := by
+  intro c hc
+  have h1 := h.header_bounds hc
+  have key : ∀ d : Nat, d = 0 ∨ d = 8 → rd m' (c + d) = rd m (c + d) := fun d hd =>
+    hw _ (by dsimp only [Addr] at *; omega) fun b hb => by
+      have h2 := h.clear (hp b hb) hc
+      have h3 := h.header_bounds (hp b hb).header
+      dsimp only [Addr] at *; omega
+  exact ⟨key 0 (.inl rfl), key 8 (.inr rfl)⟩
+
+/-- Writing in the payloads of free blocks changes no used payload. -/
+theorem PayloadsOnly.used {m m' : σ} {as : List Arena} {ps : List Addr}
+    (hw : PayloadsOnly m m' ps) (h : Layout m as)
+    (hp : ∀ b ∈ ps, Real as b ∧ used m b = false) : KeepsUsed m m' as := by
+  intro b hb hu w h1 h2
+  have h3 := h.header_bounds hb.header
+  refine hw w (by dsimp only [Addr] at *; omega) fun c hc => ?_
+  have hne : b ≠ c := fun e => by rw [e, (hp c hc).2] at hu; cases hu
+  have h4 := h.real_apart hb (hp c hc).1 hne
+  dsimp only [Addr] at *; omega
+
+/-- `Coalesced` depends on the header words only. -/
+theorem Coalesced.congr {m m' : σ} {as : List Arena} {hand : List Addr}
+    (hc : Coalesced m as hand) (h : Layout m as) (hk : KeepsHeaders m m' as) :
+    Coalesced m' as hand := by
+  intro b hb h1 h2
+  have e := hk.fields hb.header
+  rw [e.2.2.2] at h2 ⊢
+  rw [(hk.fields (h.next_header hb)).2.2.1] at h2
+  exact hc b hb (e.2.2.1 ▸ h1) h2
+
+/-- **Writing in the nodes of free blocks changes no header and no used payload.** -/
+theorem Inv.keeps {s : State σ} {m' : σ} {as : List Arena} {xs hand ns : List Addr}
+    (h : Inv s as xs hand) (hn : ∀ n ∈ ns, ∃ b ∈ held s xs hand, n = mem b)
+    (hw : ∀ w : Addr, 64 ≤ w → (∀ n ∈ ns, w < n ∨ n + 40 ≤ w) → rd m' w = rd s.m w) :
+    KeepsHeaders s.m m' as ∧ KeepsUsed s.m m' as := by
+  have hp : PayloadsOnly s.m m' (held s xs hand) := fun w h64 hb => by
+    refine hw w h64 fun n hn' => ?_
+    obtain ⟨b, hbp, rfl⟩ := hn n hn'
+    have h1 := hb b hbp
+    have h2 := h.layout.real_size (h.free hbp).1
+    rw [mem_eq]; dsimp only [Addr] at *; omega
+  exact ⟨hp.headers h.layout fun b hb => (h.free hb).1, hp.used h.layout fun b hb => h.free hb⟩
+
+/-- **Writing in the tree's nodes keeps the list**: the tree's sentinel and the records of blocks
+that are not in the list share no word with it. -/
+theorem Inv.list_kept {s : State σ} {m' : σ} {as : List Arena} {xs hand ns : List Addr}
+    (h : Inv s as xs hand) (hn : ∀ n ∈ ns, ∃ b, Real as b ∧ b ∉ xs.map headerOf ∧ n = mem b)
+    (hw : ∀ w, (∀ a ∈ treeHead :: ns, w < a ∨ a + 40 ≤ w) → rd m' w = rd s.m w) :
+    ListRing m' xs := by
+  have key : ∀ x ∈ listHead :: xs, ∀ d : Nat, d < 16 → rd m' (x + d) = rd s.m (x + d) := by
+    intro x hx d hd
+    refine hw _ fun a ha => ?_
+    rcases List.mem_cons.1 hx with rfl | hx
+    · rcases List.mem_cons.1 ha with rfl | ha
+      · unfold listHead treeHead; dsimp only [Addr] at *; omega
+      · obtain ⟨b, hb, -, rfl⟩ := hn a ha
+        have := (h.layout.header_bounds hb.header).1
+        rw [mem_eq]; unfold listHead; dsimp only [Addr] at *; omega
+    · have h1 := (h.list.arena x hx).1
+      rcases List.mem_cons.1 ha with rfl | ha
+      · unfold treeHead; dsimp only [Addr] at *; omega
+      · obtain ⟨b, hb, hbx, rfl⟩ := hn a ha
+        have h2 := h.listed_block hx
+        have h3 := (h.node hb).2 _ (h.free h2.2).1
+          fun e => hbx (e ▸ List.mem_map_of_mem hx)
+        rw [h2.1] at h3
+        unfold NodesApart at h3; dsimp only [Addr] at *; omega
+  exact h.list.frame fun x hx => ⟨key x hx 0 (by decide), key x hx 8 (by decide)⟩
+
+/-- **Writing in the list's nodes keeps the free tree**: the list's sentinel and the nodes of
+blocks that are not indexed share no word with the tree's records, nor with the sizes of its
+blocks. -/
+theorem Inv.tree_kept {s : State σ} {m' : σ} {as : List Arena} {xs hand ns : List Addr}
+    (h : Inv s as xs hand)
+    (hn : ∀ n ∈ ns, ∃ b, Real as b ∧ b ∉ s.indexed.map headerOf ∧ n = mem b)
+    (hw : ∀ w, (∀ a ∈ listHead :: ns, w < a ∨ a + 16 ≤ w) → rd m' w = rd s.m w) :
+    ∃ t g, FreeTree m' t g s.indexed := by
+  obtain ⟨t, g, hF⟩ := h.tree
+  refine ⟨t, g, hF.frame (fun a ha w h1 h2 => hw w fun n hn' => ?_)
+    fun a ha => hw _ fun n hn' => ?_⟩
+  · rcases List.mem_cons.1 ha with rfl | ha
+    · rcases List.mem_cons.1 hn' with rfl | hn'
+      · unfold listHead; unfold treeHead at h1 h2; dsimp only [Addr] at *; omega
+      · obtain ⟨b, hb, -, rfl⟩ := hn n hn'
+        have := (h.layout.header_bounds hb.header).1
+        rw [mem_eq]; unfold treeHead at h1 h2; dsimp only [Addr] at *; omega
+    · have h3 := (hF.arena a ha).page
+      rcases List.mem_cons.1 hn' with rfl | hn'
+      · unfold listHead; dsimp only [Addr] at *; omega
+      · obtain ⟨b, hb, hbx, rfl⟩ := hn n hn'
+        have h4 := h.indexed_block ha
+        have h5 := (h.node hb).2 _ (h.free h4.2).1
+          fun e => hbx (e ▸ List.mem_map_of_mem ha)
+        rw [h4.1] at h5
+        unfold NodesApart at h5; dsimp only [Addr] at *; omega
+  · have h3 := (hF.arena a ha).page
+    rcases List.mem_cons.1 hn' with rfl | hn'
+    · unfold listHead; dsimp only [Addr] at *; omega
+    · obtain ⟨b, hb, hbx, rfl⟩ := hn n hn'
+      have h4 := h.indexed_block ha
+      have h5 := (h.node hb).2 _ (h.free h4.2).1
+        fun e => hbx (e ▸ List.mem_map_of_mem ha)
+      rw [h4.1] at h5
+      unfold NodesApart at h5; dsimp only [Addr] at *; omega
+
+/-- **Moving blocks between the stores keeps the invariant**: from a state with the same headers
+and counter, whose tree and list are well formed, and which holds the same blocks, each on its
+size's side, `Inv` follows for any `hand'` that `Coalesced` allows. -/
+theorem Inv.move {s s' : State σ} {as : List Arena} {xs xs' hand hand' : List Addr}
+    (h : Inv s as xs hand) (hk : KeepsHeaders s.m s'.m as) (ha : s'.allocated = s.allocated)
+    (ht : ∃ t g, FreeTree s'.m t g s'.indexed) (hl : ListRing s'.m xs')
+    (hp : (held s' xs' hand').Perm (held s xs hand))
+    (hlg : ∀ n ∈ s'.indexed, MAX_SMALL_ALLOCATION < size s.m (headerOf n))
+    (hsm : ∀ x ∈ xs', size s.m (headerOf x) ≤ MAX_SMALL_ALLOCATION)
+    (hc : Coalesced s.m as hand') : Inv s' as xs' hand' where
+  layout := h.layout.frame_headers hk
+  counted := by unfold Counted; rw [ha]; exact h.counted
+  tree := ht
+  list := hl
+  stored := fun b => by
+    rw [hp.mem_iff, h.stored]
+    exact and_congr_right fun hb => by rw [(hk.fields hb.header).2.2.1]
+  once := hp.nodup_iff.2 h.once
+  large := fun n hn => by
+    have : headerOf n ∈ held s' xs' hand' := by
+      unfold held; simp only [List.mem_append]
+      exact .inl (.inl (.inr (List.mem_map_of_mem hn)))
+    rw [(hk.fields (h.free (hp.mem_iff.1 this)).1.header).2.1]; exact hlg n hn
+  small := fun x hx => by
+    have : headerOf x ∈ held s' xs' hand' := by
+      unfold held; simp only [List.mem_append]
+      exact .inl (.inr (List.mem_map_of_mem hx))
+    rw [(hk.fields (h.free (hp.mem_iff.1 this)).1.header).2.1]; exact hsm x hx
+  coalesced := hc.congr h.layout hk
+
+/-- **`Tree::new()` satisfies the invariant**, with no arena and nothing in hand. -/
+theorem inv_empty [LawfulWordMem σ] : Inv (State.empty : State σ) [] [] [] where
+  layout := layout_empty.1
+  counted := layout_empty.2
+  tree := ⟨.nil, fun _ => [], .inl ⟨by
+    show toAddr (rd WordMem.empty _) = null
+    rw [LawfulWordMem.rd_empty]; rfl, rfl⟩,
+    fun x => by simp [Oris.RB.Heap.Stored, State.empty], .nil, by simp [State.empty]⟩
+  list := ⟨.inl ⟨rfl, by
+    show toAddr (rd WordMem.empty _) = null
+    rw [LawfulWordMem.rd_empty]; rfl⟩, .nil, by simp⟩
+  stored := fun b => by simp [held, State.empty, Real]
+  once := by simp [held, State.empty]
+  large := by simp [State.empty]
+  small := by simp
+  coalesced := fun b hb => by simp [Real] at hb
 
 end Oris.Mem
