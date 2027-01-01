@@ -7,8 +7,8 @@ import Oris.Mem.Tree
 Step 2b of the memory layer (`Lean/docs/memory-layer.md`, §10; decision 5). `Orisnik`'s public
 functions send each call to the bucket path or to the tree. The corpus replay
 (`Tools/MemReplay.lean`) calls them, so that each trace operation reaches the tree exactly when
-`orisnik` sends it there; step 6b's routing lemma (decision 1) is about this code. Every
-function below transcribes one public function of `Rust/src/orisnik.rs`, its tests in the
+`orisnik` sends it there; the routing lemma (decision 1, `Mem/Router.lean`) is about this code.
+Every function below transcribes one public function of `Rust/src/orisnik.rs`, its tests in the
 Rust's order, calling `Mem/Tree.lean`'s functions where the Rust calls `Tree`'s.
 
 ## The model
@@ -23,16 +23,20 @@ Rust's order, calling `Mem/Tree.lean`'s functions where the Rust calls `Tree`'s.
   (`bucket_alloc`, `bucket_alloc_aligned`, `bucket_realloc`, `bucket_realloc_aligned`) or a
   number (`bucket_resize`, a bucket page's element size). Every answering call of an operation
   takes the one answer of its kind: `realloc_aligned`'s misaligned path makes two, `alloc_aligned`
-  (a pointer) and `size` (a number, the copy's length, unused while the copy is not modelled).
+  (a pointer) and `size` (a number, the copy's length, unused where the copy is not modelled).
   The bucket path's frees and `Buckets::purge` change nothing here.
 
 ## Departures
 
 - **The bucket path and `ptr_in_bucket` are inputs**, not computed: `ptr_in_bucket` reads the
   page header below the pointer, which the bucket path's model (its own tier) will hold.
-- **`orisnik`'s own payload writes are not modelled**: the copies of the bucket-to-tree
-  `realloc` and `realloc_aligned` and of `realloc_aligned`'s misaligned path, and `calloc`'s
-  zeroing. No tree line depends on them; theorem 8's data clause will need them (step 6b).
+- **`orisnik`'s payload writes that touch a bucket are not modelled, nor is `calloc`'s zeroing**:
+  the copies of the bucket-to-tree `realloc` and `realloc_aligned`, and that of `realloc_aligned`'s
+  misaligned path unless both allocations are the tree's. No tree line depends on them. Where such a
+  write lands in a tree block, it is in the payload just allocated: for the tree, a write of the
+  program's, as `run_good` allows.
+- **A copy of bytes is a copy of words** (`copyBytes`), the last one merged with what was there if
+  the count is not a multiple of 8, in little-endian byte order: every target of the CI is.
 - **The `debug-allocator` build is out**: its guard bytes and its debug hooks
   (`debug_add`, `debug_remove`, `debug_replace`, `debug_purge`, `debug_assert_not_moved`).
 -/
@@ -58,6 +62,21 @@ def isSmallAllocation (size : Usize) : Bool := size ≤ MAX_SMALL_ALLOCATION
 `MIN_ALLOCATION` raised to it. -/
 def clampSmallAllocation (size : Usize) : Usize :=
   if size < MIN_ALLOCATION then MIN_ALLOCATION else size
+
+/-- `old` with its `k` low bytes replaced by `new`'s: what copying `k` bytes, `k < 8`, leaves in a
+word (a departure, module doc). -/
+def mergeLow (k : Nat) (new old : Word) : Word :=
+  let mask : Word := BitVec.ofNat 64 (2 ^ (8 * k) - 1)
+  (new &&& mask) ||| (old &&& ~~~mask)
+
+/-- `copy_from_nonoverlapping` of `n` bytes from `src` to `dst`: the whole words, then the rest (a
+departure, module doc). -/
+def copyBytes (m : σ) (dst src n : Nat) : σ :=
+  let m := copyWords m dst src (n / 8)
+  if n % 8 = 0 then m
+  else
+    let off := 8 * (n / 8)
+    wr m (dst + off) (mergeLow (n % 8) (rd m (src + off)) (rd m (dst + off)))
 
 /-- The bucket path, an input to each operation (a departure, module doc). -/
 structure Buckets where
@@ -152,7 +171,8 @@ def size (bk : Buckets) (ptr : Option Addr) : M σ Usize := do
 
 /-- `Orisnik::realloc_aligned`: an alignment of at most `DEFAULT_ALIGNMENT` is `realloc`; null
 is `alloc_aligned`; size 0 frees and is `None`; a pointer the alignment does not divide moves
-(`alloc_aligned`, `size` for the copy's length, a copy not modelled, `free`); a bucket pointer
+(`alloc_aligned`, `size` for the copy's length, the copy, modelled if both allocations are the
+tree's, `free`); a bucket pointer
 stays when the clamped size is small and the alignment at most `MAX_SMALL_ALLOCATION`
 (`bucket_realloc_aligned`), else moves to the tree (`tree_alloc_aligned`, a copy not modelled,
 `Buckets::free`); a tree pointer goes to `Tree::realloc_aligned`. -/
@@ -166,7 +186,10 @@ def reallocAligned (fuel : Nat) (os : Option Addr) (bk : Buckets) (ptr : Option 
     return none
   if (ofAddr p &&& (alignment - 1)) != 0 then
     let some newPtr ← allocAligned fuel os bk size alignment | return none
-    let _count ← Orisnik.size bk (some p)
+    let count ← Orisnik.size bk (some p)
+    let count := if count ≤ size then count else size
+    if !bk.inBucket p && (!isSmallAllocation size || alignment > MAX_SMALL_ALLOCATION) then
+      withMem fun m => copyBytes m newPtr p count.toNat
     free fuel bk (some p)
     return some newPtr
   if bk.inBucket p then
