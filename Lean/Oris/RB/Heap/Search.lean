@@ -15,6 +15,10 @@ and comparison, with the fuel that suffices.
   below `k`, or is above `k`. Fuel: the tree's depth plus one.
 - **The walk** (`succ_spec`): `succ` returns the next node of the walk, duplicates included, or the
   sentinel after the last. Fuel: the tree's depth. `next_spec`: `next` stays in the group.
+- **What they need**: the order and the keys of the groups for the bounds
+  (`lowerBound_spec_needs_ordered`, `lowerBound_spec_needs_keyed`, and the same two for
+  `upperBound_spec`), a sentinel that is not null for `succ` (`succ_spec_needs_headNotNull`).
+  `Tree` and `Groups` say what `t` and `g` are, and the fuel's bound is not shown to be needed.
 -/
 
 namespace Oris.RB
@@ -200,7 +204,8 @@ private theorem upperBoundLoop_eq [Std.TransCmp cmp] {k : α} :
 
 /-- **`lower_bound` finds the first node not ordered before `k`**, in the order of a walk, or
 returns the sentinel (`none`) when every stored node is before `k`. The fuel is the tree's depth
-plus one. -/
+plus one. The order and the groups' keys are needed (`lowerBound_spec_needs_ordered`,
+`lowerBound_spec_needs_keyed`). -/
 theorem lowerBound_spec [Std.TransCmp cmp] {fuel : Nat} (hT : Tree h head t)
     (ho : t.Ordered fun a b => cmp (key a) (key b)) (hk : Keyed cmp key t g) (k : α)
     (hf : t.depth + 1 ≤ fuel) :
@@ -211,7 +216,8 @@ theorem lowerBound_spec [Std.TransCmp cmp] {fuel : Nat} (hT : Tree h head t)
     fun a ha x hx => by rw [Std.TransCmp.congr_left (hk.ring ha hx)]
   simpa only [bne_iff_ne] using this
 
-/-- **`upper_bound` finds the first node ordered after `k`**, as `lowerBound_spec`. -/
+/-- **`upper_bound` finds the first node ordered after `k`**, as `lowerBound_spec`
+(`upperBound_spec_needs_ordered`, `upperBound_spec_needs_keyed`). -/
 theorem upperBound_spec [Std.TransCmp cmp] {fuel : Nat} (hT : Tree h head t)
     (ho : t.Ordered fun a b => cmp (key a) (key b)) (hk : Keyed cmp key t g) (k : α)
     (hf : t.depth + 1 ≤ fuel) :
@@ -362,7 +368,8 @@ private theorem parent_ne_null (hT : Tree h head t) (h0 : head ≠ null) {a : Ad
 
 /-- **`succ` walks the multi-tree in order**: from a node of the walk, it returns the one after it,
 the rest of the node's group first, then the tree's next attached node; after the last, the
-sentinel. The fuel is the tree's depth. The sentinel must not be null. -/
+sentinel. The fuel is the tree's depth. The sentinel must not be null
+(`succ_spec_needs_headNotNull`). -/
 theorem succ_spec (hT : Tree h head t) (hg : Groups h head t g) (h0 : head ≠ null) {x : Addr}
     {A B : List Addr} {fuel : Nat} (e : inOrder t g = A ++ x :: B) (hf : t.depth ≤ fuel) :
     succ fuel h x = some (B.headD head) := by
@@ -405,6 +412,126 @@ theorem next_spec {α : Type _} {cmp : α → α → Ordering} [Std.TransCmp cmp
     Std.TransCmp.eq_trans (hk.ring ha hn) (Std.OrientedCmp.eq_symm (hk.ring ha hx))⟩
 
 end Walk
+
+/-! ## Each hypothesis is needed
+
+Heaps with the sentinel at 1 unless it is null, keyed by the addresses (`key = id`), checked by the
+kernel. -/
+
+/-- The valid, unordered tree `((· 3R ·) 2B ·)`, for `lowerBound_spec_needs_ordered` and
+`upperBound_spec_needs_ordered`. -/
+private def cexUnordered : Heap := fun a =>
+  if a = 1 then { left := 2, right := 1, parent := 1 }
+  else if a = 2 then { left := 3, right := 1, prev := 2, next := 2, parent := 1 }
+  else if a = 3 then { left := 1, right := 1, prev := 3, next := 3, parent := 2, red := true }
+  else {}
+
+/-- `cexUnordered` represents its tree. -/
+private theorem cexUnordered_tree :
+    Tree cexUnordered 1 (.node .black (.node .red .nil 3 .nil) 2 .nil) :=
+  ⟨.node (by decide) (by decide) (by decide) (by decide) (by decide)
+    (.node (by decide) (by decide) (by decide) (by decide) (by decide) .nil .nil) .nil,
+    by decide, by decide⟩
+
+/-- The tree of `cexUnordered` is not ordered. -/
+private theorem cexUnordered_not_ordered :
+    ¬ (RBNode.node .black (.node .red .nil 3 .nil) 2 .nil).Ordered
+      fun a b : Addr => compare (id a) (id b) := by
+  have := transCmp_comap (cmp := (compare : Nat → Nat → Ordering)) (id : Addr → Nat)
+  intro h
+  exact absurd (RBNode.cmpLT_iff.1 (RBNode.All_def.1 h.1 3
+    (RBNode.mem_toList.1 (by decide)))) (by decide)
+
+/-- The tree `(· 2B ·)`, whose node's group also holds 3, for `lowerBound_spec_needs_keyed` and
+`upperBound_spec_needs_keyed`. -/
+private def cexUnkeyed : Heap := fun a =>
+  if a = 1 then { left := 2, right := 1, parent := 1 }
+  else if a = 2 then { left := 1, right := 1, prev := 3, next := 3, parent := 1 }
+  else if a = 3 then { prev := 2, next := 2 }
+  else {}
+
+/-- `cexUnkeyed` represents its tree. -/
+private theorem cexUnkeyed_tree : Tree cexUnkeyed 1 (.node .black .nil 2 .nil) :=
+  ⟨.node (by decide) (by decide) (by decide) (by decide) (by decide) .nil .nil, by decide,
+    by decide⟩
+
+/-- A search that returned the sentinel although `x`, in the list, satisfies the test. -/
+private theorem not_firstIn {p : Addr → Prop} {l : List Addr} {head x : Addr} {o : Option Addr}
+    (ho : o = some head) (hh : head ∉ l) (hx : x ∈ l) (hp : p x) :
+    ¬ ∃ r : Option Addr, o = some (r.getD head) ∧ FirstIn p l r := by
+  rintro ⟨r, e, hr⟩
+  cases hr with
+  | @found A B a el _ _ =>
+    obtain rfl : head = a := Option.some.inj (ho.symm.trans e)
+    exact hh (by rw [el]; simp)
+  | none hn => exact hn x hx hp
+
+/-- **`lowerBound_spec` needs the tree ordered**: from the root 2, below 3, the descent goes right
+and misses 3, on the left. -/
+theorem lowerBound_spec_needs_ordered : ∃ (fuel : Nat) (h : Heap) (head k : Addr)
+    (t : RBNode Addr) (g : Addr → List Addr), Tree h head t ∧
+      ¬ t.Ordered (fun a b => compare (id a) (id b)) ∧ Keyed compare id t g ∧
+      t.depth + 1 ≤ fuel ∧
+      ¬ ∃ r, lowerBound compare id fuel h head k = some (r.getD head) ∧
+        FirstIn (fun x => compare (id x) k ≠ .lt) (inOrder t g) r :=
+  ⟨3, cexUnordered, 1, 3, _, fun _ => [], cexUnordered_tree, cexUnordered_not_ordered,
+    fun _ _ _ hm => absurd hm List.not_mem_nil, by decide,
+    not_firstIn (x := 3) (by decide) (by decide) (by decide) (by decide)⟩
+
+/-- **`upperBound_spec` needs the tree ordered**: as `lowerBound_spec_needs_ordered`, searching
+above 2. -/
+theorem upperBound_spec_needs_ordered : ∃ (fuel : Nat) (h : Heap) (head k : Addr)
+    (t : RBNode Addr) (g : Addr → List Addr), Tree h head t ∧
+      ¬ t.Ordered (fun a b => compare (id a) (id b)) ∧ Keyed compare id t g ∧
+      t.depth + 1 ≤ fuel ∧
+      ¬ ∃ r, upperBound compare id fuel h head k = some (r.getD head) ∧
+        FirstIn (fun x => compare (id x) k = .gt) (inOrder t g) r :=
+  ⟨3, cexUnordered, 1, 2, _, fun _ => [], cexUnordered_tree, cexUnordered_not_ordered,
+    fun _ _ _ hm => absurd hm List.not_mem_nil, by decide,
+    not_firstIn (x := 3) (by decide) (by decide) (by decide) (by decide)⟩
+
+/-- **`lowerBound_spec` needs each group to share one key**: 3, in 2's group, is not below 3, and
+the descent compares 2 only. -/
+theorem lowerBound_spec_needs_keyed : ∃ (fuel : Nat) (h : Heap) (head k : Addr)
+    (t : RBNode Addr) (g : Addr → List Addr), Tree h head t ∧
+      t.Ordered (fun a b => compare (id a) (id b)) ∧ ¬ Keyed compare id t g ∧
+      t.depth + 1 ≤ fuel ∧
+      ¬ ∃ r, lowerBound compare id fuel h head k = some (r.getD head) ∧
+        FirstIn (fun x => compare (id x) k ≠ .lt) (inOrder t g) r :=
+  ⟨2, cexUnkeyed, 1, 3, _, fun _ => [3], cexUnkeyed_tree, ⟨trivial, trivial, trivial, trivial⟩,
+    fun hk => absurd (hk 2 (by decide) 3 (by decide)) (by decide), by decide,
+    not_firstIn (x := 3) (by decide) (by decide) (by decide) (by decide)⟩
+
+/-- **`upperBound_spec` needs each group to share one key**: as `lowerBound_spec_needs_keyed`,
+searching above 2. -/
+theorem upperBound_spec_needs_keyed : ∃ (fuel : Nat) (h : Heap) (head k : Addr)
+    (t : RBNode Addr) (g : Addr → List Addr), Tree h head t ∧
+      t.Ordered (fun a b => compare (id a) (id b)) ∧ ¬ Keyed compare id t g ∧
+      t.depth + 1 ≤ fuel ∧
+      ¬ ∃ r, upperBound compare id fuel h head k = some (r.getD head) ∧
+        FirstIn (fun x => compare (id x) k = .gt) (inOrder t g) r :=
+  ⟨2, cexUnkeyed, 1, 2, _, fun _ => [3], cexUnkeyed_tree, ⟨trivial, trivial, trivial, trivial⟩,
+    fun hk => absurd (hk 2 (by decide) 3 (by decide)) (by decide), by decide,
+    not_firstIn (x := 3) (by decide) (by decide) (by decide) (by decide)⟩
+
+/-- The tree `(· 2B ·)` with the sentinel at the null address 0, for
+`succ_spec_needs_headNotNull`. -/
+private def cexNullHead : Heap := fun a =>
+  if a = 0 then { left := 2, right := 0, parent := 0 }
+  else if a = 2 then { left := 0, right := 0, prev := 2, next := 2, parent := 0 }
+  else {}
+
+/-- **`succ_spec` needs `head ≠ null`**: with the sentinel at the null address, the root's `parent`
+word holds null, so `succ` takes the root 2 for a member of its own chain and returns it again. -/
+theorem succ_spec_needs_headNotNull : ∃ (fuel : Nat) (h : Heap) (head x : Addr)
+    (t : RBNode Addr) (g : Addr → List Addr) (A B : List Addr), Tree h head t ∧
+      Groups h head t g ∧ ¬ head ≠ null ∧ inOrder t g = A ++ x :: B ∧ t.depth ≤ fuel ∧
+      ¬ succ fuel h x = some (B.headD head) := by
+  refine ⟨1, cexNullHead, 0, 2, .node .black .nil 2 .nil, fun _ => [], [], [],
+    ⟨.node (by decide) (by decide) (by decide) (by decide) (by decide) .nil .nil, by decide,
+      by decide⟩, .alone fun a ha => ?_, by decide, by decide, by decide, by decide⟩
+  obtain rfl : a = 2 := by simpa using ha
+  decide
 
 end Heap
 end Oris.RB

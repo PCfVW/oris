@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
-import Oris.Mem.Stores
+import Oris.Mem.Coalesce
 import Oris.RB.Heap.Search
 
 /-!
@@ -16,6 +16,8 @@ with the two laws.
   otherwise a block of the smallest fitting size in the tree, detached and in hand; or `None`, when
   no block of the cache or the tree fits (`Searched`). Neither looks at the list, whose blocks are
   at most `MAX_SMALL_ALLOCATION` bytes: `None` says nothing of them.
+- **`extract_aligned` needs its caller's guard** and an alignment that is not 0
+  (`extractAligned_spec_needs_guard`, `extractAligned_spec_needs_nonzero`), on runs of the model.
 -/
 
 namespace Oris.Mem
@@ -374,7 +376,8 @@ theorem extractAligned_tree {s : State σ} {fuel : Nat} {sz align : Usize} {m m'
 left after the offset that aligns its own payload. The block is the smallest that fits, in the
 whole tree: the walk goes up in size from `lower_bound(size)`, and when it reaches
 `upper_bound(size + alignment)`, every block of that size fits (`alignedFit`). Below
-`alloc_aligned`'s guard no sum wraps. That the alignment is a
+`alloc_aligned`'s guard no sum wraps; that and `align ≠ 0` are needed
+(`extractAligned_spec_needs_guard`, `extractAligned_spec_needs_nonzero`). That the alignment is a
 power of two is not: it is what makes the offset land on a multiple of it (`alignmentOffs_spec`). -/
 theorem extractAligned_spec {s : State σ} {as : List Arena} {xs hand : List Addr} {fuel : Nat}
     (h : Inv s as xs hand) {sz align : Usize} (h0 : align ≠ 0)
@@ -462,5 +465,57 @@ theorem extractAligned_spec {s : State σ} {as : List Arena} {xs hand : List Add
             show _ ≤ size (treeHeadPtr s.m) (headerOf y)
             rw [hsz hyL]; exact (fit_iff hg (ho _)).2 hfy
       exact ⟨_, s', by simp only [hif, hd, Option.map_some], hS, hK⟩
+
+/-! ## What `extract_aligned` needs -/
+
+/-- One arena whose only block, 65552 (its payload at 65568, 65488 bytes), is cached. For the
+`_needs_` theorems below. -/
+private noncomputable def cexCachedPage : State Mem := { cexCut [] [] with mr := some 65552 }
+
+/-- `cexCachedPage` satisfies the invariant. -/
+private theorem cexCachedPage_inv : Inv cexCachedPage [⟨65536, 65536, [65552]⟩] [] [] :=
+  Checks.inv (by decide +kernel)
+
+/-- A search that returned the cached block, which does not fit, did not do what `Searched` says. -/
+private theorem not_searched {sz align : Usize}
+    (hr : (extractAligned 1 sz align cexCachedPage).map Prod.fst = some (some 65552))
+    (hfit : ¬ sz.toNat + (alignmentOffs (ofAddr (mem 65552)) align).toNat ≤
+      (size cexCachedPage.m 65552).toNat) :
+    ¬ ∃ r s', extractAligned 1 sz align cexCachedPage = some (r, s') ∧
+      Searched (fun b => sz.toNat + (alignmentOffs (ofAddr (mem b)) align).toNat ≤
+        (size cexCachedPage.m b).toNat) cexCachedPage s' [⟨65536, 65536, [65552]⟩] [] [] r := by
+  rintro ⟨r, s', e, hS⟩
+  rw [e] at hr
+  obtain rfl : r = some 65552 := Option.some.inj hr
+  cases hS with
+  | found _ h _ _ _ => exact hfit h
+
+/-- **`extractAligned_spec` needs the guard.** Asked for `2^64 - 65504` bytes aligned to `2^17`, the
+cached block's offset is 65504, `size + offset` wraps to 0, and `extract_aligned` returns a block
+of 65488 bytes. -/
+theorem extractAligned_spec_needs_guard :
+    let sz : Usize := BitVec.ofNat 64 (2 ^ 64 - 65504)
+    let align : Usize := BitVec.ofNat 64 (2 ^ 17)
+    Inv cexCachedPage [⟨65536, 65536, [65552]⟩] [] [] ∧ align ≠ 0 ∧
+      ¬ sz.toNat + align.toNat ≤ MAX_ALLOCATION.toNat ∧ cexCachedPage.indexed.length + 1 ≤ 1 ∧
+      ¬ ∃ r s', extractAligned 1 sz align cexCachedPage = some (r, s') ∧
+        Searched (fun b => sz.toNat + (alignmentOffs (ofAddr (mem b)) align).toNat ≤
+          (size cexCachedPage.m b).toNat) cexCachedPage s' [⟨65536, 65536, [65552]⟩] [] [] r :=
+  ⟨cexCachedPage_inv, by decide, by decide, by decide +kernel,
+    not_searched (by decide +kernel) (by decide +kernel)⟩
+
+/-- **`extractAligned_spec` needs an alignment that is not 0.** With alignment 0 the cached block's
+offset is `2^64 - 65568`, so for 65568 bytes `size + offset` wraps to 0, and `extract_aligned`
+returns a block of 65488 bytes. -/
+theorem extractAligned_spec_needs_nonzero :
+    let sz : Usize := 65568
+    let align : Usize := 0
+    Inv cexCachedPage [⟨65536, 65536, [65552]⟩] [] [] ∧ ¬ align ≠ 0 ∧
+      sz.toNat + align.toNat ≤ MAX_ALLOCATION.toNat ∧ cexCachedPage.indexed.length + 1 ≤ 1 ∧
+      ¬ ∃ r s', extractAligned 1 sz align cexCachedPage = some (r, s') ∧
+        Searched (fun b => sz.toNat + (alignmentOffs (ofAddr (mem b)) align).toNat ≤
+          (size cexCachedPage.m b).toNat) cexCachedPage s' [⟨65536, 65536, [65552]⟩] [] [] r :=
+  ⟨cexCachedPage_inv, by decide, by decide, by decide +kernel,
+    not_searched (by decide +kernel) (by decide +kernel)⟩
 
 end Oris.Mem

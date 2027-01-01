@@ -598,14 +598,14 @@ private instance (s : State Mem) (bs xs hand : List Addr) :
     (@instDecidableAnd _ _ inferInstance (@instDecidableAnd _ _ inferInstance inferInstance)))
 
 /-- `Inv` when no block is indexed, in a form the kernel decides: it gives `Inv` (`Checks.inv`).
-Used by the `_needs_` theorems below. -/
-private def Checks (s : State Mem) (as : List Arena) (xs hand : List Addr) : Prop :=
+Used by the `_needs_` theorems below and by `Mem/Search.lean`'s. -/
+def Checks (s : State Mem) (as : List Arena) (xs hand : List Addr) : Prop :=
   (Layout s.m as ∧ Counted s as) ∧
     (s.indexed = [] ∧ toAddr (rd s.m (childAddr treeHead .right)) = null) ∧ ListRing s.m xs ∧
     StoresCheck s (as.flatMap Arena.blocks) xs hand
 
 /-- `Checks` is decidable. -/
-private instance (s : State Mem) (as : List Arena) (xs hand : List Addr) :
+instance (s : State Mem) (as : List Arena) (xs hand : List Addr) :
     Decidable (Checks s as xs hand) := by unfold Checks; infer_instance
 
 /-- The real blocks, as one list. -/
@@ -614,7 +614,7 @@ private theorem real_iff {as : List Arena} {b : Addr} :
   unfold Real; rw [List.mem_flatMap]
 
 /-- `Checks` gives the invariant. -/
-private theorem Checks.inv {s : State Mem} {as : List Arena} {xs hand : List Addr}
+theorem Checks.inv {s : State Mem} {as : List Arena} {xs hand : List Addr}
     (h : Checks s as xs hand) : Inv s as xs hand := by
   obtain ⟨⟨h1, h2⟩, ⟨h3, h4⟩, h5, h6, h7, h8, h9, h10⟩ := h
   exact ⟨h1, h2, ⟨.nil, fun _ => [], .inl ⟨h4, rfl⟩,
@@ -625,8 +625,8 @@ private theorem Checks.inv {s : State Mem} {as : List Arena} {xs hand : List Add
 
 /-- The tree after one `grow` from empty, of one page at 65536, whose block at 65552 is then cut
 into blocks of sizes `ns` and a rest; the blocks of `us` are set used, the others are free and in
-no store. For the memories below. -/
-private noncomputable def cexCut (ns : List Usize) (us : List Addr) : State Mem :=
+no store. For the memories below and `Mem/Search.lean`'s. -/
+noncomputable def cexCut (ns : List Usize) (us : List Addr) : State Mem :=
   match grow 0 (some 65536) 256 (State.empty : State Mem) with
   | some (_, s) =>
     let p := ns.foldl (fun (p : Mem × Addr) n =>
