@@ -4,7 +4,8 @@ import Oris.Mem.Coalesce
 /-!
 # The memory layer: the layout edits keep the invariant
 
-Step 6a of the memory layer (`Lean/docs/memory-layer.md`, §17), over any memory with the two laws.
+Steps 6a and 6b of the memory layer (`Lean/docs/memory-layer.md`, §17 and §18), over any memory
+with the two laws.
 `Mem/Layout.lean` shows that `split`, `shift`, `set_used`, `set_unused` and `grow` keep the layout.
 Here each keeps the whole invariant, its stores included.
 
@@ -63,38 +64,6 @@ structure Evolves (s : State σ) (as : List Arena) (s' : State σ) (as' : List A
   /-- If every arena had a real block, every arena still has one. -/
   blocks : (∀ a ∈ as, a.blocks ≠ []) → ∀ a ∈ as', a.blocks ≠ []
 
-/-- A step, then one that only keeps. -/
-theorem Evolves.trans {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena} {out new : Option Addr}
-    (h : Evolves s₁ as₁ s₂ as₂ out new) (h' : Evolves s₂ as₂ s₃ as₃ none none) :
-    Evolves s₁ as₁ s₃ as₃ out new where
-  kept b hb hu ho := by
-    obtain ⟨r2, u2, z2, w2⟩ := h.kept b hb hu ho
-    obtain ⟨r3, u3, z3, w3⟩ := h'.kept b r2 u2 (by simp)
-    exact ⟨r3, u3, Nat.le_trans z2 z3, fun w h1 h2 =>
-      (w3 w h1 (by dsimp only [Addr] at *; omega)).trans (w2 w h1 h2)⟩
-  back b hb hu := by
-    rcases h'.back b hb hu with e | ⟨r, u⟩
-    · cases e
-    · exact h.back b r u
-  arenas := h'.arenas ∘ h.arenas
-  blocks := h'.blocks ∘ h.blocks
-
-/-- A step that only keeps, then another. -/
-theorem Evolves.after {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena} {out new : Option Addr}
-    (h : Evolves s₁ as₁ s₂ as₂ none none) (h' : Evolves s₂ as₂ s₃ as₃ out new) :
-    Evolves s₁ as₁ s₃ as₃ out new where
-  kept b hb hu ho := by
-    obtain ⟨r2, u2, z2, w2⟩ := h.kept b hb hu (by simp)
-    obtain ⟨r3, u3, z3, w3⟩ := h'.kept b r2 u2 ho
-    exact ⟨r3, u3, Nat.le_trans z2 z3, fun w h1 h2 =>
-      (w3 w h1 (by dsimp only [Addr] at *; omega)).trans (w2 w h1 h2)⟩
-  back b hb hu := by
-    rcases h'.back b hb hu with e | ⟨r, u⟩
-    · exact .inl e
-    · exact .inr ((h.back b r u).resolve_left (by simp))
-  arenas := h'.arenas ∘ h.arenas
-  blocks := h'.blocks ∘ h.blocks
-
 /-- **Two steps in a row**, whatever each excepts and adds: `out` must cover the blocks used at the
 start that either step excepts, and `new` the blocks used at the end that either step adds. -/
 theorem Evolves.comp {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena}
@@ -118,6 +87,18 @@ theorem Evolves.comp {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena
       · exact .inr e
   arenas := h'.arenas ∘ h.arenas
   blocks := h'.blocks ∘ h.blocks
+
+/-- A step, then one that only keeps. -/
+theorem Evolves.trans {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena} {out new : Option Addr}
+    (h : Evolves s₁ as₁ s₂ as₂ out new) (h' : Evolves s₂ as₂ s₃ as₃ none none) :
+    Evolves s₁ as₁ s₃ as₃ out new :=
+  h.comp h' (fun _ _ _ e => ⟨e, by simp⟩) fun _ _ _ e => e.imp id fun e => by cases e
+
+/-- A step that only keeps, then another. -/
+theorem Evolves.after {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena} {out new : Option Addr}
+    (h : Evolves s₁ as₁ s₂ as₂ none none) (h' : Evolves s₂ as₂ s₃ as₃ out new) :
+    Evolves s₁ as₁ s₃ as₃ out new :=
+  h.comp h' (fun _ _ _ e => ⟨by simp, e⟩) fun _ _ _ e => e.elim (fun e => by cases e) .inl
 
 /-- Excepting a block that was not used excepts nothing. -/
 theorem Evolves.of_unused {s s' : State σ} {as as' : List Arena} {b : Addr} {new : Option Addr}
@@ -868,26 +849,29 @@ theorem copyWords_succ (m : σ) (dst src n : Nat) : copyWords m dst src (n + 1) 
     wr (copyWords m dst src n) (dst + 8 * n) (rd (copyWords m dst src n) (src + 8 * n)) := by
   unfold copyWords; rw [List.range_succ, List.foldl_append]; rfl
 
-/-- **What a copy of `n` words leaves**: the words of the source at the destination, if it goes
-down, or between ranges that do not overlap; and every other word as it was. The order of the ranges
-is needed (`copyWords_rd_needs_order`). -/
-theorem copyWords_rd (m : σ) {dst src n : Nat} (h : dst ≤ src ∨ src + 8 * n ≤ dst) :
-    (∀ i, i < n → rd (copyWords m dst src n) (dst + 8 * i) = rd m (src + 8 * i)) ∧
-      ∀ w, (∀ i, i < n → w ≠ dst + 8 * i) → rd (copyWords m dst src n) w = rd m w := by
+/-- A copy changes no word but those it writes, whatever the order of the ranges. -/
+theorem copyWords_frame (m : σ) {dst src n w : Nat} (hw : ∀ i, i < n → w ≠ dst + 8 * i) :
+    rd (copyWords m dst src n) w = rd m w := by
   induction n with
-  | zero => exact ⟨fun i hi => absurd hi (Nat.not_lt_zero i), fun _ _ => rfl⟩
+  | zero => rfl
   | succ n ih =>
-    obtain ⟨ih1, ih2⟩ := ih (by omega)
+    rw [copyWords_succ, rd_wr_of_ne (hw n (Nat.lt_succ_self n))]
+    exact ih fun i hi => hw i (Nat.lt_succ_of_lt hi)
+
+/-- **What a copy of `n` words brings**: the words of the source, as they were before it, if it goes
+down, or between ranges that do not overlap. That order of the ranges is needed
+(`copyWords_rd_needs_order`). -/
+theorem copyWords_rd (m : σ) {dst src n : Nat} (h : dst ≤ src ∨ src + 8 * n ≤ dst) {i : Nat}
+    (hi : i < n) : rd (copyWords m dst src n) (dst + 8 * i) = rd m (src + 8 * i) := by
+  induction n with
+  | zero => exact absurd hi (Nat.not_lt_zero i)
+  | succ n ih =>
     rw [copyWords_succ]
-    have hlast : rd (copyWords m dst src n) (src + 8 * n) = rd m (src + 8 * n) :=
-      ih2 _ fun j hj => by omega
-    refine ⟨fun i hi => ?_, fun w hw => ?_⟩
-    · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hi) with e | rfl
-      · have hne : dst + 8 * i ≠ dst + 8 * n := by omega
-        rw [rd_wr_of_ne hne, ih1 i e]
-      · rw [LawfulWordMem.rd_wr_self, hlast]
-    · rw [rd_wr_of_ne (hw n (Nat.lt_succ_self n))]
-      exact ih2 w fun i hi => hw i (Nat.lt_succ_of_lt hi)
+    rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hi) with e | rfl
+    · have hne : dst + 8 * i ≠ dst + 8 * n := by omega
+      rw [rd_wr_of_ne hne, ih (by omega) e]
+    · rw [LawfulWordMem.rd_wr_self]
+      exact copyWords_frame m fun j hj => by omega
 
 /-- **A copy into a used block's payload does not disturb `tree.rs`**, whatever the source: each of
 its writes is one that `write_inv` allows. -/

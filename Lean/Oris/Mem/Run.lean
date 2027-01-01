@@ -113,8 +113,7 @@ def run (fuel : Nat) : World σ → List Op → Option (World σ)
 - `alloc_aligned`, `realloc_aligned`: the alignment is not 0. The Rust's contract asks for a power
   of two, and `realloc_aligned`'s for a pointer that is a multiple of it, which only the alignment
   of the payload needs (`allocAligned_spec`, `reallocAligned_spec`).
-- `free`, `realloc`, `realloc_aligned`, `resize`: a live pointer. Any size
-  will do.
+- `free`, `realloc`, `realloc_aligned`, `resize`: a live pointer. Any size will do.
 - A write: a word's address, a multiple of 8, inside a live allocation. At another address the
   model's write is not the machine's, and a reallocation, which copies words, would not carry it. -/
 def Meets (w : World σ) : Op → Prop
@@ -256,10 +255,8 @@ theorem GoodAt.moved {w : World σ} {as as' : List Arena} {xs xs' : List Addr} {
     (hn : (p, n) ∈ w.live) (hI : Inv s' as' xs' []) (hM : Moved w.s as s' as' p size why r) :
     GoodAt (w.moved s' p size r) as' xs' := by
   have hpp := h.live _ hn
-  have hp16 := (h.inv.layout.header_bounds hpp.real.header).2.1
-  have hpb := hpp.block
-  rw [mem_eq] at hpb
-  dsimp only at hp16 hpb
+  have hp16 := hpp.mod16 h.inv.layout
+  dsimp only at hp16
   cases hM with
   | refused _ _ _ _ _ hE =>
     refine ⟨hI, hE.arenas h.arenas, hE.blocks h.blocks,
@@ -347,10 +344,7 @@ theorem resize_moved {s : State σ} {as : List Arena} {xs : List Addr} {fuel n :
       s'.indexed.length ≤ s.indexed.length + 1 ∧
       Moved s as s' as' p z.toNat False (some p) := by
   obtain ⟨z, s', as', xs', e, hI, hi, -, hP, -, hw, hE⟩ := resize_spec (size0 := size0) h hp hf
-  have hpb := hp.block
-  have := (h.layout.header_bounds hp.real.header).2.1
-  rw [mem_eq] at hpb
-  exact ⟨z, s', as', xs', e, hI, hi, .payload hP (by dsimp only [Addr] at *; omega) (.inl rfl)
+  exact ⟨z, s', as', xs', e, hI, hi, .payload hP (hp.mod16 h.layout) (.inl rfl)
     (fun e => absurd rfl e) (fun i h1 h2 => hw _ (Nat.le_add_right _ _)
       (Nat.add_lt_add_left h1 _) (Nat.add_lt_add_left h2 _))
     ⟨hE.kept, fun b hb hu => .inr ((hE.back b hb hu).resolve_left (by simp)), hE.arenas,
@@ -402,14 +396,14 @@ theorem step_good {w : World σ} {op : Op} {fuel : Nat} (h : Good w) (hm : Meets
       exact (hlive x (hsub.1 hx)).2 a h1 h2
   | realloc os p size =>
     obtain ⟨⟨n, hn⟩, hm⟩ := hm
-    obtain ⟨r, s', as', xs', e, hI, hi, hM⟩ := realloc_spec (fuel := fuel) h.inv (h.live _ hn)
+    obtain ⟨r, s', as', xs', e, hI, hi, -, hM⟩ := realloc_spec (fuel := fuel) h.inv (h.live _ hn)
       (fun base sz h1 h2 _ => by rw [h.arenas]; exact hm base sz h1 h2) (by omega)
     dsimp only at e
     exact ⟨_, by simp only [step, e, Option.map_some], ⟨as', xs', h.moved hn hI hM⟩,
       by rw [len']; omega⟩
   | reallocAligned os p size align =>
     obtain ⟨⟨n, hn⟩, h0, hm⟩ := hm
-    obtain ⟨r, s', as', xs', e, hI, hi, -, hM⟩ := reallocAligned_spec (fuel := fuel) h.inv
+    obtain ⟨r, s', as', xs', e, hI, hi, -, -, hM⟩ := reallocAligned_spec (fuel := fuel) h.inv
       (h.live _ hn) h0 (fun base sz h1 h2 h3 => by rw [h.arenas]; exact hm base sz h1 h2 h3)
       (by omega)
     dsimp only at e
@@ -585,6 +579,21 @@ theorem run_good_needs_answer :
     exact absurd this (by decide +kernel)
   · exact absurd h.once (by decide +kernel)
 
+/-- **The headline theorem needs the OS's answer to `alloc_aligned` disjoint from what is mapped**,
+as `run_good_needs_answer`. -/
+theorem run_good_needs_answer_allocAligned :
+    let w := cexRun [.alloc (some 65536) 65000]
+    Good w ∧ (16 : Usize) ≠ 0 ∧ OsAnswer 65536 (growSize (65008 + 16)).toNat [] ∧
+      normalizeSize 65000 = some 65008 ∧ ¬ Meets w (.allocAligned (some 65536) 65000 16) ∧
+      ∃ w', step 10 w (.allocAligned (some 65536) 65000 16) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexRun_good ⟨meets_first (by decide +kernel), fun _ _ => trivial⟩ (by decide),
+    by decide, ⟨by decide, by decide +kernel, by simp⟩, by decide +kernel, fun h => ?_, _,
+    step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  · have := (h.2 65536 65008 rfl (by decide +kernel) (by decide +kernel)).apart (65536, 65536)
+      (by decide +kernel)
+    exact absurd this (by decide +kernel)
+  · exact absurd h.once (by decide +kernel)
+
 /-! ### `realloc`, `realloc_aligned` and `resize` -/
 
 /-- The state of the theorems below: one live allocation of 100 bytes, at 65568. -/
@@ -689,6 +698,34 @@ theorem run_good_needs_answer_realloc :
     exact absurd this (by decide +kernel)
   · have := (h.live (65568, 66000) (by decide +kernel)).used
     exact absurd this (by decide +kernel)
+
+/-- **The headline theorem needs the OS's answer to `realloc_aligned` disjoint from what is
+mapped**, as `run_good_needs_answer_realloc`. -/
+theorem run_good_needs_answer_reallocAligned :
+    let w := cexRun [.alloc (some 65536) 100]
+    Good w ∧ (65568, 100) ∈ w.live ∧ (16 : Usize) ≠ 0 ∧
+      OsAnswer 65536 (growSize (66000 + 16)).toNat [] ∧ normalizeSize 66000 = some 66000 ∧
+      ¬ Meets w (.reallocAligned (some 65536) 65568 66000 16) ∧
+      ∃ w', step 10 w (.reallocAligned (some 65536) 65568 66000 16) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexOne_good, by decide +kernel, by decide, ⟨by decide, by decide +kernel, by simp⟩,
+    by decide +kernel, fun h => ?_, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  · have := (h.2.2 65536 66000 rfl (by decide +kernel) (by decide +kernel)).apart (65536, 65536)
+      (by decide +kernel)
+    exact absurd this (by decide +kernel)
+  · have := (h.live (65568, 66000) (by decide +kernel)).used
+    exact absurd this (by decide +kernel)
+
+/-- **`reallocAligned_spec`'s clause on the pointer that stays needs the guard to pass**: the block
+has the bytes, and an alignment of `2^64 - 1` gets `None`. -/
+theorem reallocAligned_spec_needs_room :
+    let w := cexRun [.alloc (some 65536) 100]
+    Good w ∧ Meets w (.reallocAligned none 65568 48 (BitVec.allOnes 64)) ∧
+      normalizeSize 48 = some 48 ∧
+      ¬ (48 : Usize).toNat + (BitVec.allOnes 64).toNat ≤ MAX_ALLOCATION.toNat ∧
+      (48 : Usize).toNat ≤ withNext w.s.m (headerOf 65568) ∧
+      (reallocAligned 10 none 65568 48 (BitVec.allOnes 64) w.s).map Prod.fst = some none :=
+  ⟨cexOne_good, ⟨⟨100, by rw [cexOne_live]; simp⟩, by decide, fun _ _ e => by cases e⟩,
+    by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 /-- **The alignment clause of `reallocAligned_spec` needs an aligned pointer**: shrinking returns
 the pointer as it is, here 32 past a multiple of 64. The router never makes this call

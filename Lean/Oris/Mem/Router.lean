@@ -43,6 +43,14 @@ theorem mergeLow_low {k j : Nat} (new old : Word) (hj : j < k) (hk : k < 8) :
   have h1 : 8 * j + i < 8 * k := by omega
   simp [h1]
 
+/-- The byte `i` after a word's address. -/
+theorem byteAt_add (m : σ) {a : Addr} (h : a % 8 = 0) (i : Nat) :
+    byteAt m (a + i) = (rd m (a + 8 * (i / 8))).extractLsb' (8 * (i % 8)) 8 := by
+  unfold byteAt
+  have e1 : a + i - (a + i) % 8 = a + 8 * (i / 8) := by dsimp only [Addr] at *; omega
+  have e2 : (a + i) % 8 = i % 8 := by dsimp only [Addr] at *; omega
+  rw [e1, e2]
+
 variable [LawfulWordMem σ]
 
 /-- **What a copy of `n` bytes leaves**, between ranges that start at words and do not overlap: each
@@ -50,13 +58,9 @@ byte of the source at the destination. -/
 theorem copyBytes_rd (m : σ) {dst src n : Nat} (hd : dst % 8 = 0) (hs : src % 8 = 0)
     (h : dst + n ≤ src ∨ src + n ≤ dst) {i : Nat} (hi : i < n) :
     byteAt (copyBytes m dst src n) (dst + i) = byteAt m (src + i) := by
-  obtain ⟨c1, c2⟩ := copyWords_rd m (dst := dst) (src := src) (n := n / 8) (by omega)
-  have e1 : dst + i - (dst + i) % 8 = dst + 8 * (i / 8) := by omega
-  have e2 : src + i - (src + i) % 8 = src + 8 * (i / 8) := by omega
-  have e3 : (dst + i) % 8 = i % 8 := by omega
-  have e4 : (src + i) % 8 = i % 8 := by omega
-  unfold byteAt
-  rw [e1, e2, e3, e4]
+  have c1 : ∀ j, j < n / 8 → rd (copyWords m dst src (n / 8)) (dst + 8 * j) =
+    rd m (src + 8 * j) := fun j hj => copyWords_rd m (by omega) hj
+  rw [byteAt_add _ hd, byteAt_add _ hs]
   unfold copyBytes; dsimp only
   by_cases hi' : i < 8 * (n / 8)
   · congr 1
@@ -67,7 +71,7 @@ theorem copyBytes_rd (m : σ) {dst src n : Nat} (hd : dst % 8 = 0) (hs : src % 8
   · have e5 : i / 8 = n / 8 := by omega
     have hn : ¬ n % 8 = 0 := by omega
     rw [ite_eq_right hn, e5, LawfulWordMem.rd_wr_self, mergeLow_low _ _ (by omega) (by omega),
-      c2 (src + 8 * (n / 8)) fun j hj => by omega]
+      copyWords_frame m fun j hj => by omega]
 
 /-- **A copy of bytes into a used block's payload does not disturb `tree.rs`**, as `copyWords_inv`.
 -/
@@ -150,11 +154,13 @@ theorem reallocAlignedVia_self :
 omit [LawfulWordMem σ] in
 /-- **The routing lemma** (decision 1). For an alignment that is a power of two and any pointer, the
 router calls `Tree::realloc_aligned` only with a pointer that is not in a bucket and that the
-alignment divides: a function that agrees with it on those gives the same router. -/
+alignment divides, for a size that is not 0 and an alignment above `DEFAULT_ALIGNMENT`: a function
+that agrees with it on those gives the same router. -/
 theorem reallocAligned_only {tree : Nat → Option Addr → Addr → Usize → Usize → M σ (Option Addr)}
     {fuel k : Nat} {os : Option Addr} {bk : Buckets} {ptr : Option Addr} {size align : Usize}
     (hk : align.toNat = 2 ^ k)
-    (h : ∀ p, ptr = some p → bk.inBucket p = false → p % align.toNat = 0 →
+    (h : ∀ p, ptr = some p → bk.inBucket p = false → p % align.toNat = 0 → size ≠ 0 →
+      ¬ align ≤ DEFAULT_ALIGNMENT →
       tree fuel os p size align = Oris.Mem.reallocAligned fuel os p size align) :
     reallocAlignedVia tree fuel os bk ptr size align =
       Orisnik.reallocAligned fuel os bk ptr size align := by
@@ -163,12 +169,17 @@ theorem reallocAligned_only {tree : Nat → Option Addr → Addr → Usize → U
   cases ptr with
   | none => rfl
   | some p =>
+    by_cases h8 : align ≤ DEFAULT_ALIGNMENT
+    · simp only [h8, ite_true]
+    by_cases h0 : (size == 0) = true
+    · simp only [h0, ite_true]
     by_cases h1 : ((ofAddr p &&& (align - 1)) != 0) = true
     · simp only [h1, ite_true]
     · cases h2 : bk.inBucket p with
       | true => simp only [h2, ite_true]
       | false =>
-        simp only [h p rfl h2 (Decidable.not_not.1 (mt (misaligned_iff hk).2 h1))]
+        simp only [h p rfl h2 (Decidable.not_not.1 (mt (misaligned_iff hk).2 h1))
+          (by simpa using h0) h8]
 
 /-! ## The data arrives -/
 
@@ -184,14 +195,15 @@ the old block's first bytes, as many as it had and `size` asks for. -/
 inductive MovedBytes (s : State σ) (as : List Arena) (s' : State σ) (as' : List Arena) (p : Addr)
     (size : Nat) (why : Prop) : Option Addr → Prop
   /-- A payload `q` of a used block of at least `size` bytes, as in `Moved.payload`. -/
-  | payload {q : Addr} : Payload s'.m as' q size →
+  | payload {q : Addr} : Payload s'.m as' q size → q % 16 = 0 →
       (q = p ∨ ¬ (Real as (headerOf q) ∧ used s.m (headerOf q) = true)) →
       (q ≠ p → ¬ (Real as' (headerOf p) ∧ used s'.m (headerOf p) = true)) →
       (∀ i, i < (Mem.size s.m (headerOf p)).toNat → i < size →
         byteAt s'.m (q + i) = byteAt s.m (p + i)) →
       Evolves s as s' as' (some (headerOf p)) (some (headerOf q)) →
       MovedBytes s as s' as' p size why (some q)
-  /-- `None`, for the reason `why`, with nothing changed, as in `Moved.refused`. -/
+  /-- `None`, for the reason `why`. As in `Moved.refused`, the arenas, the cache, the tree's nodes
+  and the log are as before, and every used block keeps its data, `p`'s included. -/
   | refused : why → as' = as → s'.mr = s.mr → s'.indexed = s.indexed → s'.log = s.log →
       Evolves s as s' as' none none → MovedBytes s as s' as' p size why none
 
@@ -203,61 +215,52 @@ theorem Moved.bytes {s s' : State σ} {as as' : List Arena} {p : Addr} {size : N
   cases h with
   | refused h1 h2 h3 h4 h5 h6 => exact .refused (hw h1) h2 h3 h4 h5 h6
   | @payload q h1 h2 h3 h4 h5 h6 =>
-    refine .payload h1 h3 h4 (fun i hi hi' => ?_) h6
-    have e1 : q + i - (q + i) % 8 = q + 8 * (i / 8) := by dsimp only [Addr] at *; omega
-    have e2 : p + i - (p + i) % 8 = p + 8 * (i / 8) := by dsimp only [Addr] at *; omega
-    have e3 : (q + i) % 8 = (p + i) % 8 := by dsimp only [Addr] at *; omega
-    unfold byteAt
-    rw [e1, e2, e3, h5 _ (by omega) (by omega)]
+    refine .payload h1 h2 h3 h4 (fun i hi hi' => ?_) h6
+    have hq8 : q % 8 = 0 := by dsimp only [Addr] at *; omega
+    have hp8 : p % 8 = 0 := by dsimp only [Addr] at *; omega
+    rw [byteAt_add _ hq8, byteAt_add _ hp8, h5 _ (by omega) (by omega)]
 
 /-- **`Orisnik::realloc_aligned` of a tree pointer, answered by the tree** (theorem 8). For any live
 payload `p` of the tree, whether or not the alignment divides it, the call succeeds and keeps the
-invariant. A pointer returned is a multiple of the alignment, and its payload holds the old one's
-bytes, as far as the old block and the request go. `None` leaves everything as it was, and comes
-only if the size and the alignment are too large together, or if the OS refused.
+invariant. A pointer returned is a multiple of the alignment, if that is a power of two, and its
+payload holds the old one's bytes, as far as the old block and the request go. `None` leaves the old
+allocation and its data, and comes only if the size and the alignment are too large together, or if
+the OS refused.
 
-The alignment is a power of two, and the size is not 0 (0 frees). `hd` says that the answer is the
-tree's: a pointer that the alignment does not divide goes through `Orisnik::alloc_aligned`, which
-answers a small size from a bucket. -/
+The size is not 0 (0 frees). `hd` says that the answer is the tree's: a pointer that the router's
+test finds misaligned goes through `Orisnik::alloc_aligned`, which answers a small size from a
+bucket, unless the alignment is above `MAX_SMALL_ALLOCATION`. For a power of two, the test is that
+the alignment divides the pointer (`misaligned_iff`). -/
 theorem Orisnik.reallocAligned_spec {s : State σ} {as : List Arena} {xs : List Addr}
-    {fuel n k : Nat} {os : Option Addr} {bk : Buckets} {p : Addr} {size0 align : Usize}
+    {fuel n : Nat} {os : Option Addr} {bk : Buckets} {p : Addr} {size0 align : Usize}
     (h : Inv s as xs []) (hp : Payload s.m as p n) (hbk : bk.inBucket p = false)
-    (hk : align.toNat = 2 ^ k) (h0 : size0 ≠ 0)
-    (hd : p % align.toNat = 0 ∨ isSmallAllocation size0 = false ∨ MAX_SMALL_ALLOCATION < align)
+    (h0 : size0 ≠ 0)
+    (hd : (ofAddr p &&& (align - 1)) = 0 ∨ isSmallAllocation size0 = false ∨
+      MAX_SMALL_ALLOCATION < align)
     (ho : ∀ base sz, os = some base → normalizeSize size0 = some sz →
       sz.toNat + align.toNat ≤ MAX_ALLOCATION.toNat →
       OsAnswer base (growSize (sz + align)).toNat (as.map Arena.span))
     (hf : s.indexed.length + 3 ≤ fuel) :
     ∃ r s' as' xs', Orisnik.reallocAligned fuel os bk (some p) size0 align s = some (r, s') ∧
       Inv s' as' xs' [] ∧ s'.indexed.length ≤ s.indexed.length + 3 ∧
-      (∀ q, r = some q → q % align.toNat = 0) ∧
+      (∀ q k, r = some q → align.toNat = 2 ^ k → q % align.toNat = 0) ∧
       MovedBytes s as s' as' p size0.toNat
         ((∀ sz, normalizeSize size0 = some sz →
           MAX_ALLOCATION.toNat < sz.toNat + align.toNat) ∨ os = none) r := by
   have hpb := hp.block
   rw [mem_eq] at hpb
   have hz := h.layout.real_size hp.real
-  have hb16 := (h.layout.header_bounds hp.real.header).2.1
-  have hp16 : p % 16 = 0 := by dsimp only [Addr] at *; omega
-  have ha0 : align ≠ 0 := fun e => by
-    have := Nat.two_pow_pos k
-    rw [e] at hk; change 0 = 2 ^ k at hk; omega
+  have hp16 := hp.mod16 h.layout
   have h0' : (size0 == 0) = false := by simpa using h0
-  have hmis := misaligned_iff (p := p) hk
   unfold Orisnik.reallocAligned
   by_cases h8' : align ≤ DEFAULT_ALIGNMENT
   · rw [ite_eq_left h8']
-    have hk3 : k ≤ 3 := by
-      have h8 : align.toNat ≤ 2 ^ 3 := BitVec.le_def.1 h8'
-      rw [hk] at h8
-      exact (Nat.pow_le_pow_iff_right (by decide)).1 h8
-    have hdvd : align.toNat ∣ 16 := hk ▸ Nat.pow_dvd_pow 2 (Nat.le_trans hk3 (show 3 ≤ 4 by decide))
     have hle : align.toNat ≤ 8 := BitVec.le_def.1 h8'
     have hro : Orisnik.realloc (σ := σ) fuel os bk (some p) size0 =
         Oris.Mem.realloc fuel os p size0 := by
       unfold Orisnik.realloc
       simp only [h0', hbk, Bool.false_eq_true, ite_false]
-    obtain ⟨r, s', as', xs', run, hI, hi, hM⟩ := realloc_spec (fuel := fuel) (os := os)
+    obtain ⟨r, s', as', xs', run, hI, hi, -, hM⟩ := realloc_spec (fuel := fuel) (os := os)
       (size0 := size0) h hp (fun base sz e1 e2 hmax => by
         obtain ⟨h16, -, -, -⟩ := normalized e2
         have hm := MAX_ALLOCATION_toNat
@@ -268,21 +271,29 @@ theorem Orisnik.reallocAligned_spec {s : State σ} {as : List Arena} {xs : List 
         obtain ⟨-, g4, g5, g6⟩ := growSize_spec (sz + align) (by omega)
         exact hA.mono (by omega)) (by omega)
     refine ⟨r, s', as', xs', by rw [hro]; exact run, hI, by omega,
-      fun q e => ?_, hM.bytes hp16 (Or.imp (fun e sz hs => by have := e sz hs; omega) And.left)⟩
+      fun q k e hk => ?_,
+      hM.bytes hp16 (Or.imp (fun e sz hs => by have := e sz hs; omega) And.left)⟩
     subst e
+    have hk3 : k ≤ 3 := by
+      have h8 : align.toNat ≤ 2 ^ 3 := BitVec.le_def.1 h8'
+      rw [hk] at h8
+      exact (Nat.pow_le_pow_iff_right (by decide)).1 h8
+    have hdvd : align.toNat ∣ 16 := hk ▸ Nat.pow_dvd_pow 2 (Nat.le_trans hk3 (show 3 ≤ 4 by decide))
     cases hM with
     | payload _ h16 _ _ _ _ =>
       exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans hdvd (Nat.dvd_of_mod_eq_zero h16))
+  have ha0 : align ≠ 0 := fun e => h8' (by rw [e]; decide)
   rw [ite_eq_right h8']
   simp only [h0', Bool.false_eq_true, ite_false]
-  by_cases hm : p % align.toNat = 0
-  · rw [ite_eq_right (fun e => hmis.1 e hm)]
+  by_cases hm : (ofAddr p &&& (align - 1)) = 0
+  · rw [ite_eq_right (by rw [hm]; decide)]
     simp only [hbk, Bool.false_eq_true, ite_false]
-    obtain ⟨r, s', as', xs', run, hI, hi, hal, hM⟩ :=
+    obtain ⟨r, s', as', xs', run, hI, hi, hal, -, hM⟩ :=
       Oris.Mem.reallocAligned_spec (os := os) (size0 := size0) h hp ha0 ho hf
-    exact ⟨r, s', as', xs', run, hI, hi, fun q e => hal q k e hk hm,
+    exact ⟨r, s', as', xs', run, hI, hi, fun q k e hk => hal q k e hk
+        (Decidable.not_not.1 (mt (misaligned_iff hk).2 (by rw [hm]; decide))),
       hM.bytes hp16 (Or.imp id And.left)⟩
-  · rw [ite_eq_left (hmis.2 hm)]
+  · rw [ite_eq_left (bne_iff_ne.2 hm)]
     have hd := hd.resolve_left hm
     have hc : (!isSmallAllocation size0 || decide (align > MAX_SMALL_ALLOCATION)) = true := by
       rcases hd with e | e
@@ -299,7 +310,7 @@ theorem Orisnik.reallocAligned_spec {s : State σ} {as : List Arena} {xs : List 
     rw [bind_run run1]
     cases hR with
     | refused why e1 e2 e3 e4 E1 =>
-      exact ⟨none, s₁, as₁, xs₁, rfl, hI1, by omega, (fun _ e => by cases e),
+      exact ⟨none, s₁, as₁, xs₁, rfl, hI1, by omega, (fun _ _ e => by cases e),
         .refused (why.imp id And.left) e1 e2 e3 e4 E1⟩
     | @payload q hq hq16 hqs E1 =>
       have hpf : Payload s.m as p (Mem.size s.m (headerOf p)).toNat :=
@@ -325,8 +336,8 @@ theorem Orisnik.reallocAligned_spec {s : State σ} {as : List Arena} {xs : List 
         hq.used (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
       obtain ⟨s', as', xs', run2, hI', hi, hq3, wq3, hgone, E3⟩ :=
         freeMoved_spec (fuel := fuel) hp hq hqs E1 hI2 k2 E2 (by omega)
-      refine ⟨some q, s', as', xs', ?_, hI', by omega, fun q' e => hal q' k e hk,
-        .payload hq3 (.inr hqs) (fun _ => hgone) (fun i h1 h2 => ?_) E3⟩
+      refine ⟨some q, s', as', xs', ?_, hI', by omega, fun q' k e hk => hal q' k e hk,
+        .payload hq3 hq16 (.inr hqs) (fun _ => hgone) (fun i h1 h2 => ?_) E3⟩
       · have hs : Orisnik.size bk (some p) s₁ = some (Mem.size s₁.m (headerOf p), s₁) := by
           unfold Orisnik.size
           simp only [hbk, Bool.false_eq_true, ite_false]; rfl
@@ -338,17 +349,16 @@ theorem Orisnik.reallocAligned_spec {s : State σ} {as : List Arena} {xs : List 
         simp only [Bool.not_false, Bool.and_self, ite_true]
         rw [bind_run (withMem_run _ s₁)]
         exact (bind_run run2).trans rfl
-      · have e1 : q + i - (q + i) % 8 = q + 8 * (i / 8) := by dsimp only [Addr] at *; omega
-        have e2 : p + i - (p + i) % 8 = p + 8 * (i / 8) := by dsimp only [Addr] at *; omega
+      · have hq8 : q % 8 = 0 := by dsimp only [Addr] at *; omega
+        have hp8 : p % 8 = 0 := by dsimp only [Addr] at *; omega
         have b1 : byteAt s'.m (q + i) = byteAt (copyBytes s₁.m q p count.toNat) (q + i) := by
-          unfold byteAt
-          rw [e1, wq3 _ (Nat.le_add_right _ _) (by dsimp only [Addr] at *; omega)]
+          rw [byteAt_add _ hq8, byteAt_add _ hq8,
+            wq3 _ (Nat.le_add_right _ _) (by dsimp only [Addr] at *; omega)]
         have b2 : byteAt s₁.m (p + i) = byteAt s.m (p + i) := by
-          unfold byteAt
-          rw [e2, wp1 _ (Nat.le_add_right _ _) (by dsimp only [Addr] at *; omega)]
+          rw [byteAt_add _ hp8, byteAt_add _ hp8,
+            wp1 _ (Nat.le_add_right _ _) (by dsimp only [Addr] at *; omega)]
         rw [b1, ← b2]
-        exact copyBytes_rd s₁.m (by dsimp only [Addr] at *; omega)
-          (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+        exact copyBytes_rd s₁.m hq8 hp8 (by dsimp only [Addr] at *; omega)
           (hc1.2.2 i h2 (by omega))
 
 /-! ## Each condition is needed
@@ -403,18 +413,18 @@ theorem reallocAligned_only_needs_power :
 private theorem not_moved_eight {s s' : State Mem} {as as' : List Arena} {p : Addr} {size : Nat}
     {why : Prop} : ¬ MovedBytes s as s' as' p size why (some 8) := fun h => by
   cases h with
-  | payload hq _ _ _ _ => exact absurd hq.block (by decide)
+  | payload hq _ _ _ _ _ => exact absurd hq.block (by decide)
 
 /-- **`Orisnik.reallocAligned_spec` needs a pointer of the tree**: for one in a bucket, the answer
 is the bucket path's, here 8. -/
 theorem Orisnik.reallocAligned_spec_needs_tree :
     let w := cexRun [.alloc (some 65536) 100]
     let bk : Buckets := ⟨fun _ => true, some 8, 0⟩
-    Good w ∧ (65568, 100) ∈ w.live ∧ ¬ bk.inBucket 65568 = false ∧ (16 : Usize).toNat = 2 ^ 4 ∧
-      (48 : Usize) ≠ 0 ∧ 65568 % (16 : Usize).toNat = 0 ∧
+    Good w ∧ (65568, 100) ∈ w.live ∧ ¬ bk.inBucket 65568 = false ∧ (48 : Usize) ≠ 0 ∧
+      (ofAddr 65568 &&& ((16 : Usize) - 1)) = 0 ∧
       ∃ r s', Orisnik.reallocAligned 10 none bk (some 65568) 48 16 w.s = some (r, s') ∧
         ∀ as as' why, ¬ MovedBytes w.s as s' as' 65568 48 why r :=
-  ⟨cexOne_good, by rw [cexOne_live]; simp, by decide, by decide, by decide, by decide, _, _, rfl,
+  ⟨cexOne_good, by rw [cexOne_live]; simp, by decide, by decide, by decide, _, _, rfl,
     fun _ _ _ => not_moved_eight⟩
 
 /-- **`Orisnik.reallocAligned_spec` needs its `hd`**: a pointer that 64 does not divide, and a small
@@ -422,12 +432,12 @@ size. `Orisnik::alloc_aligned` answers from a bucket, here 8. -/
 theorem Orisnik.reallocAligned_spec_needs_answer :
     let w := cexRun [.alloc (some 65536) 100]
     let bk : Buckets := ⟨fun _ => false, some 8, 0⟩
-    Good w ∧ (65568, 100) ∈ w.live ∧ bk.inBucket 65568 = false ∧ (64 : Usize).toNat = 2 ^ 6 ∧
-      (48 : Usize) ≠ 0 ∧ ¬ (65568 % (64 : Usize).toNat = 0 ∨ isSmallAllocation 48 = false ∨
+    Good w ∧ (65568, 100) ∈ w.live ∧ bk.inBucket 65568 = false ∧ (48 : Usize) ≠ 0 ∧
+      ¬ ((ofAddr 65568 &&& ((64 : Usize) - 1)) = 0 ∨ isSmallAllocation 48 = false ∨
         MAX_SMALL_ALLOCATION < (64 : Usize)) ∧
       ∃ r s', Orisnik.reallocAligned 10 none bk (some 65568) 48 64 w.s = some (r, s') ∧
         ∀ as as' why, ¬ MovedBytes w.s as s' as' 65568 48 why r :=
-  ⟨cexOne_good, by rw [cexOne_live]; simp, by decide, by decide, by decide, by decide, _, _, rfl,
+  ⟨cexOne_good, by rw [cexOne_live]; simp, by decide, by decide, by decide, _, _, rfl,
     fun _ _ _ => not_moved_eight⟩
 
 /-- **`Orisnik.reallocAligned_spec` needs a size that is not 0**: `realloc_aligned` to 0 frees the
@@ -435,11 +445,11 @@ block and returns `None`, and the cache is not as it was. -/
 theorem Orisnik.reallocAligned_spec_needs_nonzero :
     let w := cexRun [.alloc (some 65536) 100]
     let bk : Buckets := ⟨fun _ => false, none, 0⟩
-    Good w ∧ (65568, 100) ∈ w.live ∧ bk.inBucket 65568 = false ∧ (16 : Usize).toNat = 2 ^ 4 ∧
-      65568 % (16 : Usize).toNat = 0 ∧
+    Good w ∧ (65568, 100) ∈ w.live ∧ bk.inBucket 65568 = false ∧
+      (ofAddr 65568 &&& ((16 : Usize) - 1)) = 0 ∧
       ∃ r s', Orisnik.reallocAligned 10 none bk (some 65568) 0 16 w.s = some (r, s') ∧
         ∀ as as' why, ¬ MovedBytes w.s as s' as' 65568 (0 : Usize).toNat why r := by
-  refine ⟨cexOne_good, by rw [cexOne_live]; simp, by decide, by decide, by decide, _, _, rfl,
+  refine ⟨cexOne_good, by rw [cexOne_live]; simp, by decide, by decide, _, _, rfl,
     fun _ _ _ h => ?_⟩
   have key : ∀ {s s' : State Mem} {as as' : List Arena} {p : Addr} {n : Nat} {why : Prop},
       MovedBytes s as s' as' p n why none → s'.mr = s.mr := fun h => by
@@ -453,7 +463,7 @@ theorem Orisnik.reallocAligned_spec_needs_power :
     let w := cexRun [.alloc (some 65536) 100, .alloc none 16]
     let bk : Buckets := ⟨fun _ => false, none, 0⟩
     Good w ∧ (65568, 100) ∈ w.live ∧ bk.inBucket 65568 = false ∧
-      (¬ ∃ k, (48 : Usize).toNat = 2 ^ k) ∧ (300 : Usize) ≠ 0 ∧ 65568 % (48 : Usize).toNat = 0 ∧
+      (¬ ∃ k, (48 : Usize).toNat = 2 ^ k) ∧ (300 : Usize) ≠ 0 ∧ isSmallAllocation 300 = false ∧
       (Orisnik.reallocAligned 10 none bk (some 65568) 300 48 w.s).map Prod.fst =
         some (some 65792) ∧ ¬ 65792 % (48 : Usize).toNat = 0 :=
   ⟨cexTwo_good 16, by decide +kernel, by decide, not_power_48, by decide, by decide,

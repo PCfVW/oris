@@ -172,10 +172,9 @@ def size (bk : Buckets) (ptr : Option Addr) : M σ Usize := do
 /-- `Orisnik::realloc_aligned`: an alignment of at most `DEFAULT_ALIGNMENT` is `realloc`; null
 is `alloc_aligned`; size 0 frees and is `None`; a pointer the alignment does not divide moves
 (`alloc_aligned`, `size` for the copy's length, the copy, modelled if both allocations are the
-tree's, `free`); a bucket pointer
-stays when the clamped size is small and the alignment at most `MAX_SMALL_ALLOCATION`
-(`bucket_realloc_aligned`), else moves to the tree (`tree_alloc_aligned`, a copy not modelled,
-`Buckets::free`); a tree pointer goes to `Tree::realloc_aligned`. -/
+tree's, `free`); a bucket pointer stays when the clamped size is small and the alignment at most
+`MAX_SMALL_ALLOCATION` (`bucket_realloc_aligned`), else moves to the tree (`tree_alloc_aligned`, a
+copy not modelled, `Buckets::free`); a tree pointer goes to `Tree::realloc_aligned`. -/
 def reallocAligned (fuel : Nat) (os : Option Addr) (bk : Buckets) (ptr : Option Addr)
     (size alignment : Usize) : M σ (Option Addr) := do
   if alignment ≤ DEFAULT_ALIGNMENT then

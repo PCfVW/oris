@@ -42,6 +42,14 @@ structure Payload (m : σ) (as : List Arena) (p : Addr) (n : Nat) : Prop where
   used : used m (headerOf p) = true
   size : n ≤ (size m (headerOf p)).toNat
 
+/-- A payload is at a multiple of 16. -/
+theorem Payload.mod16 {m : σ} {as : List Arena} {p : Addr} {n : Nat} (hp : Payload m as p n)
+    (hL : Layout m as) : p % 16 = 0 := by
+  have h1 := hp.block
+  have h2 := (hL.header_bounds hp.real.header).2.1
+  rw [mem_eq] at h1
+  dsimp only [Addr] at *; omega
+
 /-- **Two payloads do not overlap.** -/
 theorem Payload.apart {m : σ} {as : List Arena} (hL : Layout m as) {p q : Addr} {n k : Nat}
     (hp : Payload m as p n) (hq : Payload m as q k) (hne : p ≠ q) : p + n ≤ q ∨ q + k ≤ p := by

@@ -36,7 +36,8 @@ order, and one event per `chronicle!`**, built on `Mem/Block.lean` (`block.rs`, 
 - **The copies** (`copy_from`, `copy_from_nonoverlapping`) copy whole words, in ascending order
   (`copyWords`). This relies on a payload's size being a multiple of 16, so that the bytes
   copied are whole words, and on a memmove's destination being at or below its source, where an
-  ascending copy is exact (§2; `Arith.lean`'s `prevMove_below`; proven of the model at step 6b).
+  ascending copy is exact (§2; `Arith.lean`'s `prevMove_below`; `copyWords_rd`). `realloc_spec` and
+  `reallocAligned_spec` prove that the model's copies bring the data.
 - **The OS's zeroing** is an effect of the model (`systemAlloc`); `os::unmap`'s effect is not
   modelled (`systemFree` leaves the words). This relies on nothing reading an unmapped word
   again (step 7).
