@@ -399,7 +399,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 3b-ii ✅ | Theorem 2 for `add_block`; `Inv`'s layout parts over every arena, each primitive lifted to them; `grow` (§13) (2027-01-01, PR #49) | — |
 | 4a ✅ | The free tree on memory: the write-back's two obligations (§2), and `insert_counted` and `erase_counted` keep the tree, its groups and its keys (§14) (2027-01-01, PR #50) | The heap layer's transfer theorems used |
 | 4b ✅ | `Inv`'s store, tree and list parts; theorems 4 and 5 (§15) (2027-01-01, PR #51) | The `Tree` doc comments of `tree.rs` and `tree.zig` corrected |
-| 5 ✅ | Theorem 6, with the tree searches' pointer proofs (§16) (2027-01-01) | `extract_aligned`'s comments in `tree.rs` and `tree.zig` corrected |
+| 5 ✅ | Theorem 6, with the tree searches' pointer proofs (§16) (2027-01-01, PR #52) | `extract_aligned`'s comments in `tree.rs` and `tree.zig` corrected |
 | 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
 | 6b | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1) | — |
 | 7 | Theorem 9 | — |
@@ -1336,7 +1336,7 @@ neighbours at least one is in hand. Applied nits: named fields instead of positi
 
 ## 16. Step 5: plan and as built
 
-*Planned and built 2027-01-01. The plan as agreed, then "As built".*
+*Planned and built 2027-01-01, PR #52. The plan as agreed, then "As built".*
 
 **Goal.** Theorem 6: `extract` and `extract_aligned` return a block that fits, now in hand, with
 `Inv` kept, or `None` only if no block in the cache or the tree fits. With it, the pointer proofs
