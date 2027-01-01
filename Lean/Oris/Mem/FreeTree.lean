@@ -17,6 +17,7 @@ nodes are the payloads of free blocks, in the same memory as the headers that ho
 - §2's obligation 1: a counted operation changes only the records its write-back covers
   (`insertWritesWithin`, `eraseWritesWithin`).
 - `treeInsert_spec`: `insert_counted` keeps the free tree, and writes nowhere else.
+- `treeErase_spec`: `erase_counted` keeps the free tree, and writes nowhere else.
 -/
 
 namespace Oris.Mem
@@ -250,6 +251,25 @@ theorem treeInsert_spec {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L :
         have h2 := hn.aligned
         dsimp only [Addr] at *; omega
       · exact hF.values hv
+  · rw [writeBack_frame _ _ H hx]; exact h0 x (hx _ List.mem_cons_self)
+
+/-- **`erase_counted` keeps the free tree**: erasing an indexed node, with fuel at least the number
+of indexed nodes, succeeds; memory then holds the free tree of the others; it took at most three
+rotations, none when the node had equal-size companions (`Link`, `Promote`); and no word outside
+the records of the sentinel and the indexed nodes has changed. -/
+theorem treeErase_spec {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
+    {node : Addr} {fuel : Nat} (hF : FreeTree m t g L) (hn : node ∈ L) (hf : L.length ≤ fuel) :
+    ∃ m' kind rot t' g', treeErase fuel m L node = some (m', kind, rot) ∧
+      FreeTree m' t' g' (L.erase node) ∧ rot ≤ 3 ∧ (kind ≠ .node → rot = 0) ∧
+      ∀ x, (∀ a ∈ treeHead :: L, x < a ∨ a + 40 ≤ x) → rd m' x = rd m x := by
+  obtain ⟨hM, h0⟩ := hF.touch
+  obtain ⟨H, kind, rot, t', g', hH, hM', hS', hr, hc, -, hW⟩ :=
+    hM.erase (fuel := fuel) (by decide) ((hF.stored node).2 hn) (Nat.le_trans hF.depth_le hf)
+  refine ⟨writeBack (treeHeadPtr m) (treeHead :: L) H, kind, rot, t', g',
+    by unfold treeErase; simp only [hH, Option.map_some], ?_, hr, hc, fun x hx => ?_⟩
+  · refine freeTree_writeBack hM' (fun x => ?_) List.erase_sublist hF.apart hF.arena fun a =>
+      encodable_of_writes hW (fun v hv => hF.values hv) (encodable_readRec _ a)
+    rw [hS', hF.stored, (nodup_of_nodesApart hF.apart).mem_erase_iff]
   · rw [writeBack_frame _ _ H hx]; exact h0 x (hx _ List.mem_cons_self)
 
 end Oris.Mem
