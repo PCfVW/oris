@@ -8,8 +8,7 @@ Step 5 of the memory layer (`Lean/docs/memory-layer.md`, §16), at the heap laye
 `rbtree.rs`'s `lower_bound`, `upper_bound`, `succ` and `next` return on a multi-tree, for any key
 and comparison, with the fuel that suffices.
 
-- **The order of a walk**, `inOrder t g`: each attached node, then the other members of its group.
-  It lists the stored nodes (`mem_inOrder`), each once (`Groups.inOrder_nodup`), by increasing key
+- **The order of a walk**, `inOrder t g` (`Heap/Multi.lean`), is by increasing key
   (`inOrder_sorted`). `FirstIn p l r`: `r` is the first address of `l` that satisfies `p`.
 - **The bounds** (`lowerBound_spec`, `upperBound_spec`): the first node of the walk whose key is not
   below `k`, or is above `k`. Fuel: the tree's depth plus one.
@@ -24,31 +23,6 @@ and comparison, with the fuel that suffices.
 namespace Oris.RB
 namespace Heap
 open RBTree (RBNode RBColor)
-
-/-! ## The order of a walk -/
-
-/-- **The order a walk follows**: each attached node, in the tree's order, then the other members
-of its group, in `next` order. -/
-def inOrder (t : RBNode Addr) (g : Addr → List Addr) : List Addr :=
-  t.toList.flatMap fun a => a :: g a
-
-/-- A walk visits exactly the stored addresses. -/
-theorem mem_inOrder {t : RBNode Addr} {g : Addr → List Addr} {x : Addr} :
-    x ∈ inOrder t g ↔ Stored t g x := by
-  simp only [inOrder, List.mem_flatMap, List.mem_cons, Stored]
-  constructor
-  · rintro ⟨a, ha, rfl | hx⟩
-    · exact .inl ha
-    · exact .inr ⟨a, ha, hx⟩
-  · rintro (hx | ⟨a, ha, hx⟩)
-    · exact ⟨x, hx, .inl rfl⟩
-    · exact ⟨a, ha, .inr hx⟩
-
-/-- **A walk visits no address twice.** -/
-theorem Groups.inOrder_nodup {h : Heap} {head : Addr} {t : RBNode Addr} {g : Addr → List Addr}
-    (hg : Groups h head t g) (hnd : t.toList.Nodup) : (inOrder t g).Nodup := by
-  refine List.pairwise_flatMap.2 ⟨fun a ha => hg.nodup_cons ha, ?_⟩
-  exact hnd.imp_of_mem fun {a b} ha hb hab x hx y hy e => hg.not_mem_ring ha hb hab hx (e ▸ hy)
 
 /-- A list without duplicates splits around an element in one way only. -/
 private theorem split_unique {l : List Addr} {x : Addr} (hnd : l.Nodup) :

@@ -27,7 +27,7 @@ namespace Oris.Mem
 
 open Oris.Arith (Usize BLOCK_HEADER MAX_ALLOCATION MAX_ALLOCATION_toNat SPLIT_REMAINDER_MIN growSize
   normalizeSize normalizeSize_spec alignmentOffs alignmentOffs_spec alignmentOffs_mod16
-  alignmentOffs_lt alloc_aligned_guard alignedSplit_spec)
+  alignedShift_front alignmentOffs_lt alloc_aligned_guard alignedSplit_spec)
 open Oris.RB.Heap (Addr null)
 
 variable {σ : Type} [WordMem σ]
@@ -213,7 +213,7 @@ theorem carve_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} 
         (hL1.tiled ⟨base, len, _⟩ (by simp))
       obtain ⟨-, -, hpn, -⟩ := this
       rw [← n1]; exact hpn
-    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, es, hes, hlog⟩ :=
+    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, -, es, hes, hlog⟩ :=
       attach_spec (bl := some (b + 16 + sz.toNat)) (hand := [b]) hI1
         (hI1.coalesced.shrink hL1 (.inl (by rw [n1', u1', hn])) (.inr (by rw [hpc]; simp)))
         (by rw [i1]; exact hf)
@@ -455,6 +455,8 @@ theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : A
     rw [mem_eq]; dsimp only [Addr] at *; omega)
   have ho16 : (alignmentOffs (ofAddr (mem b)) align).toNat % 16 = 0 :=
     alignmentOffs_mod16 _ _ (by rw [hm]; dsimp only [Addr] at *; omega)
+  have hfr := alignedShift_front (ofAddr (mem b)) align
+  rw [hm] at hfr
   have hoal : ∀ k, align.toNat = 2 ^ k →
       (b + 16 + (alignmentOffs (ofAddr (mem b)) align).toNat) % align.toNat = 0 := by
     intro k hk
@@ -484,7 +486,7 @@ theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : A
     have hL1 := hI1.layout
     have hbr1 := (hI1.free (b := b) (by simp [held])).1
     have hcr1 := (hI1.free (b := b + 16 + (o - BLOCK_HEADER).toNat) (by simp [held])).1
-    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, es, hes, hlog⟩ :=
+    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, -, es, hes, hlog⟩ :=
       attach_spec (bl := some b) (hand := [b + 16 + (o - BLOCK_HEADER).toNat])
         (hI1.perm (List.Perm.swap _ _ _)) ((hI1.perm (List.Perm.swap _ _ _)).coalesced.shrink hL1
           (.inr (by rw [n1]; simp)) (.inl (by rw [pv, upv, hp]))) (by rw [i1]; exact hf)
@@ -506,7 +508,14 @@ theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : A
       exact w1 w (by dsimp only [Addr] at *; omega) h2 (by dsimp only [Addr] at *; omega)
         (by dsimp only [Addr] at *; omega)
   by_cases h0 : 0 < o
-  · obtain ⟨s', run, hI, ⟨z1, n1, u1⟩, w1, i1, E⟩ := shift_inv h (by simp) (.inl hp) ho16 (by omega)
+  · have hnear : Near base b → Near base (b + o.toNat) := fun hnb => by
+      have hpl := (h.layout.placed _ ha).2.1
+      have h56' : o.toNat < 56 := BitVec.lt_def.1 (BitVec.not_le.1 h56)
+      have h0' : 0 < o.toNat := BitVec.lt_def.1 h0
+      unfold Near at hnb ⊢
+      dsimp only [Addr] at *; omega
+    obtain ⟨s', run, hI, ⟨z1, n1, u1⟩, w1, i1, E⟩ := shift_inv h (by simp) (.inl hp) ho16
+      (by omega) hnear
     rw [List.erase_cons_head] at hI
     refine ⟨b + o.toNat, s', _, xs, (hshift h56 h0).trans run, hI, by rw [n1, u1, hn],
       by rw [z1]; omega, by rw [Nat.add_right_comm]; exact hoal, by rw [i1]; exact Nat.le_succ _, E,
@@ -685,7 +694,7 @@ theorem putBack_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel : N
   obtain ⟨hbr, -⟩ := h.free (b := b) (by simp [held])
   obtain ⟨s₁, xs₁, c, L, R, base, len, l, r, run1, e, hc, hnc, hI2, -, -, hco, hi1, hk1, hb1, e₁,
     e₂, hD1, hD2, hlog1⟩ := coalesceBlock_spec h (Nat.le_of_succ_le hf)
-  obtain ⟨s₂, xs₂, run2, hI3, hmr, hi2, hkh, hkp, es, hes, hlog2⟩ :=
+  obtain ⟨s₂, xs₂, run2, hI3, hmr, hi2, hkh, hkp, -, es, hes, hlog2⟩ :=
     attach_spec (bl := some c) (hand := []) hI2 hco (Nat.le_trans (Nat.succ_le_succ hi1) hf)
   have E2 : Evolves s as s₁ (L ++ ⟨base, len, l ++ c :: r⟩ :: R) none none := by
     refine ⟨fun x hx hu _ => ?_, fun x hx hu => .inr ?_, fun hm => ?_, fun hb => ?_⟩
@@ -698,7 +707,10 @@ theorem putBack_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel : N
       have q1 := fun h => (hD1 h).quiet
       have q2 := fun h => (hD2 h).quiet
       split <;> split <;> simp_all [mapped, mappedStep]
-    · rw [e] at hb; exact blocks_edit (by simp) hb
+    · rw [e] at hb; exact fronts_edit (fun h => h.head (by
+        cases l with
+        | nil => rw [hc]; unfold prevFree; cases used s.m (prev s.m b) <;> rfl
+        | cons x l => rfl)) hb
   have E3 : Evolves s₁ _ s₂ _ none none := .of_keeps hkh hkp
     (fun c hc => (hI2.free_stored hc).2) (by rw [hlog2]; exact mapped_attached hes.quiet)
   have hcr := ((hI2.hand_iff c).1 (by simp)).1

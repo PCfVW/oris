@@ -226,7 +226,7 @@ private theorem searched_tree {fits : Addr → Prop} {s : State σ} {as : List A
   obtain ⟨hI, hk, hp⟩ := h.touch
   have hst := (h.indexed_block hn).2
   have hsz := (hk.fields (h.free_stored hst).1.header).size
-  obtain ⟨s', xs', e, hd, hI', -, hlen, hk', hp', hD, hlog⟩ := detach_spec hI hst hf
+  obtain ⟨s', xs', e, hd, hI', -, hlen, hk', hp', hD, hlog, -⟩ := detach_spec hI hst hf
   refine ⟨s', hd, .found (.inr ⟨hmr, List.mem_map_of_mem hn, fun c hc hfc => ?_⟩) hfit hI' ?_ hlog,
     hk.trans hk', .trans (fun b hb _ => hp b hb (by simp)) hk hp', hlen⟩
   · obtain ⟨n', hn', rfl⟩ := List.mem_map.1 hc; exact hmin n' hn' hfc
@@ -241,7 +241,7 @@ private theorem searched_cached {fits : Addr → Prop} {s : State σ} {as : List
     (hf : s.indexed.length ≤ fuel) (hmr : s.mr = some b) (hfit : fits b) :
     ∃ s', detach fuel b s = some ((), s') ∧ Searched fits s s' as xs hand (some b) ∧
       SearchKeeps s s' as xs := by
-  obtain ⟨s', xs', e, hd, hI', -, hlen, hk', hp', hD, hlog⟩ :=
+  obtain ⟨s', xs', e, hd, hI', -, hlen, hk', hp', hD, hlog, -⟩ :=
     detach_spec h (b := b) (by simp [held, hmr]) hf
   exact ⟨s', hd, .found (.inl hmr) hfit hI' hD hlog, hk', hp', hlen⟩
 

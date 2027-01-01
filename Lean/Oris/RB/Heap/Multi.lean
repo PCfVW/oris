@@ -10,6 +10,10 @@ balance, the equal-key groups and their keys. `insert_counted` and `erase_counte
 whichever branch they take (`MultiTree.insert`, `MultiTree.erase`), on `Heap/Chains.lean`'s and
 `Heap/Spec.lean`'s theorems, one per branch.
 
+The order of a walk is `inOrder t g`: each attached node, then the other members of its group. It
+lists the stored nodes (`mem_inOrder`), each once (`Groups.inOrder_nodup`), and an erase takes its
+node out of it and moves no other.
+
 The same two theorems say what the operations write, which the memory layer's write-back needs:
 
 - *where*: no record changes but the sentinel's, the inserted node's and the stored nodes'
@@ -236,6 +240,53 @@ theorem transCmp_comap {α β : Type _} {cmp : α → α → Ordering} [Std.Tran
   eq_swap := Std.OrientedCmp.eq_swap (cmp := cmp)
   isLE_trans := Std.TransCmp.isLE_trans (cmp := cmp)
 
+/-! ## The order of a walk -/
+
+/-- **The order a walk follows**: each attached node, in the tree's order, then the other members
+of its group, in `next` order. -/
+def inOrder (t : RBNode Addr) (g : Addr → List Addr) : List Addr :=
+  t.toList.flatMap fun a => a :: g a
+
+/-- A walk visits exactly the stored addresses. -/
+theorem mem_inOrder {t : RBNode Addr} {g : Addr → List Addr} {x : Addr} :
+    x ∈ inOrder t g ↔ Stored t g x := by
+  simp only [inOrder, List.mem_flatMap, List.mem_cons, Stored]
+  constructor
+  · rintro ⟨a, ha, rfl | hx⟩
+    · exact .inl ha
+    · exact .inr ⟨a, ha, hx⟩
+  · rintro (hx | ⟨a, ha, hx⟩)
+    · exact ⟨x, hx, .inl rfl⟩
+    · exact ⟨a, ha, .inr hx⟩
+
+/-- **A walk visits no address twice.** -/
+theorem Groups.inOrder_nodup {h : Heap} {head : Addr} {t : RBNode Addr} {g : Addr → List Addr}
+    (hg : Groups h head t g) (hnd : t.toList.Nodup) : (inOrder t g).Nodup := by
+  refine List.pairwise_flatMap.2 ⟨fun a ha => hg.nodup_cons ha, ?_⟩
+  exact hnd.imp_of_mem fun {a b} ha hb hab x hx y hy e => hg.not_mem_ring ha hb hab hx (e ▸ hy)
+
+/-- Erasing from the middle of a list leaves what is around it. -/
+private theorem erase_middle {X Y Z Z' : List Addr} {x : Addr} (hnd : (X ++ Z ++ Y).Nodup)
+    (hx : x ∈ Z) (hZ : Z.erase x = Z') : (X ++ Z ++ Y).erase x = X ++ Z' ++ Y := by
+  have hX : x ∉ X := fun h => (List.nodup_append.1 (List.nodup_append.1 hnd).1).2.2 x h x hx rfl
+  rw [List.append_assoc, List.erase_append_right _ hX, List.erase_append_left _ hx, hZ,
+    List.append_assoc]
+
+/-- A walk around an attached node: what comes before it, its group, what comes after. -/
+private theorem inOrder_around {t : RBNode Addr} {g : Addr → List Addr} {A B : List Addr}
+    {a : Addr} (e : t.toList = A ++ a :: B) : inOrder t g =
+      (A.flatMap fun a => a :: g a) ++ (a :: g a) ++ B.flatMap fun a => a :: g a := by
+  simp only [inOrder, e, List.flatMap_append, List.flatMap_cons, List.append_assoc]
+
+/-- Changing the group of an address that is not in the list does not change its walk. -/
+private theorem flatMap_withGroup {g : Addr → List Addr} {a : Addr} {ms : List Addr} :
+    ∀ {l : List Addr}, a ∉ l →
+      (l.flatMap fun b => b :: withGroup g a ms b) = l.flatMap fun b => b :: g b
+  | [], _ => rfl
+  | b :: l, h => by
+    rw [List.mem_cons, not_or] at h
+    rw [List.flatMap_cons, List.flatMap_cons, withGroup_of_ne (Ne.symm h.1), flatMap_withGroup h.2]
+
 section MultiTree
 
 variable {α : Type _} {cmp : α → α → Ordering} {key key' : Addr → α} {h H : Heap}
@@ -307,45 +358,71 @@ theorem MultiTree.insert {fuel : Nat} (hM : MultiTree cmp key h head t g) (hn : 
 
 /-- **`erase_counted` keeps the multi-tree**: erasing a stored node, attached or member of a group,
 with the sentinel at a real address and fuel at least the tree's depth, succeeds and removes that
-node alone, with at most three rotations, none in the `Link` and `Promote` branches; what it
-writes is as `eraseCounted_writes` says. -/
+node alone, leaving the others in the same order, with at most three rotations, none in the `Link`
+and `Promote` branches; what it writes is as `eraseCounted_writes` says. -/
 theorem MultiTree.erase [Std.TransCmp cmp] {fuel : Nat} (hM : MultiTree cmp key h head t g)
     (hhead : head ≠ null) (hS : Stored t g node) (hf : t.depth ≤ fuel) :
     ∃ H kind rot t' g', eraseCounted fuel h head node = some (H, kind, rot) ∧
       MultiTree cmp key H head t' g' ∧ (∀ x, Stored t' g' x ↔ x ≠ node ∧ Stored t g x) ∧
-      rot ≤ 3 ∧ (kind ≠ .node → rot = 0) ∧
+      inOrder t' g' = (inOrder t g).erase node ∧ rot ≤ 3 ∧ (kind ≠ .node → rot = 0) ∧
       (∀ x, x ≠ head → ¬ Stored t g x → H x = h x) ∧ Writes (StoredOr head t g) h H := by
   obtain ⟨n, hb⟩ := hM.balanced
+  have hnd := hM.groups.inOrder_nodup hM.tree.1.nodup
   have hw := fun {H kind rot} => eraseCounted_writes (fuel := fuel) (H := H) (kind := kind)
     (rot := rot) hM.tree hM.groups hhead hb hS hf
   rcases hS with hnT | ⟨a, ha, hm⟩
   · obtain ⟨P, S, c, l, r, path, rfl, hl⟩ := hM.tree.located_of_mem hnT
     rcases e : g node with _ | ⟨m, ms⟩
-    · obtain ⟨H, hH, hT', hG', hS'⟩ := eraseCounted_node (fuel := fuel) hl hM.groups e
+    · have hl₀ : (path.fill (.node c l node r)).toList =
+          (path.listL ++ l.toList) ++ node :: (r.toList ++ path.listR) := by
+        rw [Path.fill_toList]; simp
+      obtain ⟨H, hH, hT', hG', hS'⟩ := eraseCounted_node (fuel := fuel) hl hM.groups e
         (eraseAtClean_of_balanced hb) (red?_of_balanced hb) hf
       obtain ⟨-, -, -, hlist, ho, hb', hr⟩ := eraseCounted_spec (fuel := fuel) hl
         (hM.groups.not_chained hnT e) hM.ordered hb hf
-      refine ⟨H, _, _, _, g, hH, ⟨hT', ho, hb', hG', hM.keyed.subtree fun b hb => ?_⟩, hS', hr,
+      refine ⟨H, _, _, _, g, hH, ⟨hT', ho, hb', hG', hM.keyed.subtree fun b hb => ?_⟩, hS', ?_, hr,
         fun e => absurd rfl e, hw hH⟩
-      rw [hlist] at hb
-      rw [Path.fill_toList]
-      simp only [RBTree.RBNode.Path.withList, List.mem_append, RBTree.RBNode.toList_node,
-        List.mem_cons] at hb ⊢
-      rcases hb with (h | h | h) | h <;> simp [h]
-    · obtain ⟨hH, hT', hG', hS'⟩ := eraseCounted_promote (fuel := fuel) hl hM.groups e hhead
+      · rw [hlist] at hb
+        rw [Path.fill_toList]
+        simp only [RBTree.RBNode.Path.withList, List.mem_append, RBTree.RBNode.toList_node,
+          List.mem_cons] at hb ⊢
+        rcases hb with (h | h | h) | h <;> simp [h]
+      · rw [inOrder_around hl₀] at hnd ⊢
+        rw [erase_middle hnd List.mem_cons_self (by rw [e, List.erase_cons_head])]
+        simp [inOrder, hlist, RBTree.RBNode.Path.withList]
+    · have hl₀ : ∀ x, (path.fill (.node c l x r)).toList =
+          (path.listL ++ l.toList) ++ x :: (r.toList ++ path.listR) := fun x => by
+        rw [Path.fill_toList]; simp
+      obtain ⟨hH, hT', hG', hS'⟩ := eraseCounted_promote (fuel := fuel) hl hM.groups e hhead
       obtain ⟨-, -, -, hlist, ho, hb'⟩ := eraseCounted_promote_spec (fuel := fuel) hl hM.groups
         hM.keyed e hhead hM.ordered hb
       refine ⟨_, _, _, _, _, hH, ⟨hT', ho, ⟨n, hb'⟩, hG', (hM.keyed.promote hnT e ?_).2⟩, hS',
-        Nat.zero_le _, fun _ => rfl, hw hH⟩
-      intro b hb
-      rw [hlist] at hb
-      rw [Path.fill_toList]
-      simp only [RBTree.RBNode.Path.withList, List.mem_append, RBTree.RBNode.toList_node,
-        List.mem_cons] at hb ⊢
-      rcases hb with (h | h | h | h) | h <;> simp [h]
+        ?_, Nat.zero_le _, fun _ => rfl, hw hH⟩
+      · intro b hb
+        rw [hlist] at hb
+        rw [Path.fill_toList]
+        simp only [RBTree.RBNode.Path.withList, List.mem_append, RBTree.RBNode.toList_node,
+          List.mem_cons] at hb ⊢
+        rcases hb with (h | h | h | h) | h <;> simp [h]
+      · have hm := hM.groups.outside node hnT m (by rw [e]; exact List.mem_cons_self)
+        rw [hl₀, List.mem_append, List.mem_cons, not_or, not_or] at hm
+        rw [inOrder_around (hl₀ node)] at hnd ⊢
+        rw [erase_middle hnd List.mem_cons_self (List.erase_cons_head ..),
+          inOrder_around (hl₀ m), flatMap_withGroup hm.1, flatMap_withGroup hm.2.2,
+          withGroup_self, e]
   · obtain ⟨hH, hT', hG', hS'⟩ := eraseCounted_link (fuel := fuel) hM.tree hM.groups ha hm
-    exact ⟨_, _, _, _, _, hH, ⟨hT', hM.ordered, ⟨n, hb⟩, hG', hM.keyed.link a node⟩, hS',
-      Nat.zero_le _, fun _ => rfl, hw hH⟩
+    refine ⟨_, _, _, _, _, hH, ⟨hT', hM.ordered, ⟨n, hb⟩, hG', hM.keyed.link a node⟩, hS',
+      ?_, Nat.zero_le _, fun _ => rfl, hw hH⟩
+    obtain ⟨A, B, hAB⟩ := List.append_of_mem ha
+    have hT := hM.tree.1.nodup
+    rw [hAB] at hT
+    have hA : a ∉ A := fun h => (List.nodup_append.1 hT).2.2 a h a List.mem_cons_self rfl
+    have hB : a ∉ B := (List.nodup_cons.1 (List.nodup_append.1 hT).2.1).1
+    have hne : a ≠ node := fun e => hM.groups.outside a ha node hm (e ▸ ha)
+    rw [inOrder_around hAB] at hnd
+    rw [inOrder_around (g := g) hAB]
+    rw [erase_middle hnd (List.mem_cons_of_mem _ hm) (List.erase_cons_tail (by simpa using hne)),
+      inOrder_around hAB, flatMap_withGroup hA, flatMap_withGroup hB, withGroup_self]
 
 end MultiTree
 

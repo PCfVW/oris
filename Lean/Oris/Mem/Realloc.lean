@@ -119,7 +119,7 @@ theorem trim_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} {
       obtain ⟨-, -, this, -⟩ := Tiled.around (b := b) (l := l) (r := (b + 16 + sz.toNat) :: r)
         (hL1.tiled ⟨base, len, _⟩ (by simp))
       rw [← n1]; exact this
-    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, es, hes, hlog⟩ :=
+    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, -, es, hes, hlog⟩ :=
       attach_spec (bl := some (b + 16 + sz.toNat)) (hand := []) hI1
         (hI1.coalesced.shrink hL1 (.inl (by rw [n1', u1', hn])) (.inl (by rw [hcp, u1, hu])))
         (by rw [i1]; exact hf)
@@ -199,7 +199,7 @@ theorem absorb_spec {s : State σ} {L R : List Arena} {base len p t : Addr} {l r
     rcases hp with hp | hp
     · rw [(h.free_stored hm).2] at hp; cases hp
     · exact ((h.hand_iff p).1 hp).2.2 hm
-  obtain ⟨d, xs₁, e, run1, hI1, -, hi1, hkh, hkp, hD, hlog⟩ := detach_spec h hts hf
+  obtain ⟨d, xs₁, e, run1, hI1, -, hi1, hkh, hkp, hD, hlog, -⟩ := detach_spec h hts hf
   have E1 : Evolves s _ d _ none none := .of_keeps hkh hkp (fun c hc => (h.free_stored hc).2)
     (by rw [hlog, mapped_snoc, hD.quiet])
   have fp := hkh.fields hpr.header
@@ -550,7 +550,7 @@ theorem gather_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr}
   have hz := hL.real_size hr
   have hzp := hL.real_size hpr
   have hnb := next_eq s.m b
-  obtain ⟨d, xs₁, e, run1, hI1, -, hi1, hkh, hkp, hD, hlog⟩ :=
+  obtain ⟨d, xs₁, e, run1, hI1, -, hi1, hkh, hkp, hD, hlog, -⟩ :=
     detach_spec h ((h.stored _).2 ⟨hpr, hp⟩) hf
   have E1 : Evolves s _ d _ none none := .of_keeps hkh hkp (fun c hc => (h.free_stored hc).2)
     (by rw [hlog, mapped_snoc, hD.quiet])
@@ -709,7 +709,7 @@ theorem Moved.of_refitted {s s' : State σ} {as as' : List Arena} {p : Addr} {n 
   refine .payload ⟨hp.block, h.real, h.used, Nat.le_trans hk h.fits⟩ h16 (.inl rfl)
     (fun e => absurd rfl e) (fun i h1 h2 => h.words _ ?_ ?_ ?_)
     ⟨h.evolves.kept, fun b hb hu => .inr ((h.evolves.back b hb hu).resolve_left (by simp)),
-      h.evolves.arenas, h.evolves.blocks⟩ <;> (dsimp only [Addr] at *; omega)
+      h.evolves.arenas, h.evolves.fronts⟩ <;> (dsimp only [Addr] at *; omega)
 
 /-- **The end of a move**: the payload `p` is freed once its data is in `q`'s payload, just
 allocated, in the memory `m'`. What was copied stays, and every used block but `p`'s is as it was.
