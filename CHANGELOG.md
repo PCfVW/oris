@@ -12,6 +12,17 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: `realloc`, `realloc_aligned` and `resize` keep the data** (step 6b of
+  `Lean/docs/memory-layer.md`; `Lean/Oris/Mem/Realloc.lean`, `Lean/Oris/Mem/Run.lean`,
+  `Lean/Oris/Mem/Router.lean`), theorems 7 and 8 for these operations, on the large-allocation
+  path. `realloc_spec`, `reallocAligned_spec`: the payload returned holds the old data, as far as
+  the old block and the request go, whether the block grew where it was, moved down into the
+  previous one, or moved to a new one; `None` leaves the old allocation as it was. `resize_spec`:
+  `resize` never moves the payload. `run_good` now covers every operation but `purge`.
+  `reallocAligned_only`: `Orisnik::realloc_aligned` calls `Tree::realloc_aligned` only with a
+  pointer that the alignment divides. `Orisnik.reallocAligned_spec`: for any live pointer of the
+  tree, what it gets from the tree is aligned and holds the old bytes. The model of the router now
+  makes the copy between two tree blocks.
 - **Lean: every run of `alloc`, `alloc_aligned` and `free`** (step 6a of
   `Lean/docs/memory-layer.md`; `Lean/Oris/Mem/Edit.lean`, `Lean/Oris/Mem/Ops.lean`,
   `Lean/Oris/Mem/Run.lean`), theorems 7 and 8 for these operations and the program's own writes, on
@@ -21,8 +32,7 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
   and every word written in a live allocation is still there. `Good.apart`: live allocations never
   overlap. `Good.no_leak`: once everything is freed, each arena is one free block. The `_needs_`
   theorems show conditions needed, among them, as runs from an empty `Tree`, `run_good_needs_live`
-  (freeing twice) and `run_good_needs_inside` (writing through a freed pointer). `realloc`,
-  `realloc_aligned`, `resize` and `purge` are not covered yet.
+  (freeing twice) and `run_good_needs_inside` (writing through a freed pointer).
 - **Lean: the best-fit searches** (step 5 of `Lean/docs/memory-layer.md`;
   `Lean/Oris/RB/Heap/Search.lean`, `Lean/Oris/Mem/Search.lean`), theorem 6. At the heap layer,
   `lowerBound_spec`, `upperBound_spec`, `succ_spec` and `next_spec` say what `rbtree.rs`'s searches

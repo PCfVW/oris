@@ -32,8 +32,9 @@ two memories' laws, the runs below, theorem 3, the list ring (step 3a, §11), an
 block primitives and the layout over every arena (step 3b, §12 and §13), the free tree kept by its
 insert and erase (step 4a, §14), the whole invariant, kept by `attach`, `detach` and
 `coalesce_block` (theorems 4 and 5, step 4b, §15), the best-fit searches (theorem 6, step 5, §16),
-and, for `alloc`, `alloc_aligned`, `free` and the program's writes, what each returns and the
-induction over every run (theorems 7 and 8, step 6a, §17); steps 6b and 7 prove the rest.
+and, for every operation but `purge` and for the program's writes, what each returns and the
+induction over every run (theorems 7 and 8, step 6, §17 and §18), with `orisnik.rs`'s routing of
+`realloc_aligned`; step 7 proves the rest.
 
 - `Mem/Block.lean`: the memory, generic over its representation (`WordMem`, its laws
   `LawfulWordMem`, the function memory `Mem`); `block.rs`'s header accessors and `list.rs`'s
@@ -53,13 +54,16 @@ induction over every run (theorems 7 and 8, step 6a, §17); steps 6b and 7 prove
   (`coalesceBlock_spec`), and the `_needs_` theorems of both files.
 - `Mem/Edit.lean`: `split`, `shift`, `set_used`, `set_unused`, `grow` and the program's writes keep
   the whole invariant (`split_inv`, `shift_inv`, `setUsed_inv`, `setUnused_inv`, `grow_inv`,
-  `write_inv`), and what a step does to the used blocks (`Evolves`), with the `_needs_` theorems.
+  `write_inv`), and so does a copy of words into a used block (`copyWords_inv`); what a step does to
+  the used blocks (`Evolves`); with the `_needs_` theorems.
 - `Mem/Search.lean`: the tree's searches on the free tree, and theorem 6, `extract` and
   `extract_aligned` return a block of the smallest fitting size (`extract_spec`,
   `extractAligned_spec`), with their `_needs_` theorems.
 - `Mem/Ops.lean`: theorem 7 for `alloc`, `alloc_aligned` and `free` (`alloc_spec`,
   `allocAligned_spec`, `free_spec`), and live payloads (`Payload`).
-- `Mem/Run.lean`: theorem 8 for `alloc`, `alloc_aligned`, `free` and the program's writes: from an
+- `Mem/Realloc.lean`: theorem 7 for `realloc`, `realloc_aligned` and `resize` (`realloc_spec`,
+  `reallocAligned_spec`, `resize_spec`): the data survives.
+- `Mem/Run.lean`: theorem 8 for every operation but `purge` and for the program's writes: from an
   empty tree, every run that meets the contracts keeps the invariant and the program's data
   (`run_good`), and nothing leaks (`Good.no_leak`).
 - `Mem/Tree.lean`: the events, the state, and every `tree.rs` function of §1, one write per Rust
@@ -70,6 +74,9 @@ induction over every run (theorems 7 and 8, step 6a, §17); steps 6b and 7 prove
 - `Mem/HashMem.lean`: a memory over `Std.HashMap`, its laws proven, which the replay runs on.
 - `Mem/Route.lean`: `orisnik.rs`'s public functions in the default build, the bucket path an
   input (`Buckets`).
+- `Mem/Router.lean`: the router calls `Tree::realloc_aligned` only with an aligned pointer
+  (`reallocAligned_only`), and its own move between two tree blocks keeps every byte
+  (`Orisnik.reallocAligned_spec`).
 - `Mem/Rd.lean`: reading after writes, over any memory with the laws: the `simp` lemmas every
   proof about the model starts from.
 - `Mem/Ring.lean`: theorem 3, `push_back` and `unlink_node` keep the list a ring
@@ -83,6 +90,5 @@ induction over every run (theorems 7 and 8, step 6a, §17); steps 6b and 7 prove
   `setUnused_layout`), and `grow`, which adds an arena (`grow_spec`), with their `_needs_`
   theorems.
 
-What remains: theorems 7 and 8 for `realloc`, `realloc_aligned` and `resize` (step 6b), and
-theorem 9, `purge` (step 7).
+What remains: theorem 9, `purge` (step 7).
 -/

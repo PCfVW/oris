@@ -3,7 +3,7 @@
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
 decisions. Steps 1, 2a, 2b and 3 done (2a 2026-12-22, 2b 2026-12-29, 3a and 3b-i 2026-12-31,
 3b-ii 2027-01-01; §9 to §13, as built), step 4 (4a and 4b, 2027-01-01; §14 and §15), step 5
-(2027-01-01; §16) and step 6a (2027-01-01; §17).*
+(2027-01-01; §16) and step 6 (6a and 6b, 2027-01-01; §17 and §18).*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -15,8 +15,8 @@ yet proven. This layer proves `tree.rs` itself, the large-allocation path. It co
 are laid out in an arena, how they are split, shifted and coalesced, the three stores of free
 blocks, the best-fit searches, and the public operations built from them. Its headline theorem
 is an induction: from an empty `Tree`, every sequence of calls that meets the operations'
-contracts keeps the whole state valid (`run_good`, step 6a, so far for `alloc`, `alloc_aligned`,
-`free` and the program's writes). Alongside it
+contracts keeps the whole state valid (`run_good`, step 6, so far for every operation but `purge`,
+and for the program's writes). Alongside it
 come the guarantees a program built on Oris needs: `tree.rs` never writes into a live allocation,
 and a program that writes only inside its allocations never disturbs it (§4, theorem 8).
 
@@ -352,10 +352,11 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
      to the unaligned path, but the tree serves them too);
    - every write of the program inside a live payload.
 
-   As built for `alloc`, `alloc_aligned`, `free` and the program's writes (`Mem/Run.lean`, §17):
-   `run_good`, with `Good.apart` (live payloads do not overlap) and, beyond this list,
+   As built for every operation but `purge` and for the program's writes (`Mem/Run.lean`, §17 and
+   §18): `run_good`, with `Good.apart` (live payloads do not overlap) and, beyond this list,
    `Good.no_leak`. The induction asks only that the alignment is not 0; the returned payload's
-   alignment takes the power of two (`allocAligned_spec`).
+   alignment takes the power of two (`allocAligned_spec`, `reallocAligned_spec`). It also asks that
+   the program write at addresses of words, multiples of 8, as the model's writes are of words.
 
    **The routing lemma** (decision 1). `Orisnik::realloc_aligned` calls `Tree::realloc_aligned`
    only with a pointer already aligned to the alignment, whatever pointer it was given: before
@@ -367,6 +368,8 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    layer (§8). The case it covers, a reallocation with an alignment larger than the
    allocation's, does not arise through `GlobalAlloc`, whose layout is fixed: it arises
    through `Allocator::grow` (`allocator_trait.rs`) and the C API (`oris_realloc_aligned`).
+   As built (`Mem/Router.lean`, §18): `reallocAligned_only`, and `Orisnik.reallocAligned_spec` for
+   what the program then gets.
 
    Requests above `MAX_ALLOCATION` need no hypothesis: they return `None` before touching
    anything. `GlobalAlloc`'s safety contract gives the first two for the calls that reach the
@@ -411,7 +414,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 4b ✅ | `Inv`'s store, tree and list parts; theorems 4 and 5 (§15) (2027-01-01, PR #51) | The `Tree` doc comments of `tree.rs` and `tree.zig` corrected |
 | 5 ✅ | Theorem 6, with the tree searches' pointer proofs (§16) (2027-01-01, PR #52) | `extract_aligned`'s comments in `tree.rs` and `tree.zig` corrected |
 | 6a ✅ | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems; no leak (§17) (2027-01-01, PR #53) | `README.md`'s "no theorem states that induction" removed |
-| 6b | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1) | — |
+| 6b ✅ | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1), with the router's copy from tree to tree (§18) (2027-01-01) | The doc comments of the three in `tree.rs` and `tree.zig` corrected |
 | 7 | Theorem 9 | — |
 
 ## 6. Questions to settle
@@ -1571,9 +1574,9 @@ its doc now says; such a run can be given `None`.
 - The fallback passes on a size already normalized, which `alloc` normalizes again: one more case
   to check against `MAX_ALLOCATION`.
 
-## 18. Step 6b: plan
+## 18. Step 6b: plan and as built
 
-*Planned 2027-01-01.*
+*Planned and built 2027-01-01.*
 
 **Goal.** Theorems 7 and 8 for `realloc`, `realloc_aligned` and `resize`; the headline theorem
 extended to them; the routing lemma (decision 1).
@@ -1643,3 +1646,63 @@ the two ports that a comment can affect.
 
 **Not in this change.** `purge` (step 7); the bucket path, and the copies from or to a bucket; any
 change to the ports' code.
+
+**As built** (2027-01-01).
+- **The risks, measured first.** (a) The payload clauses are short: `split_inv` and `shift_inv`
+  write no word of the payload that stays in hand, and `alignBlock_spec` inherits it. (b) The growth
+  into the previous block is one run, cut in two: `gather` (the merges) and `moveTo` (the copy and
+  what is left over), with the alignment between them in `realloc_aligned`. (c) The last partial
+  word is a proof on bits (`mergeLow_low`).
+- **`Mem/Edit.lean`**: one composition, `Evolves.comp`, for any two steps, not two; `trans` and
+  `after` follow from it. A copy is `copyWords_inv` (the invariant), `copyWords_rd` (what it brings,
+  for which the order of the ranges matters) and `copyWords_frame` (what it leaves).
+- **`Mem/Realloc.lean`**: `shrinkTo`, `growNext`, `gather`, `moveTo` and `moveOut`, proof devices,
+  with one lemma each, and the operations shown equal to them. `freeMoved_spec`, the end of a move,
+  serves the router's too. `putBack_spec`, in `Mem/Ops.lean`, is cut out of `free_spec`: a shrink
+  puts its remainder back the same way.
+- **What a reallocation returned** (`Moved`) is as planned, and the specifications also say when the
+  pointer stays: when the block, with the next one if that is free, has the bytes.
+- **`realloc` asks less of the OS** than `Meets`: an answer matters only if the normalized size is
+  at most `MAX_ALLOCATION`. The router needs that, as it passes on `realloc_aligned`'s condition.
+- **`resize`** keeps every word still in the block, up to the size returned. Nothing bounds that
+  size from above: a remainder too small to split off stays in the block.
+- **That a copy goes down** (§4, theorem 7) is used in the proof of `moveTo_spec`, not stated by the
+  operations' theorems, which say that the data arrives.
+- **The runs** ask for a fuel of three per operation.
+- **`Mem/Router.lean`**: the routing lemma replaces `Tree::realloc_aligned` in the router by any
+  function that agrees with it on aligned pointers, and gets the same router
+  (`reallocAligned_only`). `Orisnik.reallocAligned_spec` holds for any alignment, 8 and below
+  included; only its alignment clause asks for a power of two.
+- **The `_needs_` theorems**: `copyWords_rd_needs_order`; `resize_spec_needs_inv`,
+  `realloc_spec_needs_inv`, `reallocAligned_spec_needs_inv`, `_needs_aligned`, `_needs_power`,
+  `_needs_room`; for the runs, `run_good_needs_live_realloc`, `_live_reallocAligned`,
+  `_live_resize`, `_needs_word`, `_needs_nonzero_reallocAligned`, `_needs_answer_allocAligned`,
+  `_needs_answer_realloc`, `_needs_answer_reallocAligned`; for the router,
+  `reallocAligned_only_needs_power`, `copyBytes_rd_needs_dst`, `_needs_src`, `_needs_apart`, and
+  `Orisnik.reallocAligned_spec_needs_tree`, `_needs_answer`, `_needs_nonzero`, `_needs_power`. The
+  fuel has none, as before.
+- **The comments** of the three operations in `tree.rs` and `tree.zig` say how each uses the
+  neighbours, when the data moves, and that `resize` also shrinks.
+- **Departures**: one added, the byte order of the router's last partial word (little-endian). The
+  one on the router's copies is now only on those from or to a bucket.
+
+**Review** (a fresh reviewer, given `tree.rs`, `orisnik.rs`, the model, this note and
+`CONVENTIONS.md`): no false or vacuous theorem, and no difference between the model and the Rust.
+Five must-fixes, all applied. `realloc_spec` did not say when the pointer stays, so a `realloc` that
+always moved would have met it. `copyWords_rd` and `Orisnik.reallocAligned_spec` asked for a
+condition that part of their conclusion does not need. Two docs cited theorems on the OS's answer
+that did not exist. `MovedBytes` said that `None` changes nothing, more than it states. Of the nits,
+one declined: the `_needs_inv` theorems say that no invariant holds afterwards, and leave the damage
+to their docs.
+
+**What step 7 needs**, from the review.
+- **A bound on the front fence** (§4, theorem 9): at most 40 bytes, or `purge` would skip an idle
+  arena of one page. `Evolves` speaks of real blocks only, so this is a clause to add to `GoodAt`,
+  or an invariant of the runs of its own, carried through `allocAligned_spec` and
+  `reallocAligned_spec`, whose `shift` can lengthen the fence. The hand calculation in §4 takes
+  alignments that are powers of two; the runs ask only that they are not 0. The reviewer evaluated
+  the alignments from 0 to 399: from the first payload of an arena, the only shift is of 32 bytes,
+  and none follows it. That is evidence, not a proof.
+- **A lemma that takes an arena out of `Inv`**, its blocks out of the stores.
+- Ready: `Evolves` with nothing excepted and nothing added, `mapped`, which handles `unmap`, and
+  `step_good`, if `purge` indexes at most three more nodes.
