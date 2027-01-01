@@ -155,9 +155,9 @@ settles it. The current ones (update this table with the module docs):
 | `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); `insertDescent_refines` and `successorDescent_refines` (the descents); `insertCounted_refines` and `eraseCounted_refines` (`insert_counted`, and `erase_counted`'s `Node` branch); `eraseCounted_link` and `eraseCounted_promote` (the `Link` and `Promote` branches, which run no loop: any fuel); `insertCounted_spec` and `eraseCounted_spec` (from an ordered, valid tree, with the same bounds); the searches' loops (`lowerBound`, `upperBound`, `predOrSucc`), not yet: the memory layer's step 5 |
 | `Heap/Model.lean` | `eraseFixupHpha` reads the root before testing `cur`'s colour, where HPHA's `&&` short-circuits | harmless: a read |
 | `Mem/Block.lean` | addresses are `Nat`, and `ofAddr` keeps a pointer's low 64 bits | equal to the Rust's wherever no sum wraps: `Arith.lean`'s theorems, from the address bound; for the block primitives on a tiled arena, below `2^63`, step 3b's theorems (`Mem/Tiled.lean`; for `add_block`, `addBlock_spec`) |
-| `Mem/Block.lean` | `set_next`'s subtraction truncates at 0 | the Rust's `debug_assert!` rules the case out; step 3b's theorems (`Mem/Tiled.lean`) take conditions under which each call's target is at or after the payload; unreachable in every run once the invariant is proven (step 4) |
-| `Mem/Block.lean` | `headerOf`'s subtraction truncates at 0 | the Rust's contract (a live payload) rules the case out; the invariant shows it unreachable once it ties every payload to a block of a tiled arena (step 4) |
-| `Mem/View.lean` | the write-back writes every word of its list's records, changed or not | step 4: `InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack` |
+| `Mem/Block.lean` | `set_next`'s subtraction truncates at 0 | the Rust's `debug_assert!` rules the case out; step 3b's theorems (`Mem/Tiled.lean`) take conditions under which each call's target is at or after the payload; unreachable in every run once the invariant is proven (step 4b) |
+| `Mem/Block.lean` | `headerOf`'s subtraction truncates at 0 | the Rust's contract (a live payload) rules the case out; the invariant shows it unreachable once it ties every payload to a block of a tiled arena (step 4b) |
+| `Mem/View.lean` | the write-back writes every word of its list's records, changed or not | the words it rewrites unchanged keep their values: `insertWritesWithin`, `eraseWritesWithin` (`Mem/FreeTree.lean`) and `writeBack_readsBack` (`Mem/WriteBack.lean`), step 4a |
 | `Mem/Tree.lean` | the loops' fuel (with the searches') | not yet: steps 5 and 6 (the tree's and `extract_aligned`'s walks), step 7 (`purge`'s) |
 | `Mem/Tree.lean` | the copies are word copies in ascending order | sizes are multiples of 16, and the overlapping copy moves data down (`Arith.lean`'s `prevMove_below`); proven at step 6b |
 | `Mem/Tree.lean` | the OS's zeroing is an effect of the model; `os::unmap`'s is not modelled | the OS is an input (§2); nothing reads an unmapped word again, which step 7 shows |
@@ -441,6 +441,7 @@ contract).
 | `Oris/RB/Heap/Counted.lean` | The descents, `insert_counted`, and `erase_counted`'s `Node` branch perform their zipper operations |
 | `Oris/RB/Heap/Footprint.lean` | What the tree's pointer code leaves alone (`Footprint`, `LinksClosed`) |
 | `Oris/RB/Heap/Chains.lean` | The equal-key chains (`Groups`, `Stored`, `Keyed`): every branch of the counted operations, with the chains |
+| `Oris/RB/Heap/Multi.lean` | The multi-tree as one relation (`MultiTree`), kept by every branch of the counted operations, and what they write |
 | `Oris/RB/Heap/Spec.lean` | The transfer theorems: `insert_spec` and `eraseAt_spec` for the pointer code, and order and validity across a `Promote`; `Tree.located_of_mem` |
 | `Oris/Mem.lean` | The memory layer's overview: imports its parts, says what each holds |
 | `Oris/Mem/Block.lean` | The word memory; `block.rs`'s header accessors and `list.rs`'s list, with their departures |
@@ -452,6 +453,8 @@ contract).
 | `Oris/Mem/Rd.lean` | Reading after writes, over any memory with the laws: the `simp` lemmas the memory layer's proofs start from, a link's and a header's, and the block primitives' write sets |
 | `Oris/Mem/Ring.lean` | Theorem 3: `push_back` and `unlink_node` keep the list a ring (`ListRing`) |
 | `Oris/Mem/Tiled.lean` | The tiling of an arena (`Tiled`); theorem 2 for every block primitive |
+| `Oris/Mem/WriteBack.lean` | The write-back reads back (`writeBack_readsBack`, §2's obligation 2) |
+| `Oris/Mem/FreeTree.lean` | The free tree in memory (`FreeTree`); §2's obligation 1; `insert_counted` and `erase_counted` keep it |
 | `Oris/Mem/Layout.lean` | The layout over every arena (`Layout`) and the byte counter (`Counted`); the block primitives and `grow` keep them |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer; `MemReplay.lean`, the trace corpus through the memory layer's model) |
 | `docs/` | Design notes (`heap-layer.md`, `memory-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |
