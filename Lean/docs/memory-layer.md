@@ -253,8 +253,8 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    Each hypothesis about the starting state is needed: `pushBack_spec_needs_listRing`,
    `pushBack_spec_needs_apart` (a node overlapping an element's words),
    `unlinkNode_spec_needs_member` (unlinking a stale link).
-4. **`attach` and `detach`** [step 4]. They keep `Inv`, its `stores`, `tree` and `list` parts
-   included, moving one block between the stores as §1 says. On the tree they act as the heap
+4. **`attach` and `detach`** [steps 4a and 4b]. They keep `Inv`, its `stores`, `tree` and `list`
+   parts included, moving one block between the stores as §1 says. On the tree they act as the heap
    layer's transfer theorems say, which is where those theorems are finally used.
 
    As built so far, step 4a (`Mem/FreeTree.lean`, §14): the tree's part. `FreeTree m t g L`: the
@@ -262,7 +262,7 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    `treeInsert_spec` and `treeErase_spec`: `insert_counted` and `erase_counted` take it to that
    of `node :: L` and `L.erase node`, and write no word outside the records of the sentinel and
    those nodes. `attach` and `detach` themselves are step 4b.
-5. **`coalesce_block`** [step 4]. It returns the block covering the maximal free run around its
+5. **`coalesce_block`** [step 4b]. It returns the block covering the maximal free run around its
    argument. It merges next before previous, which is the order the cross-port invariant counts
    (`merge` events). With the direct attaches of §1, it keeps `coalesced`.
 6. **The searches** [step 5]. This needs pointer code the heap layer did not cover:
@@ -1153,9 +1153,9 @@ Rust.
 - **The heap layer's part is a module of its own, `Heap/Multi.lean`**, which the plan did not
   foresee. `MultiTree` gathers the tree, its order, its balance, its groups and their keys.
   `MultiTree.insert` and `MultiTree.erase` say that the counted operations keep it, whichever
-  branch they take, and what they write: no record but the sentinel's, the inserted node's and
-  the stored nodes', and no pointer but null or one of their addresses (`insertCounted_writes`,
-  `eraseCounted_writes`).
+  branch they take, and what they write: no record but the sentinel's, the inserted node's and the
+  stored nodes', and in them no new pointer but null or one of their addresses
+  (`insertCounted_writes`, `eraseCounted_writes`).
 - **Obligation 2** is `writeBack_readsBack` (`Mem/WriteBack.lean`), for records that share no
   word and can be encoded (`Encodable`). `encodable_readRec` and `encodable_of_writes` give the
   second for what the tree writes.
@@ -1170,8 +1170,20 @@ Rust.
 - **The `_needs_` theorems**: `treeInsert_spec_needs_apart`, `_needs_fresh`, `_needs_page`,
   `_needs_aligned`, `_needs_fits`, `_needs_freeTree`; `treeErase_spec_needs_member`,
   `_needs_freeTree`; `FreeTree.frame_needs_sizes`; `writeBack_readsBack_needs_apart`,
-  `_needs_encodable`. What fails is `Holds`, `FreeTree` without its conditions on `L` itself, so
-  that no theorem only restates the hypothesis it drops. Their starting memories are runs of the
-  model, which `treeInsert_spec` and `treeErase_spec` prove to hold the free tree.
-- **Departures**: none added. The write-back's is settled: what it rewrites unchanged keeps its
-  value.
+  `_needs_encodable`. For the two specs, what fails is `Holds`, `FreeTree` without its conditions
+  on `L` itself, so that no theorem only restates the hypothesis it drops. Their starting memories
+  are runs of the model, which the specs prove to hold the free tree; for the two
+  `_needs_freeTree`, such a run with one size overwritten, which holds none.
+- **Not shown needed**: the records of `FreeTree.frame`, which hold the tree itself, and the
+  hypotheses of `insertWritesWithin` and `eraseWritesWithin`.
+- **Departures**: none added. The write-back's is settled: a record it rewrites unchanged keeps
+  its five words (`writeBack_keeps`).
+
+**Review** (a fresh reviewer, given `rbtree.rs`, `tree.rs`, `tag.rs`, `block.rs`, the model and
+`CONVENTIONS.md`): no false theorem; the eight insert and erase counterexamples, rerun on copied
+data, fail as their docs say. Two must-fixes. `insertWritesWithin` asked for a whole `NodeAt`
+where a real address other than the sentinel is enough, and the docs claimed every hypothesis
+shown needed; this section said of all the `_needs_` theorems what holds of the specs' only.
+Applied nits: `writeBack_keeps`, which the departure rested on without a theorem; `Writes` speaks
+of the pointers that change, not of every one written; the fresh case asks for a null right child
+word, not an all-zero sentinel; step tags.

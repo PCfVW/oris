@@ -14,7 +14,7 @@ The same two theorems say what the operations write, which the memory layer's wr
 
 - *where*: no record changes but the sentinel's, the inserted node's and the stored nodes'
   (attached or members of a group);
-- *what*: each pointer written is null, the sentinel, the inserted node or a stored node
+- *what*: each pointer changed becomes null, the sentinel, the inserted node or a stored node
   (`Writes`, `StoredOr`).
 
 `insertCounted_writes` and `eraseCounted_writes` prove both, from the `Footprint` of the `Node`
@@ -125,7 +125,7 @@ def StoredOr (head : Addr) (t : RBNode Addr) (g : Addr → List Addr) (v : Addr)
 
 /-- **What `insert_counted` writes**: on a multi-tree with a black root, whichever branch it takes,
 it changes no record but the sentinel's, the node's and the stored nodes', and every pointer it
-writes is null or one of their addresses. -/
+changes becomes null or one of their addresses. -/
 theorem insertCounted_writes {α : Type _} {cmp : α → α → Ordering} {key : Addr → α}
     {fuel : Nat} {h : Heap} {head node : Addr} {T : RBNode Addr} {g : Addr → List Addr}
     (hT : Tree h head T) (hg : Groups h head T g) (hn : node ≠ head) (hn0 : node ≠ null)
@@ -168,8 +168,8 @@ theorem switchWith_writes {V : Addr → Prop} {h : Heap} {a n : Addr} (ha : V a)
     (Writes.setChild _ ha).trans Writes.setColour
 
 /-- **What `erase_counted` writes**: on a valid multi-tree, erasing a stored node, whichever branch
-it takes, changes no record but the sentinel's and the stored nodes', and every pointer it writes
-is null or one of their addresses. -/
+it takes, changes no record but the sentinel's and the stored nodes', and every pointer it
+changes becomes null or one of their addresses. -/
 theorem eraseCounted_writes {fuel : Nat} {h : Heap} {head node : Addr} {T : RBNode Addr}
     {g : Addr → List Addr} {n : Nat} (hT : Tree h head T) (hg : Groups h head T g)
     (hhead : head ≠ null) (hb : T.Balanced .black n) (hS : Stored T g node)

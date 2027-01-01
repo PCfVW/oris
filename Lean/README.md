@@ -270,8 +270,8 @@ the sentinel, an ordered and valid red-black tree with equal-size chains whose n
   free tree depends on those records and the nodes' sizes only.
 - They rest on the heap layer, run on a view of the memory and written back. That the writing
   back is faithful is proven (`writeBack_readsBack`, `insertWritesWithin`, `eraseWritesWithin`).
-- Each hypothesis about the starting state has a `_needs_` theorem, except the records in
-  `FreeTree.frame`, which hold the tree itself.
+- Each hypothesis of the two specs about the starting state has a `_needs_` theorem, and so do
+  the sizes in `FreeTree.frame` and the two conditions of `writeBack_readsBack`.
 
 **The model agrees with the Rust code.** `rbtree.rs`'s ignored test
 `print_lean_model_cross_check_trace` runs 20,000 inserts and erases and prints, after each, the

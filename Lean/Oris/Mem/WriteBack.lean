@@ -9,7 +9,8 @@ Step 4a of the memory layer (`Lean/docs/memory-layer.md`, §14), §2's obligatio
 operation runs on the view `nodes m` and writes its records back (`Mem/View.lean`). When the
 written records share no word and each can be encoded (`Encodable`), the view of the written
 memory is the written heap on the list, and no word outside those records changes
-(`writeBack_readsBack`). Every record read from memory can be encoded (`encodable_readRec`).
+(`writeBack_readsBack`); a record rewritten as it was keeps its
+five words (`writeBack_keeps`). Every record read from memory can be encoded (`encodable_readRec`).
 -/
 
 namespace Oris.Mem
@@ -67,6 +68,50 @@ theorem readRec_congr {m m' : σ} {a : Addr}
   simp only [readRec, childAddr, neighbourAddr, parentAddr, k0, k 8 (by decide), k 16 (by decide),
     k 24 (by decide), k 32 (by decide)]
 
+/-- **The tag word is determined by its three fields.** -/
+theorem tagWord_self (w : Word) : tagWord (tagPtr w) (tagRed w) (tagSide w) = w := by
+  have hp : ofAddr (tagPtr w) = w &&& ~~~3 := by
+    unfold ofAddr tagPtr toAddr; exact BitVec.eq_of_toNat_eq (by simp)
+  have h1 : w &&& 1 = w &&& 3 &&& 1 := by rw [BitVec.and_assoc]; rfl
+  have h2 : w &&& 2 = w &&& 3 &&& 2 := by rw [BitVec.and_assoc]; rfl
+  have hw : (w &&& ~~~3) ||| (w &&& 3) = w := by
+    rw [← BitVec.and_or_distrib_left]; exact BitVec.and_allOnes
+  have hk : (w &&& 3).toNat < 4 := by
+    rw [BitVec.toNat_and]; exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  have hc : w &&& 3 = 0 ∨ w &&& 3 = 1 ∨ w &&& 3 = 2 ∨ w &&& 3 = 3 := by
+    have e : ∀ n : Nat, n < 2 ^ 64 → (w &&& 3).toNat = n → w &&& 3 = BitVec.ofNat 64 n :=
+      fun n hn h => BitVec.eq_of_toNat_eq (by rw [h, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn])
+    have : (w &&& 3).toNat = 0 ∨ (w &&& 3).toNat = 1 ∨ (w &&& 3).toNat = 2 ∨
+      (w &&& 3).toNat = 3 := by omega
+    exact this.imp (e 0 (by decide)) (.imp (e 1 (by decide)) (.imp (e 2 (by decide))
+      (e 3 (by decide))))
+  unfold tagWord tagRed tagSide
+  rw [hp, h1, h2, BitVec.or_assoc]
+  refine Eq.trans (congrArg ((w &&& ~~~3) ||| ·) ?_) hw
+  rcases hc with h | h | h | h <;> rw [h] <;> rfl
+
+/-- **A record determines its five words**: two memories with the same record at an address have
+the same words there. -/
+theorem rd_of_readRec_eq {m m' : σ} {a : Addr} (h : readRec m' a = readRec m a) (s : Side) :
+    rd m' (childAddr a s) = rd m (childAddr a s) ∧
+      rd m' (neighbourAddr a s) = rd m (neighbourAddr a s) ∧
+      rd m' (parentAddr a) = rd m (parentAddr a) := by
+  have hl : rd m' (childAddr a .left) = _ := BitVec.eq_of_toNat_eq (congrArg NodeRec.left h)
+  have hr : rd m' (childAddr a .right) = _ := BitVec.eq_of_toNat_eq (congrArg NodeRec.right h)
+  have hv : rd m' (neighbourAddr a .left) = _ := BitVec.eq_of_toNat_eq (congrArg NodeRec.prev h)
+  have hn : rd m' (neighbourAddr a .right) = _ := BitVec.eq_of_toNat_eq (congrArg NodeRec.next h)
+  have hp : rd m' (parentAddr a) = rd m (parentAddr a) := by
+    have e1 : tagPtr (rd m' (parentAddr a)) = tagPtr (rd m (parentAddr a)) :=
+      congrArg NodeRec.parent h
+    have e2 : tagRed (rd m' (parentAddr a)) = tagRed (rd m (parentAddr a)) :=
+      congrArg NodeRec.red h
+    have e3 : tagSide (rd m' (parentAddr a)) = tagSide (rd m (parentAddr a)) :=
+      congrArg NodeRec.side h
+    rw [← tagWord_self (rd m' (parentAddr a)), e1, e2, e3, tagWord_self]
+  cases s
+  · exact ⟨hl, hv, hp⟩
+  · exact ⟨hr, hn, hp⟩
+
 variable [LawfulWordMem σ]
 
 /-- **One record reads back as written**, when it can be encoded. -/
@@ -116,6 +161,15 @@ theorem writeBack_readsBack (L : List Addr) : WriteBackReadsBack σ L := fun m h
   ⟨nodes_writeBack L m h hp he, fun x hx => writeBack_frame L m h fun a ha => by
     have := hx a ha
     dsimp only [Addr] at *; omega⟩
+
+/-- **What the write-back rewrites unchanged keeps its words**: a record of the list that the
+written heap leaves as the memory holds it has the same five words afterwards. -/
+theorem writeBack_keeps {L : List Addr} {m : σ} {h : Heap} (hp : L.Pairwise RecordsApart)
+    (he : ∀ a ∈ L, Encodable (h a)) {a : Addr} (ha : a ∈ L) (hs : h a = nodes m a) (s : Side) :
+    rd (writeBack m L h) (childAddr a s) = rd m (childAddr a s) ∧
+      rd (writeBack m L h) (neighbourAddr a s) = rd m (neighbourAddr a s) ∧
+      rd (writeBack m L h) (parentAddr a) = rd m (parentAddr a) :=
+  rd_of_readRec_eq ((nodes_writeBack L m h hp he a ha).trans hs) s
 
 /-! ## Each hypothesis is needed -/
 

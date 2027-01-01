@@ -35,7 +35,7 @@ records it may have written are written back (`writeBack`).
   words it rewrites unchanged keep their values: §2's two obligations, stated here
   (`InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack`). They are proven in
   `Mem/FreeTree.lean` (`insertWritesWithin`, `eraseWritesWithin`) and `Mem/WriteBack.lean`
-  (`writeBack_readsBack`).
+  (`writeBack_readsBack`, `writeBack_keeps`).
 - The heap layer's own departures (its loops' fuel) carry over.
 -/
 

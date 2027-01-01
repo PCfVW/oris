@@ -18,10 +18,11 @@ nodes are the payloads of free blocks, in the same memory as the headers that ho
   (`insertWritesWithin`, `eraseWritesWithin`).
 - `treeInsert_spec`: `insert_counted` keeps the free tree, and writes nowhere else.
 - `treeErase_spec`: `erase_counted` keeps the free tree, and writes nowhere else.
-- **Each hypothesis about the starting state is needed**: `treeInsert_spec_needs_apart`,
+- **The two specs need each hypothesis about the starting state**: `treeInsert_spec_needs_apart`,
   `_needs_fresh`, `_needs_page`, `_needs_aligned`, `_needs_fits`, `_needs_freeTree`;
-  `treeErase_spec_needs_member`, `_needs_freeTree`; `FreeTree.frame_needs_sizes`. Not shown for
-  the records of `FreeTree.frame`, which hold the tree itself.
+  `treeErase_spec_needs_member`, `_needs_freeTree`. `FreeTree.frame` needs the sizes
+  (`FreeTree.frame_needs_sizes`); that it needs the records, which hold the tree itself, is not
+  shown, nor is the need for the hypotheses of `insertWritesWithin` and `eraseWritesWithin`.
 -/
 
 namespace Oris.Mem
@@ -47,7 +48,8 @@ structure NodeAt (a : Addr) : Prop where
 
 /-- **The free tree in memory**: the memory `m` holds, at `treeHead`, the multi-tree with attached
 nodes `t` and equal-size groups `g`, whose nodes are exactly `L`, keyed by the sizes of their
-blocks. Before the first touch (`treeHeadPtr`) the sentinel is all zero and the tree empty. -/
+blocks. Before the first touch (`treeHeadPtr`), which a null right child word marks, the tree is
+empty. -/
 structure FreeTree {σ : Type} [WordMem σ] (m : σ) (t : RBNode Addr) (g : Addr → List Addr)
     (L : List Addr) : Prop where
   /-- The sentinel is fresh and the tree empty, or memory holds the multi-tree. -/
@@ -191,16 +193,14 @@ theorem freeTree_writeBack {m : σ} {H : Heap} {t : RBNode Addr} {g : Addr → L
     unfold NodesApart at hxa; dsimp only [Addr] at *; omega
 
 /-- **§2's obligation 1, for `insert_counted`**: on the free tree, after the first touch, inserting
-a node that is not indexed changes no record but the sentinel's, the node's and the indexed nodes'.
--/
+a real address that is neither the sentinel nor indexed changes no record but the sentinel's, the
+node's and the indexed nodes'. -/
 theorem insertWritesWithin {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : List Addr}
-    {node : Addr} {fuel : Nat} (hF : FreeTree m t g L) (hn : NodeAt node) (hnL : node ∉ L)
-    (hf : L.length + 1 ≤ fuel) : InsertWritesWithin fuel (treeHeadPtr m) L node := by
+    {node : Addr} {fuel : Nat} (hF : FreeTree m t g L) (hnh : node ≠ treeHead)
+    (hn0 : node ≠ null) (hnL : node ∉ L) (hf : L.length + 1 ≤ fuel) :
+    InsertWritesWithin fuel (treeHeadPtr m) L node := by
   intro H kind rot hH a ha
   have hM := hF.touch.1
-  have hpage := hn.page
-  have hnh : node ≠ treeHead := by unfold treeHead; dsimp only [Addr] at *; omega
-  have hn0 : node ≠ null := by unfold null; dsimp only [Addr] at *; omega
   have hd := hF.depth_le
   obtain ⟨H', _, _, _, _, hH', -, -, -, -, hoff, -⟩ :=
     hM.insert (fuel := fuel) hnh hn0 (fun h => hnL ((hF.stored node).1 h)) (by omega)
@@ -278,9 +278,11 @@ theorem treeErase_spec {m : σ} {t : RBNode Addr} {g : Addr → List Addr} {L : 
 
 /-! ## Each hypothesis is needed
 
-The starting memories are runs of the model from a memory holding sizes alone, so that
-`treeInsert_spec` and `treeErase_spec` prove they hold the free tree. What fails afterwards is
-`Holds`, shown by the kernel refuting a decidable consequence of it (`looksLike`). -/
+The starting memories that hold a free tree are runs of the model from a memory holding sizes
+alone, so that `treeInsert_spec` and `treeErase_spec` prove they hold it. The two that hold none
+(`cexStaleKey`, `cexThreeStale`) are such runs with one size overwritten. What fails after an
+insert or an erase is `Holds`, shown by the kernel refuting a decidable consequence of it
+(`looksLike`). -/
 
 /-- A subtree's nodes in order, read from a heap at a slot, checking each node's `parent` and side;
 `none` when one is wrong or the fuel runs out. Used by the `_needs_` theorems below. -/
@@ -465,7 +467,8 @@ theorem treeInsert_spec_needs_fresh :
   exact not_holds h (hi ▸ h')
 
 /-- **`treeInsert_spec` needs the node past the first page**: at `16`, the node's right child word
-is the sentinel's left, its root, which the write-back then overwrites, and the node is lost. -/
+is the sentinel's left, its root, which the write-back then overwrites, and the node is lost. The
+run shows that some bound is needed; the first page's end is where arenas may start (`Layout`). -/
 theorem treeInsert_spec_needs_page :
     (∃ t g, FreeTree (WordMem.empty : Mem) t g []) ∧
       (¬ 65536 ≤ (16 : Addr)) ∧ (16 : Addr) % 8 = 0 ∧ (16 : Addr) + 40 ≤ 2 ^ 63 ∧
