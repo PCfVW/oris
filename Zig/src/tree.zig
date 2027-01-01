@@ -595,9 +595,11 @@ pub fn Tree(comptime config: Config) type {
             return mem_out;
         }
 
-        /// Grows or shrinks `ptr` in place when a physical neighbour can absorb the
-        /// difference, otherwise falls back to allocate/copy/free. Ports
-        /// `allocator::tree_realloc`.
+        /// Resizes `ptr` to hold `size` bytes. Shrinking, or growing into a free next
+        /// block, leaves it where it is; growing into a free previous block (and the next
+        /// one too, if free) moves the data down and returns a new pointer; otherwise
+        /// allocates, copies and frees. `null` leaves `ptr` live and unchanged: `size` is
+        /// too large, or the OS refused memory. Ports `allocator::tree_realloc`.
         ///
         /// `ptr` must be a still-live tree-path allocation this instance produced.
         pub fn realloc(self: *Self, ptr: [*]u8, size: usize) ?[*]u8 {
@@ -674,8 +676,9 @@ pub fn Tree(comptime config: Config) type {
             return new_ptr;
         }
 
-        /// Grows or shrinks `ptr` in place, aligned to `alignment`, otherwise falls
-        /// back to allocate/copy/free. Ports `allocator::tree_realloc_aligned`.
+        /// As `realloc`, for a result aligned to `alignment`:
+        /// growing into a free previous block skips to the first aligned payload in it,
+        /// and the fallback is `allocAligned`. Ports `allocator::tree_realloc_aligned`.
         ///
         /// `ptr` must be a still-live tree-path allocation this instance produced,
         /// itself already aligned to `alignment`.
@@ -780,9 +783,9 @@ pub fn Tree(comptime config: Config) type {
             return new_ptr;
         }
 
-        /// Grows `ptr` in place if a following free block can absorb the difference,
-        /// without moving it; returns the resulting size either way (the block's own
-        /// size if it couldn't grow enough). Ports `allocator::tree_resize`.
+        /// Shrinks `ptr` in place, or grows it if a following free block can absorb the
+        /// difference; never moves it. Returns the block's resulting size either way (less
+        /// than `size` if it couldn't grow enough). Ports `allocator::tree_resize`.
         ///
         /// `ptr` must be a still-live tree-path allocation this instance produced.
         pub fn resize(self: *Self, ptr: [*]u8, size: usize) usize {
