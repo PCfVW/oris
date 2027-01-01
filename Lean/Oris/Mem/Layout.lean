@@ -18,6 +18,9 @@ invariant.
   outside every arena (`Layout.sentinels_outside`).
 - **Editing one arena** (`Layout.edit`): a change to the words of one arena that leaves it tiled
   by a new list keeps the layout, with that list in the old one's place.
+- **Theorem 2 over every arena**, on the model's functions: `split_layout`, `shift_layout` and
+  `merge_layout`, each run edits one arena's list, logs its event and writes nothing outside
+  that arena; `setUsed_layout` and `setUnused_layout` on the memory.
 -/
 
 namespace Oris.Mem
@@ -167,5 +170,88 @@ theorem Counted.edit {s s' : State σ} {L R : List Arena} {base len : Addr} {xs 
     Counted s' (L ++ ⟨base, len, ys⟩ :: R) := by
   unfold Counted at *
   rw [hs, h]; simp [Arena.span]
+
+/-! ## `split`, `shift`, `merge` and the flag writes
+
+Each run succeeds, edits one arena's list and keeps the others. The final state is written as
+an update of the first: `mr`, `indexed` and `allocated` are unchanged (so `Counted` holds,
+`Counted.edit`), and the log is one event longer. -/
+
+section Lifted
+
+variable [LawfulWordMem σ]
+
+/-- **`split` keeps the layout**: the block `b` keeps `n` bytes and its flag, and a new block,
+unused, takes the rest, right after it. Under `splitBlock_tiled`'s conditions, which are
+`split_block`'s contract. -/
+theorem split_layout {s : State σ} {L R : List Arena} {base len b : Addr} {l r : List Addr}
+    {n : Usize} (h : Layout s.m (L ++ ⟨base, len, l ++ b :: r⟩ :: R))
+    (h16 : n.toNat % 16 = 0) (h48 : 48 ≤ n.toNat) (hsz : n.toNat + 56 ≤ (size s.m b).toNat) :
+    ∃ m', split b n s = some ((), { s with m := m', log := s.log ++ [.split b n] }) ∧
+      Layout m' (L ++ ⟨base, len, l ++ b :: (b + 16 + n.toNat) :: r⟩ :: R) ∧
+      ((size m' b).toNat = n.toNat ∧ used m' b = used s.m b ∧
+        (size m' (b + 16 + n.toNat)).toNat = (size s.m b).toNat - n.toNat - 16 ∧
+        used m' (b + 16 + n.toNat) = false) ∧
+      ∀ w, w < base ∨ base + len ≤ w → rd m' w = rd s.m w := by
+  have ht : Tiled s.m base len (l ++ b :: r) := h.tiled ⟨base, len, _⟩ (by simp)
+  have hout := fun w => splitBlock_outside ht h16 hsz (a := w)
+  exact ⟨_, split_run s b n, h.edit (splitBlock_tiled ht h16 h48 hsz) hout,
+    splitBlock_reads ht h16 h48 hsz, hout⟩
+
+/-- **`shift` keeps the layout**: the header of `b` moves up by `offs`, to the address it
+returns, and the block before, a real block or the front fence, grows by `offs` and keeps its
+flag. Under `shiftBlock_tiled`'s conditions. -/
+theorem shift_layout {s : State σ} {L R : List Arena} {base len b : Addr} {l r : List Addr}
+    {offs : Usize} (h : Layout s.m (L ++ ⟨base, len, l ++ b :: r⟩ :: R))
+    (h16 : offs.toNat % 16 = 0) (ho : offs.toNat + 48 ≤ (size s.m b).toNat) :
+    ∃ m', shift b offs s =
+        some (b + offs.toNat, { s with m := m', log := s.log ++ [.shift b offs] }) ∧
+      Layout m' (L ++ ⟨base, len, l ++ (b + offs.toNat) :: r⟩ :: R) ∧
+      ((size m' (prev s.m b)).toNat = (size s.m (prev s.m b)).toNat + offs.toNat ∧
+        used m' (prev s.m b) = used s.m (prev s.m b) ∧
+        (size m' (b + offs.toNat)).toNat = (size s.m b).toNat - offs.toNat ∧
+        used m' (b + offs.toNat) = false) ∧
+      ∀ w, w < base ∨ base + len ≤ w → rd m' w = rd s.m w := by
+  have ht : Tiled s.m base len (l ++ b :: r) := h.tiled ⟨base, len, _⟩ (by simp)
+  have hout := fun w => shiftBlock_outside ht h16 ho (a := w)
+  exact ⟨_, shift_run s b offs, h.edit (shiftBlock_tiled ht h16 ho) hout,
+    shiftBlock_reads ht h16 ho, hout⟩
+
+/-- **`merge` keeps the layout**: the block `t` leaves its arena's list, and the block before, a
+real block or the front fence, grows by `t`'s header and bytes and keeps its flag. For any real
+block. -/
+theorem merge_layout {s : State σ} {L R : List Arena} {base len t : Addr} {l r : List Addr}
+    (h : Layout s.m (L ++ ⟨base, len, l ++ t :: r⟩ :: R)) :
+    ∃ m', merge t s = some ((), { s with m := m', log := s.log ++ [.merge t] }) ∧
+      Layout m' (L ++ ⟨base, len, l ++ r⟩ :: R) ∧
+      ((size m' (prev s.m t)).toNat =
+          (size s.m (prev s.m t)).toNat + 16 + (size s.m t).toNat ∧
+        used m' (prev s.m t) = used s.m (prev s.m t)) ∧
+      ∀ w, w < base ∨ base + len ≤ w → rd m' w = rd s.m w := by
+  have ht : Tiled s.m base len (l ++ t :: r) := h.tiled ⟨base, len, _⟩ (by simp)
+  have hout := fun w => unlink_outside ht (t := t) (by simp) (a := w)
+  refine ⟨_, merge_run s t, h.edit (unlink_tiled ht) hout, ?_, hout⟩
+  obtain ⟨A, p, hA⟩ := exists_concat_of_ne_nil (List.cons_ne_nil base l)
+  obtain ⟨q, B, hB⟩ := exists_head_cons r (endFence base len)
+  have hch := ht.chain
+  rw [chain_around (t := t) hA hB] at hch
+  obtain ⟨-, ptp, -⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A p _).1 hch).2
+  rw [ptp]; exact unlink_pred ht hA
+
+/-- **`set_used` keeps the layout**, for a real block of one of its arenas. -/
+theorem setUsed_layout {m : σ} {as : List Arena} (h : Layout m as) {a : Arena} (ha : a ∈ as)
+    {x : Addr} (hx : x ∈ a.blocks) : Layout (setUsed m x) as := by
+  obtain ⟨L, R, rfl⟩ := List.append_of_mem ha
+  have ht := h.tiled a ha
+  exact h.edit (setUsed_tiled ht hx) fun _ => setUsed_outside ht hx
+
+/-- **`set_unused` keeps the layout**, for a real block of one of its arenas. -/
+theorem setUnused_layout {m : σ} {as : List Arena} (h : Layout m as) {a : Arena} (ha : a ∈ as)
+    {x : Addr} (hx : x ∈ a.blocks) : Layout (setUnused m x) as := by
+  obtain ⟨L, R, rfl⟩ := List.append_of_mem ha
+  have ht := h.tiled a ha
+  exact h.edit (setUnused_tiled ht hx) fun _ => setUnused_outside ht hx
+
+end Lifted
 
 end Oris.Mem
