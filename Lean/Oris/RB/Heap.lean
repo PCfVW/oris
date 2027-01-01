@@ -10,6 +10,7 @@ import Oris.RB.Heap.Counted
 import Oris.RB.Heap.Footprint
 import Oris.RB.Heap.Chains
 import Oris.RB.Heap.Spec
+import Oris.RB.Heap.Multi
 
 /-!
 # `rbtree.rs`'s pointer code, on a model heap
@@ -103,9 +104,12 @@ Every declaration lives in the namespace `Oris.RB.Heap`, whichever file defines 
   the Rust's reading.
 - `Heap/Counted.lean`: the descents, `insert_counted`, and `erase_counted`'s `Node` branch perform
   their zipper operations.
-- `Heap/Footprint.lean`: what the tree's pointer code leaves alone (`Footprint`, `LinksClosed`).
+- `Heap/Footprint.lean`: what the tree's pointer code leaves alone (`Footprint`, `LinksClosed`)
+  and what it stores (`Writes`).
 - `Heap/Chains.lean`: the equal-key chains, every branch of the counted operations.
 - `Heap/Spec.lean`: the transfer theorems.
+- `Heap/Multi.lean`: the multi-tree as one relation (`MultiTree`), kept by every branch of the
+  counted operations, and what those operations write (added for the memory layer, step 4a).
 
 The type `Heap` lives at `Oris.RB.Heap.Heap`, so `Heap.modify` is `Oris.RB.Heap.Heap.modify`.
 -/

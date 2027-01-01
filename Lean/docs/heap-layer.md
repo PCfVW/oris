@@ -327,8 +327,10 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
 
      Preserving the groups through the `Node` branches needed the fix-ups' footprints, which
      steps 3b to 4a did not state: `Footprint head L h H` says that no `prev` or `next` changes and
-     no record outside the sentinel and `L` (`Heap/Footprint.lean`), and `LinksClosed head L h`,
-     that the child links of `L` and the sentinel, and the parents of `L`, stay among them, which
+     no record outside the sentinel and `L` (`Heap/Footprint.lean`; since the memory layer's step
+     4a, also that each link changed becomes the sentinel's address or one of `L`), and
+     `LinksClosed head L h`, that the child links of `L` and the sentinel, and the parents of `L`,
+     stay among them, which
      makes every write of a rotation at an address of `L` land in `L`. The fix-up and counted
      theorems gained a `_frame` core that adds the footprint, the original statements following
      from it unchanged (`insertFixupLoop_refines_frame`, `insertFixup_refines_frame`,

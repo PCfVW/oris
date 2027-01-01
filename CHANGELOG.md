@@ -12,6 +12,20 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the free tree in memory** (step 4a of `Lean/docs/memory-layer.md`;
+  `Lean/Oris/Mem/FreeTree.lean`). `FreeTree m t g L` states that memory holds the red-black tree of
+  free blocks `L`, with its equal-size chains, keyed by the sizes in the blocks' headers.
+  `treeInsert_spec` and `treeErase_spec`: `insert_counted` and `erase_counted` keep it, with at
+  most two and three rotations, and change no word outside the records of the sentinel and the
+  nodes. `FreeTree.frame`: it depends on those records and the sizes only. The model's write-back
+  is now proven faithful (`writeBack_readsBack` in `Lean/Oris/Mem/WriteBack.lean`,
+  `insertWritesWithin`, `eraseWritesWithin`). At the heap layer, `Lean/Oris/RB/Heap/Multi.lean`
+  gathers the multi-tree in one relation, kept by every branch (`MultiTree.insert`,
+  `MultiTree.erase`), with what the operations write. The `_needs_` theorems
+  `treeInsert_spec_needs_apart`, `_needs_fresh`, `_needs_page`, `_needs_aligned`, `_needs_fits`,
+  `_needs_freeTree`, `treeErase_spec_needs_member`, `_needs_freeTree`,
+  `FreeTree.frame_needs_sizes`, `writeBack_readsBack_needs_apart` and `_needs_encodable` show
+  conditions needed.
 - **Lean: the layout over every arena** (step 3b-ii of `Lean/docs/memory-layer.md`;
   `Lean/Oris/Mem/Layout.lean`), which completes theorem 2. `addBlock_spec`: `add_block` lays out
   an arena over any prior contents, with one unused block. `Layout` states that every arena is

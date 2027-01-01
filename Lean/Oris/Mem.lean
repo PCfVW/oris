@@ -5,6 +5,8 @@ import Oris.Mem.Ring
 import Oris.Mem.Tiled
 import Oris.Mem.Layout
 import Oris.Mem.View
+import Oris.Mem.WriteBack
+import Oris.Mem.FreeTree
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem
@@ -19,7 +21,8 @@ calls, over one memory of 64-bit words that holds block headers, list links, tre
 payloads alike (§2, decision 2), with `orisnik.rs`'s routing in front of it. The replay of the
 trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines. Proven so far: the
 two memories' laws, the runs below, theorem 3, the list ring (step 3a, §11), and theorem 2, the
-block primitives and the layout over every arena (step 3b, §12 and §13); steps 4 to 7 prove the
+block primitives and the layout over every arena (step 3b, §12 and §13), and the free tree kept by
+its insert and erase (step 4a, §14); steps 4b to 7 prove the
 rest of the invariant and theorems.
 
 - `Mem/Block.lean`: the memory, generic over its representation (`WordMem`, its laws
@@ -27,8 +30,12 @@ rest of the invariant and theorems.
   list, one write per Rust write.
 - `Mem/View.lean`: the tree as a view of memory (`nodes`), the heap layer's counted operations
   and searches run on it, the write-back over a ghost list of indexed nodes, and §2's two
-  obligations, stated for step 4 (`InsertWritesWithin`, `EraseWritesWithin`,
+  obligations, stated (`InsertWritesWithin`, `EraseWritesWithin`,
   `WriteBackReadsBack`).
+- `Mem/WriteBack.lean`: obligation 2, the write-back reads back (`writeBack_readsBack`).
+- `Mem/FreeTree.lean`: the free tree in memory (`FreeTree`), its frame, obligation 1
+  (`insertWritesWithin`, `eraseWritesWithin`), and `insert_counted` and `erase_counted` keeping it
+  (`treeInsert_spec`, `treeErase_spec`), with their `_needs_` theorems.
 - `Mem/Tree.lean`: the events, the state, and every `tree.rs` function of §1, one write per Rust
   write and one event per `chronicle!`.
 - `Mem/Smoke.lean`: runs against records of the trace corpus, checked by the kernel
@@ -50,5 +57,5 @@ rest of the invariant and theorems.
   `setUnused_layout`), and `grow`, which adds an arena (`grow_spec`), with their `_needs_`
   theorems.
 
-What remains: steps 4 to 7 prove the rest of the invariant (§3) and theorems 4 to 9 (§4).
+What remains: steps 4b to 7 prove the rest of the invariant (§3) and theorems 4 to 9 (§4).
 -/

@@ -15,12 +15,15 @@ import Oris.RB.Heap.Counted
 import Oris.RB.Heap.Footprint
 import Oris.RB.Heap.Chains
 import Oris.RB.Heap.Spec
+import Oris.RB.Heap.Multi
 import Oris.Mem.Block
 import Oris.Mem.Rd
 import Oris.Mem.Ring
 import Oris.Mem.Tiled
 import Oris.Mem.Layout
 import Oris.Mem.View
+import Oris.Mem.WriteBack
+import Oris.Mem.FreeTree
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem
