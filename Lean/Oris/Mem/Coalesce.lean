@@ -609,7 +609,7 @@ instance (s : State Mem) (as : List Arena) (xs hand : List Addr) :
     Decidable (Checks s as xs hand) := by unfold Checks; infer_instance
 
 /-- The real blocks, as one list. -/
-private theorem real_iff {as : List Arena} {b : Addr} :
+theorem real_iff {as : List Arena} {b : Addr} :
     Real as b ↔ b ∈ as.flatMap Arena.blocks := by
   unfold Real; rw [List.mem_flatMap]
 
@@ -624,8 +624,8 @@ theorem Checks.inv {s : State Mem} {as : List Arena} {xs hand : List Addr}
     h8, by simp [h3], h9, fun b hb => h10 b (real_iff.1 hb)⟩
 
 /-- The tree after one `grow` from empty, of one page at 65536, whose block at 65552 is then cut
-into blocks of sizes `ns` and a rest; the blocks of `us` are set used, the others are free and in
-no store. For the memories below and `Mem/Search.lean`'s. -/
+into blocks of sizes `ns` and a rest; the blocks of `us` are set used, the others are free and in no
+store. For the memories below and those of `Mem/Search.lean` and `Mem/Edit.lean`. -/
 noncomputable def cexCut (ns : List Usize) (us : List Addr) : State Mem :=
   match grow 0 (some 65536) 256 (State.empty : State Mem) with
   | some (_, s) =>
@@ -636,8 +636,8 @@ noncomputable def cexCut (ns : List Usize) (us : List Addr) : State Mem :=
     { s with m := us.foldl setUsed p.1 }
   | none => State.empty
 
-/-- `s` with the block `b` pushed onto the list. For the memories below. -/
-private noncomputable def cexPush (s : State Mem) (b : Addr) : State Mem :=
+/-- `s` with the block `b` pushed onto the list. For the memories below and `Mem/Edit.lean`'s. -/
+noncomputable def cexPush (s : State Mem) (b : Addr) : State Mem :=
   { s with m := pushBack s.m (mem b) }
 
 /-- `attach_spec_needs_hand`'s state: 65552 (size 64) free and cached, 65632 used. -/
