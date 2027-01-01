@@ -1,9 +1,9 @@
 # Design note — the memory layer (`tree.rs`'s invariants)
 
-*Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
-decisions. Steps 1, 2a, 2b and 3 done (2a 2026-12-22, 2b 2026-12-29, 3a and 3b-i 2026-12-31,
-3b-ii 2027-01-01; §9 to §13, as built), step 4 (4a and 4b, 2027-01-01; §14 and §15), step 5
-(2027-01-01; §16) and step 6 (6a and 6b, 2027-01-01; §17 and §18).*
+*Status: complete, 2027-01-01 (agreed 2026-12-22, proposed 2026-12-21). §6's questions are settled;
+§7 records the decisions. Steps 1, 2a, 2b and 3 done (2a 2026-12-22, 2b 2026-12-29, 3a and 3b-i
+2026-12-31, 3b-ii 2027-01-01; §9 to §13, as built), step 4 (4a and 4b, 2027-01-01; §14 and §15),
+step 5 (2027-01-01; §16), step 6 (6a and 6b, 2027-01-01; §17 and §18) and step 7 (2027-01-01; §19).*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -15,8 +15,7 @@ yet proven. This layer proves `tree.rs` itself, the large-allocation path. It co
 are laid out in an arena, how they are split, shifted and coalesced, the three stores of free
 blocks, the best-fit searches, and the public operations built from them. Its headline theorem
 is an induction: from an empty `Tree`, every sequence of calls that meets the operations'
-contracts keeps the whole state valid (`run_good`, step 6, so far for every operation but `purge`,
-and for the program's writes). Alongside it
+contracts keeps the whole state valid (`run_good`, steps 6 and 7). Alongside it
 come the guarantees a program built on Oris needs: `tree.rs` never writes into a live allocation,
 and a program that writes only inside its allocations never disturbs it (§4, theorem 8).
 
@@ -352,11 +351,11 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
      to the unaligned path, but the tree serves them too);
    - every write of the program inside a live payload.
 
-   As built for every operation but `purge` and for the program's writes (`Mem/Run.lean`, §17 and
-   §18): `run_good`, with `Good.apart` (live payloads do not overlap) and, beyond this list,
-   `Good.no_leak`. The induction asks only that the alignment is not 0; the returned payload's
-   alignment takes the power of two (`allocAligned_spec`, `reallocAligned_spec`). It also asks that
-   the program write at addresses of words, multiples of 8, as the model's writes are of words.
+   As built (`Mem/Run.lean`, §17 to §19, `purge` included): `run_good`, with `Good.apart` (live
+   payloads do not overlap) and, beyond this list, `Good.no_leak`. The induction asks only that the
+   alignment is not 0; the returned payload's alignment takes the power of two (`allocAligned_spec`,
+   `reallocAligned_spec`). It also asks that the program write at addresses of words, multiples of
+   8, as the model's writes are of words.
 
    **The routing lemma** (decision 1). `Orisnik::realloc_aligned` calls `Tree::realloc_aligned`
    only with a pointer already aligned to the alignment, whatever pointer it was given: before
@@ -396,6 +395,10 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
      The fence takes nothing from any other path: it is `used`, so nothing merges into it, and
      no split targets it. The corpus agrees: its 14 shifts at the front are all 32 bytes.
 
+   As built (`Mem/Purge.lean`, §19): `purge_spec`, which says what was unmapped, each arena once,
+   and what was kept, not how the walk goes. The bound holds for any alignment but 0, a power of two
+   or not (`alignedShift_front`), and every run keeps it (`GoodAt.fronts`).
+
 ## 5. Plan and checkpoints
 
 As in the heap layer, the model is written and cross-checked before anything is proven about it.
@@ -415,7 +418,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 5 ✅ | Theorem 6, with the tree searches' pointer proofs (§16) (2027-01-01, PR #52) | `extract_aligned`'s comments in `tree.rs` and `tree.zig` corrected |
 | 6a ✅ | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems; no leak (§17) (2027-01-01, PR #53) | `README.md`'s "no theorem states that induction" removed |
 | 6b ✅ | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1), with the router's copy from tree to tree (§18) (2027-01-01, PR #54) | The doc comments of the three in `tree.rs` and `tree.zig` corrected |
-| 7 | Theorem 9 | — |
+| 7 ✅ | Theorem 9, for any content of unmapped memory; `purge` in the runs (§19) (2027-01-01) | `min_purgeable`'s comments in `tree.rs` and `tree.zig` corrected |
 
 ## 6. Questions to settle
 
@@ -1707,9 +1710,9 @@ to their docs.
 - Ready: `Evolves` with nothing excepted and nothing added, `mapped`, which handles `unmap`, and
   `step_good`, if `purge` indexes at most three more nodes.
 
-## 19. Step 7: plan
+## 19. Step 7: plan and as built
 
-*Planned 2027-01-01.*
+*Planned and built 2027-01-01.*
 
 **Goal.** Theorem 9: `purge` unmaps exactly the arenas that are one free block, misses none, and
 keeps the invariant and the program's data. `purge` then joins the runs, which completes the memory
@@ -1767,3 +1770,43 @@ two ports that a comment can affect.
 
 **Not in this change.** `release_idle_on_drop` (decision 3); `Buckets::purge` and the bucket path;
 any change to the ports' code.
+
+**As built** (2027-01-01).
+- **The risks, measured first.** (a) The walk after an erase is the old one less the erased node, in
+  all three branches (`MultiTree.erase`, `treeErase_spec`, `detach_spec`). (b) The clause on the
+  first block replaced the old one in every proof about `Evolves` with no new argument but
+  `alignBlock_spec`'s. (c) The successor read before the erase is the next node of what is left.
+- **`Arith.lean`**: `alignmentOffs_modPow`, the gap modulo any power of two, of which
+  `alignmentOffs_mod16` is now a case; `alignedShift_front`, a first block moves once, by 32 bytes.
+- **`Mem/Edit.lean`**: `Near` and `Arena.Fronted`, and `Evolves.fronts` in place of
+  `Evolves.blocks`. `shift_inv` takes the one condition it needs for that.
+- **`Mem/Purge.lean`**: `wholeArena_eq`, `Inv.unmap`, `purgeLoopWith_spec` (the walk, by induction
+  on the nodes left to visit) and `purge_spec`, whose conclusion is a structure, `Purged`. Its fuel
+  is two more than the number of indexed nodes: the flush may index one.
+- **Unmapped memory.** `purgeWith scrub` is `purge` with each arena's words changed by `scrub` when
+  it is unmapped; the proof is for every `scrub`, and `purgeWith_id` says that `purge` is the one
+  that changes nothing. In the runs, `Op.outside` writes any word past the sentinels and outside
+  what is mapped (`Inv.elsewhere`). What is shown is that the guarantees hold whatever those words
+  are, and that `purge` writes in no arena it has unmapped. That it reads none is not stated.
+- **Beyond the plan**: `Unmapped`, the calls to the OS, each region once; `attach` and `detach`
+  write nothing outside the arenas and the sentinels (`KeepsOutside`); and `Good.purge`, after
+  `purge` each region still mapped holds a live allocation, from which `Good.purge_all` follows.
+  `GoodAt.idle_or_live` carries it, and `Good.no_leak` too.
+- **The `_needs_` theorems**: `shift_inv_needs_near`; `purge_spec_needs_inv`,
+  `purge_spec_needs_fronts`, `purgeWith_spec_needs_scrubs`; `run_good_needs_unmapped`,
+  `run_good_needs_past_sentinels`. The fuel has none, as before.
+- **The comments** on `min_purgeable` in `tree.rs` and `tree.zig` say that the smallest whole-arena
+  block has 65,456 bytes, and which margin covers the 32 bytes of a shift.
+- **Departures**: none added. The one on `os::unmap` is discharged.
+
+**Review** (a fresh reviewer, given `tree.rs`, `rbtree.rs`, the model, this note and
+`CONVENTIONS.md`, and asked for a wrong `purge` that meets the theorems): no unsound proof, and no
+difference between the model and the Rust. It found two such `purge`s, and compiled both: one that
+unmaps a region twice, since the theorem read the log through `mapped` only, and one that writes in
+an arena after unmapping it. `Purged` now rules both out. `Op.outside` lacked the multiple of 8 that
+the program's writes have: 4 bytes before a region, a write reaches into it on the machine, and not
+in the model. The stale lines it listed are updated, and its other remarks, on wording and on
+proofs, applied.
+
+**The layer is complete.** What stays outside it is in §8, with `Drop` (`release_idle_on_drop`,
+decision 3).

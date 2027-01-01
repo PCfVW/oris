@@ -12,6 +12,7 @@ import Oris.Mem.Coalesce
 import Oris.Mem.Edit
 import Oris.Mem.Search
 import Oris.Mem.Ops
+import Oris.Mem.Purge
 import Oris.Mem.Realloc
 import Oris.Mem.Run
 import Oris.Mem.Tree
@@ -27,14 +28,13 @@ The model of `Lean/docs/memory-layer.md`, written at step 2a (§5, §9) and cros
 2b (§10): an executable transcription of `tree.rs` and the `block.rs` and `list.rs` code it
 calls, over one memory of 64-bit words that holds block headers, list links, tree nodes and
 payloads alike (§2, decision 2), with `orisnik.rs`'s routing in front of it. The replay of the
-trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines. Proven so far: the
+trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines. Proven: the
 two memories' laws, the runs below, theorem 3, the list ring (step 3a, §11), and theorem 2, the
 block primitives and the layout over every arena (step 3b, §12 and §13), the free tree kept by its
 insert and erase (step 4a, §14), the whole invariant, kept by `attach`, `detach` and
 `coalesce_block` (theorems 4 and 5, step 4b, §15), the best-fit searches (theorem 6, step 5, §16),
-and, for every operation but `purge` and for the program's writes, what each returns and the
-induction over every run (theorems 7 and 8, step 6, §17 and §18), with `orisnik.rs`'s routing of
-`realloc_aligned`; step 7 proves the rest.
+what every other operation returns and the induction over every run (theorems 7 and 8, step 6, §17
+and §18), with `orisnik.rs`'s routing of `realloc_aligned`, and `purge` (theorem 9, step 7, §19).
 
 - `Mem/Block.lean`: the memory, generic over its representation (`WordMem`, its laws
   `LawfulWordMem`, the function memory `Mem`); `block.rs`'s header accessors and `list.rs`'s
@@ -63,9 +63,12 @@ induction over every run (theorems 7 and 8, step 6, §17 and §18), with `orisni
   `allocAligned_spec`, `free_spec`), and live payloads (`Payload`).
 - `Mem/Realloc.lean`: theorem 7 for `realloc`, `realloc_aligned` and `resize` (`realloc_spec`,
   `reallocAligned_spec`, `resize_spec`): the data survives.
-- `Mem/Run.lean`: theorem 8 for every operation but `purge` and for the program's writes: from an
-  empty tree, every run that meets the contracts keeps the invariant and the program's data
-  (`run_good`), and nothing leaks (`Good.no_leak`).
+- `Mem/Purge.lean`: theorem 9, `purge` unmaps the arenas that are one free block and no other
+  (`purge_spec`), whatever becomes of their words (`purgeWith_spec`).
+- `Mem/Run.lean`: theorem 8, for every operation and for the program's writes: from an empty tree,
+  every run that meets the contracts keeps the invariant and the program's data (`run_good`),
+  nothing leaks (`Good.no_leak`), and after `purge` each region still mapped holds a live allocation
+  (`Good.purge`).
 - `Mem/Tree.lean`: the events, the state, and every `tree.rs` function of §1, one write per Rust
   write and one event per `chronicle!`.
 - `Mem/Smoke.lean`: runs against records of the trace corpus, checked by the kernel
@@ -89,6 +92,4 @@ induction over every run (theorems 7 and 8, step 6, §17 and §18), with `orisni
   theorem 2 lifted to it (`split_layout`, `shift_layout`, `merge_layout`, `setUsed_layout`,
   `setUnused_layout`), and `grow`, which adds an arena (`grow_spec`), with their `_needs_`
   theorems.
-
-What remains: theorem 9, `purge` (step 7).
 -/

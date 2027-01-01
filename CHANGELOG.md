@@ -12,13 +12,22 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: `purge` returns every idle arena, and the memory layer is complete** (step 7 of
+  `Lean/docs/memory-layer.md`; `Lean/Oris/Mem/Purge.lean`, `Lean/Oris/Mem/Run.lean`), theorem 9.
+  `purge_spec`: `purge` unmaps arenas that are one free block, each once, and no other, and keeps the
+  invariant and every allocation with its data. In every run it skips no idle arena: an arena's first
+  block moves once at most, by 32 bytes, for any alignment (`alignedShift_front`), which the margin of
+  `min_purgeable` covers. `run_good` now covers every operation of `tree.rs`. `Good.purge`: after
+  `purge`, each region still mapped holds a live allocation. `Good.purge_all`: once everything is
+  freed, it leaves nothing mapped. What is proven holds whatever unmapped memory contains, inside
+  `purge` (`purgeWith_spec`) and between two operations (`Op.outside`).
 - **Lean: `realloc`, `realloc_aligned` and `resize` keep the data** (step 6b of
   `Lean/docs/memory-layer.md`; `Lean/Oris/Mem/Realloc.lean`, `Lean/Oris/Mem/Run.lean`,
   `Lean/Oris/Mem/Router.lean`), theorems 7 and 8 for these operations, on the large-allocation
   path. `realloc_spec`, `reallocAligned_spec`: the payload returned holds the old data, as far as
   the old block and the request go, whether the block grew where it was, moved down into the
   previous one, or moved to a new one; `None` leaves the old allocation as it was. `resize_spec`:
-  `resize` never moves the payload. `run_good` now covers every operation but `purge`.
+  `resize` never moves the payload. `run_good` covers these operations too.
   `reallocAligned_only`: `Orisnik::realloc_aligned` calls `Tree::realloc_aligned` only with a
   pointer that the alignment divides. `Orisnik.reallocAligned_spec`: for any live pointer of the
   tree, what it gets from the tree is aligned and holds the old bytes. The model of the router now
