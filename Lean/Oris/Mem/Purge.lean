@@ -11,17 +11,25 @@ the two laws: `purge` gives back to the OS exactly the arenas that are one free 
   if the block is the arena's only one, and with `None` otherwise.
 - **An arena leaves** (`Inv.unmap`): once its one block is in hand, the invariant holds on the other
   arenas, whatever the words of that one become.
+- **`purge`** (`purge_spec`, theorem 9): it succeeds, unmaps idle arenas only, and keeps every
+  allocation with its data; and, where every arena's first block is near its base, as in every run,
+  it leaves no idle arena.
+- **No unmapped word matters** (`purgeWith_spec`): all of it holds if each arena's words change in
+  any way the moment it is unmapped.
 -/
 
 namespace Oris.Mem
 
-open Oris.Arith (Usize BLOCK_HEADER ArenaDisjoint allocated_unmap)
+open Oris.Arith (Usize BLOCK_HEADER ArenaDisjoint allocated_unmap minPurgeable minPurgeable_toNat)
 open Oris.RB.Heap
 open RBTree (RBNode)
 
 variable {σ : Type} [WordMem σ]
 
 /-! ## The arena that is one free block -/
+
+/-- **An idle arena**: its one real block is free. -/
+def Idle (m : σ) (a : Arena) : Prop := ∃ b, a.blocks = [b] ∧ used m b = false
 
 /-- **`whole_arena` on a real block**: the base and the length of its arena if the block is the
 arena's only one, `None` otherwise. -/
@@ -216,5 +224,322 @@ theorem Inv.unmap {s : State σ} {m' : σ} {L R : List Arena} {a : Arena} {b : A
   · exact ⟨((hre c).1 hc).1, (hk.fields hc.header).used ▸ hu⟩
   · show _ = mapped (s.log ++ [.unmap a.base sz])
     rw [mapped_snoc, ← e]; exact herase.symm
+
+/-! ## `purge`, with the unmapped words changed -/
+
+/-- `purgeBlock`, where `scrub` then changes the arena's words: what becomes of them once the OS has
+them back. A proof device (`purgeWith`). -/
+def purgeBlockWith (scrub : σ → Addr → Usize → σ) (fuel : Nat) (bl : Addr) : M σ Unit := do
+  let some (memStart, sz) := wholeArena (← getMem) bl | return ()
+  detach fuel bl
+  systemFree memStart sz
+  withMem fun m => scrub m memStart sz
+
+/-- `purgeLoop`, on `purgeBlockWith`. A proof device (`purgeWith`). -/
+def purgeLoopWith (scrub : σ → Addr → Usize → σ) (fuel : Nat) : Nat → Option Addr → M σ Unit
+  | 0, _ => liftOpt none
+  | _ + 1, none => pure ()
+  | n + 1, some cur => do
+    let block := headerOf cur
+    let (m, r) ← liftOpt (treeSucc fuel (← getMem) cur)
+    setMem m
+    purgeBlockWith scrub fuel block
+    purgeLoopWith scrub fuel n r
+
+/-- **`purge`, where each arena unmapped has its words changed by `scrub`.** A proof device: the
+model's `systemFree` leaves them as they were, where the OS would fault or give others. What is
+proven for every `scrub` does not depend on them. `purge` is the case where nothing changes
+(`purgeWith_id`). -/
+def purgeWith (scrub : σ → Addr → Usize → σ) (fuel : Nat) : M σ Unit := do
+  attach fuel none
+  let (m, node) ← liftOpt (treeLowerBound fuel (← getMem) minPurgeable)
+  setMem m
+  purgeLoopWith scrub fuel fuel node
+  attach fuel none
+
+/-- `scrub` changes nothing outside the region it is given. -/
+def Scrubs (scrub : σ → Addr → Usize → σ) : Prop :=
+  ∀ m base sz w, w < base ∨ base + sz.toNat ≤ w → rd (scrub m base sz) w = rd m w
+
+/-- `purgeBlockWith` on a block that is not a whole arena. -/
+theorem purgeBlockWith_none {scrub : σ → Addr → Usize → σ} {fuel : Nat} {b : Addr} {s : State σ}
+    (h : wholeArena s.m b = none) : purgeBlockWith scrub fuel b s = some ((), s) := by
+  unfold purgeBlockWith
+  rw [bind_run (s₁ := s) (a := s.m) rfl, h]; rfl
+
+/-- `purgeBlockWith` on a whole arena. -/
+theorem purgeBlockWith_some {scrub : σ → Addr → Usize → σ} {fuel : Nat} {b base : Addr}
+    {sz : Usize} {s s₁ : State σ} (h : wholeArena s.m b = some (base, sz))
+    (hd : detach fuel b s = some ((), s₁)) :
+    purgeBlockWith scrub fuel b s = some ((), { s₁ with
+      m := scrub s₁.m base sz, allocated := s₁.allocated - sz,
+      log := s₁.log ++ [.unmap base sz] }) := by
+  unfold purgeBlockWith
+  rw [bind_run (s₁ := s) (a := s.m) rfl, h]
+  exact (bind_run hd).trans rfl
+
+/-- `purgeLoopWith` on a node, once `succ` has read the next one. -/
+theorem purgeLoopWith_cons {scrub : σ → Addr → Usize → σ} {fuel n : Nat} {x : Addr}
+    {r : Option Addr} {m : σ} {s s₁ : State σ} (h : treeSucc fuel s.m x = some (m, r))
+    (h1 : purgeBlockWith scrub fuel (headerOf x) { s with m := m } = some ((), s₁)) :
+    purgeLoopWith scrub fuel (n + 1) (some x) s = purgeLoopWith scrub fuel n r s₁ := by
+  show (getMem >>= fun m => _) s = _
+  rw [bind_run (s₁ := s) (a := s.m) rfl, bind_run (s₁ := s) (a := (m, r)) (by
+    unfold liftOpt; rw [h]; rfl)]
+  show (setMem m >>= fun _ => _) s = _
+  rw [bind_run (s₁ := { s with m := m }) (a := ()) rfl, bind_run h1]
+
+/-- `purge` is `purgeWith`, no word changed. -/
+theorem purgeWith_id (fuel : Nat) :
+    purgeWith (fun m _ _ => m) fuel = (purge fuel : M σ Unit) := by
+  have hb : ∀ b, purgeBlockWith (fun m _ _ => m) fuel b = (purgeBlock fuel b : M σ Unit) := by
+    intro b
+    unfold purgeBlockWith purgeBlock
+    refine congrArg (getMem >>= ·) (funext fun m => ?_)
+    cases wholeArena m b with
+    | none => rfl
+    | some p => rfl
+  have hl : ∀ n r, purgeLoopWith (fun m _ _ => m) fuel n r = (purgeLoop fuel n r : M σ Unit) := by
+    intro n
+    induction n with
+    | zero => intro r; rfl
+    | succ n ih =>
+      intro r
+      cases r with
+      | none => rfl
+      | some x => simp only [purgeLoopWith, purgeLoop, hb, ih]
+  unfold purgeWith purge
+  simp only [hl]
+
+/-! ## The walk -/
+
+/-- The arena is one block, and its node is in `B`. -/
+def visited (B : List Addr) (a : Arena) : Bool :=
+  match a.blocks with
+  | [b] => decide (mem b ∈ B)
+  | _ => false
+
+/-- An arena of one block is visited when its node is. -/
+theorem visited_one {B : List Addr} {a : Arena} {b : Addr} (h : a.blocks = [b]) :
+    visited B a = decide (mem b ∈ B) := by unfold visited; rw [h]
+
+/-- Going past a block that is not alone in its arena visits nothing. -/
+theorem visited_skip {B : List Addr} {a : Arena} {b : Addr} (h : a.blocks ≠ [b]) :
+    visited (mem b :: B) a = visited B a := by
+  unfold visited
+  split
+  next c e =>
+    have : mem c ≠ mem b := fun e' => h (by
+      rw [e]; rw [mem_eq, mem_eq] at e'; congr 1; dsimp only [Addr] at *; omega)
+    simp [this]
+  · rfl
+
+variable [LawfulWordMem σ]
+
+/-- **The walk of `purge`**, from the nodes `B` left to visit: it unmaps the arenas that are one
+block whose node is among them, and no other, whatever becomes of their words. The cache is empty,
+and stays so. The fuel is the number of indexed nodes for the tree, and one more than the number of
+nodes left for the loop. -/
+theorem purgeLoopWith_spec {scrub : σ → Addr → Usize → σ} (hscr : Scrubs scrub) {fuel : Nat} :
+    ∀ (B : List Addr) {n : Nat} {s : State σ} {as : List Arena} {xs A : List Addr}
+      {t : RBNode Addr} {g : Addr → List Addr}, Inv s as xs [] → s.mr = none →
+      FreeTree s.m t g s.indexed → inOrder t g = A ++ B → s.indexed.length ≤ fuel → B.length < n →
+      ∃ s' xs', purgeLoopWith scrub fuel n B.head? s = some ((), s') ∧
+        Inv s' (as.filter fun a => !visited B a) xs' [] ∧ s'.mr = none ∧
+        s'.indexed.length ≤ s.indexed.length ∧
+        Evolves s as s' (as.filter fun a => !visited B a) none none
+  | [], n, s, as, xs, A, t, g, h, hmr, _, _, _, hn => by
+    obtain ⟨n, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by simp at hn; omega⟩
+    have e : as.filter (fun a => !visited [] a) = as := List.filter_eq_self.2 fun a _ => by
+      unfold visited; split <;> simp
+    rw [e]
+    exact ⟨s, xs, rfl, h, hmr, Nat.le_refl _,
+      .of_keeps (ps := []) (fun _ _ => ⟨rfl, rfl⟩) (fun _ _ _ _ _ _ => rfl) (by simp) rfl⟩
+  | x :: B, n, s, as, xs, A, t, g, h, hmr, hF, hio, hf, hn => by
+    obtain ⟨n, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by simp at hn; omega⟩
+    have hxi : x ∈ s.indexed := hF.mem_inOrder.1 (by rw [hio]; simp)
+    obtain ⟨hmh, hbs⟩ := h.indexed_block hxi
+    obtain ⟨⟨a, ha, hba⟩, hbu⟩ := h.free_stored hbs
+    have hsucc := treeSucc_spec hF hio hf
+    obtain ⟨hI, hk, hp⟩ := h.touch
+    have E0 : Evolves s as { s with m := treeHeadPtr s.m } as none none :=
+      .of_keeps hk hp (by simp) rfl
+    have hnB : B.length < n := by simp at hn; omega
+    rcases wholeArena_eq hI.layout ha hba with ⟨hb1, sz, hsz, hw⟩ | ⟨hb1, hw⟩
+    · obtain ⟨s₁, xs₁, e₁, hd, hI₁, hmr₁, hlen, hk₁, hp₁, hD, hlog, hwalk⟩ :=
+        detach_spec hI hbs hf
+      obtain ⟨t', g', hF', hio'⟩ := hwalk t g hF.touched
+      have hnd := hF.inOrder_nodup
+      rw [hio] at hnd
+      have hxA : x ∉ A := fun hm => (List.nodup_append.1 hnd).2.2 x hm x List.mem_cons_self rfl
+      have hxB : x ∉ B := (List.nodup_cons.1 (List.nodup_append.1 hnd).2.1).1
+      rw [hmh, hio, List.erase_append_right _ hxA, List.erase_cons_head] at hio'
+      obtain ⟨L, R, rfl⟩ := List.append_of_mem ha
+      obtain ⟨hI₂, hT, E2⟩ := hI₁.unmap (m' := scrub s₁.m a.base sz) hb1 hsz fun w hw =>
+        hscr _ _ _ _ (by rw [hsz]; exact hw)
+      have E1 : Evolves { s with m := treeHeadPtr s.m } (L ++ a :: R) s₁ (L ++ a :: R) none none :=
+        .of_keeps hk₁ hp₁ (fun c hc => (hI.free_stored hc).2)
+          (by rw [hlog, mapped_snoc, hD.quiet])
+      have hmr₂ : s₁.mr = none := by
+        cases e : s₁.mr with
+        | none => rfl
+        | some c => have := ((hmr₁ c).1 e).1; rw [show s.mr = none from hmr] at this; cases this
+      obtain ⟨s', xs', run, hI', hmr', hlen', E3⟩ := purgeLoopWith_spec hscr B (n := n) hI₂ hmr₂
+        (hT t' g' hF') hio' (Nat.le_trans hlen hf) hnB
+      have hfil : (L ++ a :: R).filter (fun a => !visited (x :: B) a) =
+          (L ++ R).filter fun a => !visited B a := by
+        have hva : visited (x :: B) a = true := by rw [visited_one hb1, hmh]; simp
+        have hne : ∀ a' ∈ L ++ R, visited (x :: B) a' = visited B a' := fun a' h' => by
+          rw [← hmh]
+          refine visited_skip fun e => ?_
+          have h1 := hI.layout.apart_mid h'
+          have hm' : a' ∈ L ++ a :: R := by
+            rcases List.mem_append.1 h' with h' | h' <;> simp [h']
+          have h2 := (hI.layout.tiled a' hm').bounds (headerOf x) (by simp [e])
+          have h3 := (hI.layout.tiled a (by simp)).bounds (headerOf x) (by simp [hb1])
+          unfold ArenaDisjoint Arena.span at h1
+          dsimp only [Addr] at *; omega
+        rw [List.filter_append, List.filter_cons, hva]
+        simp only [Bool.not_true, Bool.false_eq_true, ite_false]
+        rw [← List.filter_append]
+        exact List.filter_congr fun a' h' => by rw [hne a' h']
+      rw [hfil]
+      exact ⟨s', xs', (purgeLoopWith_cons hsucc (purgeBlockWith_some hw hd)).trans run, hI', hmr',
+        Nat.le_trans hlen' hlen, ((E0.trans E1).trans E2).trans E3⟩
+    · obtain ⟨s', xs', run, hI', hmr', hlen', E3⟩ := purgeLoopWith_spec hscr B (n := n)
+        (A := A ++ [x]) hI hmr hF.touched (by rw [hio]; simp) hf hnB
+      have hfil : as.filter (fun a => !visited (x :: B) a) = as.filter fun a => !visited B a := by
+        refine List.filter_congr fun a' h' => ?_
+        rw [← hmh, visited_skip fun e => hb1 ?_]
+        rw [← hI.layout.block_unique h' ha (x := headerOf x) (by simp [e]) hba]; exact e
+      rw [hfil]
+      exact ⟨s', xs', (purgeLoopWith_cons hsucc (purgeBlockWith_none hw)).trans run, hI', hmr',
+        hlen', E0.trans E3⟩
+
+/-! ## Theorem 9 -/
+
+omit [LawfulWordMem σ] in
+/-- A block alone in its arena is large enough for `purge`'s walk, when it starts where an arena's
+first block may: at least 65,456 bytes, of which `min_purgeable` asks for 65,448. -/
+theorem large_of_alone {m : σ} {as : List Arena} (h : Layout m as) {a : Arena} (ha : a ∈ as)
+    {b : Addr} (hb : a.blocks = [b]) (hf : a.Fronted) : minPurgeable ≤ size m b := by
+  have ht := h.tiled a ha
+  obtain ⟨-, -, hl⟩ := h.placed a ha
+  have hnb := next_eq m b
+  have hbd := ht.bounds b (by simp [hb])
+  obtain ⟨c, hc, hn⟩ := hf
+  rw [hb] at hc
+  obtain rfl : b = c := Option.some.inj hc
+  have hN : next m b = endFence a.base a.len := by
+    have ht' : Tiled m a.base a.len ([] ++ b :: []) := by rw [← hb]; exact ht
+    obtain ⟨-, -, -, B, hB⟩ := ht'.around
+    exact (List.cons.inj hB).1.symm
+  rw [BitVec.le_def, minPurgeable_toNat]
+  unfold Near at hn
+  unfold endFence at hN
+  dsimp only [Addr] at *; omega
+
+/-- **Theorem 9, `purge`.** From the invariant with nothing in hand, it succeeds; the arenas it
+unmaps are idle, the others stay, and the invariant holds on them, with an empty cache. Every
+allocation keeps its place, its size and its data. If every arena's first block is where `Near`
+says, which holds in every run (`run_good`), none that is idle is left. All of it whatever becomes
+of the words of an arena once it is unmapped (`scrub`). The fuel is two more than the number of
+indexed nodes: the flush may index one. -/
+theorem purgeWith_spec {scrub : σ → Addr → Usize → σ} (hscr : Scrubs scrub) {s : State σ}
+    {as : List Arena} {xs : List Addr} {fuel : Nat} (h : Inv s as xs [])
+    (hf : s.indexed.length + 2 ≤ fuel) :
+    ∃ s' as' xs', purgeWith scrub fuel s = some ((), s') ∧ Inv s' as' xs' [] ∧ s'.mr = none ∧
+      s'.indexed.length ≤ s.indexed.length + 1 ∧
+      as'.Sublist as ∧ (∀ a ∈ as, a ∈ as' ∨ Idle s.m a) ∧
+      ((∀ a ∈ as, a.Fronted) → ∀ a ∈ as', ¬ Idle s'.m a) ∧
+      Evolves s as s' as' none none := by
+  obtain ⟨s₁, xs₁, run1, hI1, hmr1, hl1, hk1, hp1, es, hes, hlog1⟩ :=
+    attach_spec (bl := none) (hand := []) (fuel := fuel) h h.coalesced (by omega)
+  have E1 : Evolves s as s₁ as none none := .of_keeps hk1 hp1
+    (fun c hc => (h.free_stored hc).2) (by rw [hlog1]; exact mapped_attached hes.quiet)
+  obtain ⟨t, g, hF⟩ := hI1.tree
+  obtain ⟨r, hlb, hr⟩ := treeLowerBound_spec (fuel := fuel) hF minPurgeable (by omega)
+  obtain ⟨hI2, hk2, hp2⟩ := hI1.touch
+  have E2 : Evolves s₁ as { s₁ with m := treeHeadPtr s₁.m } as none none :=
+    .of_keeps hk2 hp2 (by simp) rfl
+  obtain ⟨A, B, hio, hrB, hA⟩ : ∃ A B, inOrder t g = A ++ B ∧ r = B.head? ∧
+      ∀ x ∈ A, ¬ minPurgeable ≤ size s₁.m (headerOf x) := by
+    cases hr with
+    | @found A B a e _ hA => exact ⟨A, a :: B, e, rfl, hA⟩
+    | none hA => exact ⟨inOrder t g, [], by simp, rfl, hA⟩
+  have hBl : B.length ≤ s₁.indexed.length := by
+    have := hF.inOrder_nodup.length_le_of_subset fun x hx => hF.mem_inOrder.1 hx
+    rw [hio, List.length_append] at this; omega
+  obtain ⟨s₃, xs₃, run3, hI3, hmr3, hl3, E3⟩ := purgeLoopWith_spec hscr B (n := fuel)
+    (fuel := fuel) hI2 hmr1 hF.touched hio (by show s₁.indexed.length ≤ _; omega) (by omega)
+  have hl3' : s₃.indexed.length ≤ s₁.indexed.length := hl3
+  obtain ⟨s₄, xs₄, run4, hI4, hmr4, hl4, hk4, hp4, es4, hes4, hlog4⟩ :=
+    attach_spec (bl := none) (hand := []) (fuel := fuel) hI3 hI3.coalesced (by omega)
+  have E4 : Evolves s₃ _ s₄ _ none none := .of_keeps hk4 hp4
+    (fun c hc => (hI3.free_stored hc).2) (by rw [hlog4]; exact mapped_attached hes4.quiet)
+  have hl4' : s₄.indexed.length = s₃.indexed.length := by
+    rw [attach_none fuel none hmr3] at run4
+    rw [← (Prod.mk.inj (Option.some.inj run4)).2]
+  refine ⟨s₄, as.filter (fun a => !visited B a), xs₄, ?_, hI4, hmr4, by omega,
+    List.filter_sublist, fun a ha => ?_, fun hfr a ha' => ?_, (((E1.trans E2).trans E3).trans E4)⟩
+  · unfold purgeWith
+    rw [bind_run run1, bind_run (s₁ := s₁) (a := s₁.m) rfl,
+      bind_run (s₁ := s₁) (a := (treeHeadPtr s₁.m, r)) (by unfold liftOpt; rw [hlb]; rfl)]
+    show (setMem (treeHeadPtr s₁.m) >>= fun _ => _) s₁ = _
+    rw [bind_run (s₁ := { s₁ with m := treeHeadPtr s₁.m }) (a := ()) rfl, hrB, bind_run run3]
+    exact run4
+  · cases hv : visited B a with
+    | false => exact .inl (List.mem_filter.2 ⟨ha, by rw [hv]; rfl⟩)
+    | true =>
+      right
+      unfold visited at hv
+      split at hv
+      next b e =>
+        have hm := hF.mem_inOrder.1 (by
+          rw [hio]; exact List.mem_append_right A (of_decide_eq_true hv))
+        have h1 := (hI1.free_stored (hI1.indexed_block hm).2)
+        rw [headerOf_mem] at h1
+        exact ⟨b, e, (hk1.fields h1.1.header).used ▸ h1.2⟩
+      · cases hv
+  · rintro ⟨b, e, hu⟩
+    obtain ⟨ha, hv⟩ := List.mem_filter.1 ha'
+    have hbr4 : Real (as.filter fun a => !visited B a) b := ⟨a, ha', by simp [e]⟩
+    have hbr : Real as b := ⟨a, ha, by simp [e]⟩
+    rw [(hk4.fields hbr4.header).used] at hu
+    have hu1 : used s₁.m b = false := by
+      cases h1 : used s₁.m b with
+      | false => rfl
+      | true =>
+        have := ((E2.trans E3).kept b hbr h1 (by simp)).2.1
+        rw [hu] at this; cases this
+    have hz := large_of_alone hI1.layout ha e (hfr a ha)
+    have hst := (hI1.stored b).2 ⟨hbr, hu1⟩
+    have hbi : mem b ∈ s₁.indexed := by
+      simp only [held, hmr1, Option.toList_none, List.nil_append, List.append_nil,
+        List.mem_append] at hst
+      rcases hst with hst | hst
+      · obtain ⟨n, hn, rfl⟩ := List.mem_map.1 hst
+        rwa [(hI1.indexed_block hn).1]
+      · obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hst
+        have := BitVec.le_trans hz (hI1.small y hy)
+        exact absurd this (by decide)
+    have hbB : mem b ∈ B := by
+      have := hF.mem_inOrder.2 hbi
+      rw [hio] at this
+      refine (List.mem_append.1 this).resolve_left fun hm => hA _ hm ?_
+      rw [headerOf_mem]; exact hz
+    rw [visited_one e, decide_eq_true hbB] at hv
+    cases hv
+
+/-- **Theorem 9, for `purge` itself** (`purgeWith_spec`). -/
+theorem purge_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel : Nat}
+    (h : Inv s as xs []) (hf : s.indexed.length + 2 ≤ fuel) :
+    ∃ s' as' xs', purge fuel s = some ((), s') ∧ Inv s' as' xs' [] ∧ s'.mr = none ∧
+      s'.indexed.length ≤ s.indexed.length + 1 ∧
+      as'.Sublist as ∧ (∀ a ∈ as, a ∈ as' ∨ Idle s.m a) ∧
+      ((∀ a ∈ as, a.Fronted) → ∀ a ∈ as', ¬ Idle s'.m a) ∧
+      Evolves s as s' as' none none := by
+  have := purgeWith_spec (scrub := fun m _ _ => m) (fun _ _ _ _ _ => rfl) h hf
+  rwa [purgeWith_id] at this
 
 end Oris.Mem
