@@ -12,6 +12,17 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: every run of `alloc`, `alloc_aligned` and `free`** (step 6a of
+  `Lean/docs/memory-layer.md`; `Lean/Oris/Mem/Edit.lean`, `Lean/Oris/Mem/Ops.lean`,
+  `Lean/Oris/Mem/Run.lean`), theorems 7 and 8 for these operations and the program's own writes, on
+  the large-allocation path. `alloc_spec`, `allocAligned_spec`, `free_spec`: what each returns,
+  that it keeps the invariant, and that every other live allocation keeps its data. `run_good`:
+  from an empty `Tree`, any sequence of them that meets the callers' contracts keeps the invariant,
+  and every word written in a live allocation is still there. `Good.apart`: live allocations never
+  overlap. `Good.no_leak`: once everything is freed, each arena is one free block. The `_needs_`
+  theorems show conditions needed, among them, as runs from an empty `Tree`, `run_good_needs_live`
+  (freeing twice) and `run_good_needs_inside` (writing through a freed pointer). `realloc`,
+  `realloc_aligned`, `resize` and `purge` are not covered yet.
 - **Lean: the best-fit searches** (step 5 of `Lean/docs/memory-layer.md`;
   `Lean/Oris/RB/Heap/Search.lean`, `Lean/Oris/Mem/Search.lean`), theorem 6. At the heap layer,
   `lowerBound_spec`, `upperBound_spec`, `succ_spec` and `next_spec` say what `rbtree.rs`'s searches

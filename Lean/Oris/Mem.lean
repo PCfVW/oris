@@ -9,7 +9,10 @@ import Oris.Mem.WriteBack
 import Oris.Mem.FreeTree
 import Oris.Mem.Stores
 import Oris.Mem.Coalesce
+import Oris.Mem.Edit
 import Oris.Mem.Search
+import Oris.Mem.Ops
+import Oris.Mem.Run
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem
@@ -26,8 +29,9 @@ trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines. Prov
 two memories' laws, the runs below, theorem 3, the list ring (step 3a, §11), and theorem 2, the
 block primitives and the layout over every arena (step 3b, §12 and §13), the free tree kept by its
 insert and erase (step 4a, §14), the whole invariant, kept by `attach`, `detach` and
-`coalesce_block` (theorems 4 and 5, step 4b, §15), and the best-fit searches (theorem 6, step 5,
-§16); steps 6a, 6b and 7 prove the rest of the theorems.
+`coalesce_block` (theorems 4 and 5, step 4b, §15), the best-fit searches (theorem 6, step 5, §16),
+and, for `alloc`, `alloc_aligned`, `free` and the program's writes, what each returns and the
+induction over every run (theorems 7 and 8, step 6a, §17); steps 6b and 7 prove the rest.
 
 - `Mem/Block.lean`: the memory, generic over its representation (`WordMem`, its laws
   `LawfulWordMem`, the function memory `Mem`); `block.rs`'s header accessors and `list.rs`'s
@@ -45,9 +49,17 @@ insert and erase (step 4a, §14), the whole invariant, kept by `attach`, `detach
   `detach_spec`).
 - `Mem/Coalesce.lean`: theorem 5, `coalesce_block` returns the maximal free run
   (`coalesceBlock_spec`), and the `_needs_` theorems of both files.
+- `Mem/Edit.lean`: `split`, `shift`, `set_used`, `set_unused`, `grow` and the program's writes keep
+  the whole invariant (`split_inv`, `shift_inv`, `setUsed_inv`, `setUnused_inv`, `grow_inv`,
+  `write_inv`), and what a step does to the used blocks (`Evolves`), with the `_needs_` theorems.
 - `Mem/Search.lean`: the tree's searches on the free tree, and theorem 6, `extract` and
   `extract_aligned` return a block of the smallest fitting size (`extract_spec`,
   `extractAligned_spec`), with their `_needs_` theorems.
+- `Mem/Ops.lean`: theorem 7 for `alloc`, `alloc_aligned` and `free` (`alloc_spec`,
+  `allocAligned_spec`, `free_spec`), and live payloads (`Payload`).
+- `Mem/Run.lean`: theorem 8 for `alloc`, `alloc_aligned`, `free` and the program's writes: from an
+  empty tree, every run that meets the contracts keeps the invariant and the program's data
+  (`run_good`), and nothing leaks (`Good.no_leak`).
 - `Mem/Tree.lean`: the events, the state, and every `tree.rs` function of §1, one write per Rust
   write and one event per `chronicle!`.
 - `Mem/Smoke.lean`: runs against records of the trace corpus, checked by the kernel
@@ -69,6 +81,6 @@ insert and erase (step 4a, §14), the whole invariant, kept by `attach`, `detach
   `setUnused_layout`), and `grow`, which adds an arena (`grow_spec`), with their `_needs_`
   theorems.
 
-What remains: steps 6a, 6b and 7 prove theorems 7 to 9 (§4), and that every operation keeps the
-invariant.
+What remains: theorems 7 and 8 for `realloc`, `realloc_aligned` and `resize` (step 6b), and
+theorem 9, `purge` (step 7).
 -/

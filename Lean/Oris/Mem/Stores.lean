@@ -293,7 +293,7 @@ def Coalesced (m : σ) (as : List Arena) (hand : List Addr) : Prop :=
 /-- **The invariant of the free blocks.** The arenas `as` are tiled; the tree is a free tree on
 `s.indexed`, the list a ring through `xs`; and every unused real block is in exactly one place: the
 cache, the tree if its size is above `MAX_SMALL_ALLOCATION`, the list if not, or `hand`. Between
-two public operations `hand` is meant to be empty (the induction is step 6a). `as`, `xs` and `hand`
+two public operations `hand` is empty (`run_good`, for those proven so far). `as`, `xs` and `hand`
 are ghost state. -/
 structure Inv (s : State σ) (as : List Arena) (xs hand : List Addr) : Prop where
   layout : Layout s.m as

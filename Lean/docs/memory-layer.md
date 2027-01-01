@@ -2,8 +2,8 @@
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
 decisions. Steps 1, 2a, 2b and 3 done (2a 2026-12-22, 2b 2026-12-29, 3a and 3b-i 2026-12-31,
-3b-ii 2027-01-01; §9 to §13, as built), step 4 (4a and 4b, 2027-01-01; §14 and §15) and step 5
-(2027-01-01; §16).*
+3b-ii 2027-01-01; §9 to §13, as built), step 4 (4a and 4b, 2027-01-01; §14 and §15), step 5
+(2027-01-01; §16) and step 6a (2027-01-01; §17).*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -14,8 +14,9 @@ valid. It takes the nodes as given: where they live, what their keys mean and wh
 yet proven. This layer proves `tree.rs` itself, the large-allocation path. It covers how blocks
 are laid out in an arena, how they are split, shifted and coalesced, the three stores of free
 blocks, the best-fit searches, and the public operations built from them. Its headline theorem
-is the induction that `README.md` says no theorem states yet: from an empty `Tree`, every
-sequence of calls that meets the operations' contracts keeps the whole state valid. Alongside it
+is an induction: from an empty `Tree`, every sequence of calls that meets the operations'
+contracts keeps the whole state valid (`run_good`, step 6a, so far for `alloc`, `alloc_aligned`,
+`free` and the program's writes). Alongside it
 come the guarantees a program built on Oris needs: `tree.rs` never writes into a live allocation,
 and a program that writes only inside its allocations never disturbs it (§4, theorem 8).
 
@@ -307,6 +308,10 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    - `resize` keeps the payload where it is and returns its resulting size, at least the request
      if and only if it could grow.
 
+   As built for the first two items (`Mem/Ops.lean`, §17): `alloc_spec`, `allocAligned_spec` and
+   `free_spec`. `None` is returned only for a request too large, or when nothing in the cache or
+   the tree fits and the OS refused.
+
    Each keeps `Inv`, with no hypothesis on the pointer's alignment. Only one clause takes one,
    "`realloc_aligned`'s payload is aligned": the pointer passed is already aligned to the
    alignment, as its Rust contract says (`tree.rs`, `# Safety`). Without it, shrinking or
@@ -343,9 +348,14 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    payload; the payload's other words are unspecified. The contracts:
    - a pointer that this `Tree` returned and that is still live at `free`, `realloc`,
      `realloc_aligned` and `resize`;
-   - an alignment that is a power of two above 8 (`GlobalAlloc` and `orisnik.rs` send smaller
-     ones to the unaligned path);
+   - an alignment that is a power of two (any: `GlobalAlloc` and `orisnik.rs` send those up to 8
+     to the unaligned path, but the tree serves them too);
    - every write of the program inside a live payload.
+
+   As built for `alloc`, `alloc_aligned`, `free` and the program's writes (`Mem/Run.lean`, §17):
+   `run_good`, with `Good.apart` (live payloads do not overlap) and, beyond this list,
+   `Good.no_leak`. The induction asks only that the alignment is not 0; the returned payload's
+   alignment takes the power of two (`allocAligned_spec`).
 
    **The routing lemma** (decision 1). `Orisnik::realloc_aligned` calls `Tree::realloc_aligned`
    only with a pointer already aligned to the alignment, whatever pointer it was given: before
@@ -400,7 +410,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 4a ✅ | The free tree on memory: the write-back's two obligations (§2), and `insert_counted` and `erase_counted` keep the tree, its groups and its keys (§14) (2027-01-01, PR #50) | The heap layer's transfer theorems used |
 | 4b ✅ | `Inv`'s store, tree and list parts; theorems 4 and 5 (§15) (2027-01-01, PR #51) | The `Tree` doc comments of `tree.rs` and `tree.zig` corrected |
 | 5 ✅ | Theorem 6, with the tree searches' pointer proofs (§16) (2027-01-01, PR #52) | `extract_aligned`'s comments in `tree.rs` and `tree.zig` corrected |
-| 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
+| 6a ✅ | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems; no leak (§17) (2027-01-01, PR #53) | `README.md`'s "no theorem states that induction" removed |
 | 6b | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1) | — |
 | 7 | Theorem 9 | — |
 
@@ -1440,3 +1450,123 @@ not say of the cached block and the indexed nodes: it now does. `extract_spec`'s
 invariant needs no counterexample since the conclusion states it again, but the conclusion can hold
 without it at the start: both theorems now have one. Applied nits: one lemma per branch of
 `pred_or_succ`'s climb, and the wording of five docs.
+
+## 17. Step 6a: plan and as built
+
+*Planned and built 2027-01-01 (PR #53).*
+
+**Goal.** Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write, then the
+headline theorem for them: from an empty `Tree`, `Inv` holds after any sequence of these that meets
+the callers' contracts, and every word the program wrote in a live payload is still there. Added to
+the note's theorems: **nothing leaks**, every used block is a live allocation.
+
+**Decisions** (2027-01-01). One pull request. It includes the no-leak result, and corrects two
+inexact comments of `alloc_aligned`, in `tree.rs` and in its twin in `tree.zig` (comments only).
+
+**What planning found** (the note and the comments checked against the code):
+- The model's three operations agree with `tree.rs`.
+- §4's contract "a power of two above 8" asks too much: for 1, 2, 4 and 8 the offset is 0, every
+  payload being a multiple of 16. Theorem 9's hand calculation keeps its own assumption.
+- `shift` lengthens the block before it, which can be live. So step 4b's `UsedKept`, which keeps
+  the size, is too strong here. What holds: the block is still used, at least as large, and the
+  words of its old payload are the same.
+- The remainder is attached without coalescing. That is right because the found block's neighbours
+  are used. Once `alloc_aligned` has split the gap off, the previous one is free, so the lemma on
+  the common tail may assume only that the next one is used.
+- The two comments: the test `alignment_offs >= SPLIT_REMAINDER_MIN` is said to be `split_block`'s
+  size precondition, which comes from the block covering `size + alignment_offs`, with `size` at
+  least 40; and `extract_aligned` is said to return a block "freshly spliced" into a chain, when it
+  takes the block out of its store and leaves the chain alone.
+
+**Design.**
+- `Mem/Edit.lean`, new: the layout edits lifted to `Inv`. One lemma, `Inv.relayout`, carries the
+  stores to a new layout in which every stored block is as it was. From it, `split`, `shift`,
+  `set_used`, `set_unused`, `grow` and the program's write.
+- `Mem/Ops.lean`, new: `alloc_spec`, `allocAligned_spec`, `free_spec`. From `Inv s as xs []`, each
+  succeeds and keeps `Inv` and every other used block's data. The payload returned belongs to a
+  block that was not used, has at least the size asked, is aligned, and overlaps no used block's;
+  `None` comes only when the request is too large, or when nothing in the cache or the tree fits
+  and the OS refused. `coalesceBlock_spec` gains a clause: no block became used.
+- `Mem/Run.lean`, new: the program and the induction.
+```lean
+-- Sketch.
+inductive Op | alloc (os) (size) | allocAligned (os) (size align) | free (ptr) | write (a) (w)
+structure World σ where        -- ghost state beside the model's
+  s : State σ
+  live : List (Addr × Nat)     -- each live payload, with the size asked for
+  wrote : Addr → Option Word   -- the last word written there since the payload was allocated
+-- Meets w op: the contract. A live pointer; a power of two; a write inside a live payload; an OS
+--   answer on whole pages, disjoint from what the log says is mapped.
+theorem run_good : Allowed fuel empty ops → 2 * ops.length ≤ fuel →
+  ∃ w, run fuel ops empty = some w ∧ Good w
+```
+- `_needs_` theorems by runs: freeing twice, writing after a free, an alignment that is not a power
+  of two, an OS answer that overlaps an arena; for the lifted edits, a block that is in a store.
+
+**Risks, measured first.** (a) One lemma serves all six edits. (b) The kernel can run the
+counterexamples, several operations long. (c) `allocAligned`'s three branches unfold in one monadic
+term.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 6a` (this section).
+2. `lean: the layout edits keep the invariant`, with risk (a).
+3. `lean: alloc keeps the invariant and every live payload`.
+4. `lean: alloc_aligned returns an aligned payload`, with risk (c).
+5. `lean: free returns the block to the stores`.
+6. `lean: the program's writes keep the invariant`.
+7. `lean: the induction over every run`, with the no-leak result.
+8. `lean: the _needs_ theorems of step 6a`, with risk (b).
+9. `docs: say where alloc_aligned's split precondition comes from` (`tree.rs`, `tree.zig`).
+10. `lean: step 6a consistency pass` (a fresh reviewer).
+11. `docs: memory layer step 6a`, then the pull request's number here.
+
+**Verification.** The gates of `Lean/CLAUDE.md`, before each commit; for commit 9, also those of
+the two ports that a comment can affect.
+
+**Not in this change.** `realloc`, `realloc_aligned`, `resize` and the routing lemma (step 6b);
+`purge` (step 7); any change to what the model computes or to the ports' code.
+
+**As built** (2027-01-01).
+- **The risks, measured first.** (a) `Inv.relayout` serves all six edits. (b) The kernel runs the
+  counterexamples in seconds. Three first ran without end, for a reason of their own: a hypothesis
+  quantified over every size, which `decide` tried one by one, `2^64` of them. (c) `bind_run` steps
+  through a monadic run, and `alignBlock` and `carve`, the parts of `alloc_aligned` cut out as
+  functions, keep its branches apart (`allocAligned_run`).
+- **The alignment.** The gap is a multiple of 16 for any alignment (`alignmentOffs_mod16`, which
+  used to ask for a power of two), so the invariant needs only an alignment that is not 0. The
+  returned payload is aligned for a power of two (`allocAligned_spec`).
+- **`Evolves`**, not the plan's `Survives`: it says what a step does to the used blocks, both ways,
+  which of them it may free or write, and what it adds to the mapped regions.
+- **What is mapped** (`mapped`) is read from the log, as planned, `unmap` included, for step 7.
+- **`Good`** says that the invariant holds and what is live. That an allocation succeeds, and why it
+  may not, is said by `alloc_spec` and `allocAligned_spec`.
+- **The `_needs_` theorems**: for the edits, `split_inv_needs_unstored`, `shift_inv_needs_prev`,
+  `_needs_hand`, `setUsed_inv_needs_hand`, `setUnused_inv_needs_used`, `_needs_real`,
+  `write_inv_needs_used`, `_needs_real`; for the operations, `alloc_spec_needs_inv`,
+  `allocAligned_spec_needs_inv`, `_needs_power`, `_needs_nonzero`, `free_spec_needs_inv`; for the
+  runs, `run_good_needs_live`, `_needs_inside`, `_needs_nonzero`, `_needs_answer`. The fuel has
+  none, as before.
+- **The comments** of `alloc_aligned` and `realloc_aligned` in `tree.rs` and `tree.zig` say where
+  `split_block`'s precondition comes from, and that taking a block out of its store leaves the
+  arena's chain alone. `realloc_aligned`'s said that the block was detached from that chain.
+- **Departures**: none added.
+
+**Review** (a fresh reviewer, given `tree.rs`, `block.rs`, the model, this note and
+`CONVENTIONS.md`): no false or vacuous theorem, and the model agrees with the Rust's code branch by
+branch. Five must-fixes, all applied: two docs said where the remainder and the gap go, which their
+theorems do not state; `run_good`'s doc cited the wrong theorem for "every used block is live";
+four `_needs_` theorems left out conditions; `setUnused_inv` had none for a real block. Of the
+nits, one declined: `Meets` constrains the OS's answer even when the operation does not ask, which
+its doc now says; such a run can be given `None`.
+
+**What step 6b needs**, from the review.
+- A composition of `Evolves` for three steps, each with a block of its own: `realloc`'s fallback
+  allocates, copies and frees.
+- The words of the free block in hand kept by `shift_inv` and `alignBlock_spec`: when
+  `realloc_aligned` grows into the previous block, the old data lies there.
+- `merge` of a used block into a free one, and of a free block into a used one, on the whole
+  invariant: `absorb_next` takes the block in hand.
+- In `World`, growth in place clears `wrote` on the bytes it adds, and a move carries the data.
+- Fuel for three insertions, not two, in `realloc_aligned`'s fallback.
+- The fallback passes on a size already normalized, which `alloc` normalizes again: one more case
+  to check against `MAX_ALLOCATION`.
