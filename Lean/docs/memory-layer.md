@@ -374,7 +374,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 3a ✅ | Theorem 3, the list ring; the read-after-write lemmas (§11) (2026-12-31) | — |
 | 3b-i ✅ | The tiling of one arena; theorem 2 for `link_after`, `split_block`, `shift_block`, `unlink` and the flag writes (§12) (2026-12-31, PR #48) | — |
 | 3b-ii ✅ | Theorem 2 for `add_block`; `Inv`'s layout parts over every arena, each primitive lifted to them; `grow` (§13) (2027-01-01, PR #49) | — |
-| 4a ✅ | The free tree on memory: the write-back's two obligations (§2), and `insert_counted` and `erase_counted` keep the tree, its groups and its keys (§14) (2027-01-01) | The heap layer's transfer theorems used |
+| 4a ✅ | The free tree on memory: the write-back's two obligations (§2), and `insert_counted` and `erase_counted` keep the tree, its groups and its keys (§14) (2027-01-01, PR #50) | The heap layer's transfer theorems used |
 | 4b | `Inv`'s store, tree and list parts; theorems 4 and 5 | — |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
 | 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
@@ -1064,7 +1064,7 @@ the arenas. No finding was declined.
 
 ## 14. Step 4a: plan and as built
 
-*Planned and built 2027-01-01. The plan as agreed comes first, then "As built".*
+*Planned and built 2027-01-01 (PR #50). The plan as agreed comes first, then "As built".*
 
 **Goal.** `tree.rs`'s free tree as it sits in the payloads of free blocks: `insert_counted` and
 `erase_counted`, run on the view and written back (§2), write only the indexed nodes' records
