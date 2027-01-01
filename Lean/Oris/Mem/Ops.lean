@@ -3,7 +3,7 @@ import Oris.Mem.Edit
 import Oris.Mem.Search
 
 /-!
-# The memory layer: `alloc` and `alloc_aligned`
+# The memory layer: `alloc`, `alloc_aligned` and `free`
 
 Step 6a of the memory layer (`Lean/docs/memory-layer.md`, theorem 7 of §4, and §17), over any
 memory with the two laws.
@@ -14,6 +14,7 @@ memory with the two laws.
   `None` for one of the two reasons `tree.rs` can have.
 - **`alloc_aligned`** (`allocAligned_spec`) does the same with an aligned payload, for any power of
   two.
+- **`free`** (`free_spec`) puts the block, with its free neighbours, in the cache.
 - Each keeps the invariant and the data of every other live allocation (`Evolves`): the first
   half of theorem 8.
 
@@ -649,5 +650,69 @@ theorem allocAligned_spec {s : State σ} {as : List Arena} {xs : List Addr} {fue
         have := alignmentOffs_lt (ofAddr (mem (base + 16))) align h0
         rw [run2]
         exact fin hI2 hn hp (by omega) (by rw [i2, e2]; exact Nat.le_refl _) (E1.trans E2) _
+
+/-! ## Theorem 7, `free` -/
+
+/-- **Theorem 7, `free`.** From the invariant with nothing in hand, `free` of a live payload
+succeeds and keeps it. The block, now unused or absorbed by the one before, is part of the free
+block that the cache then holds. Every other live allocation keeps its data (theorem 8), and no
+block became used. The fuel is one more than the number of indexed nodes. -/
+theorem free_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Nat} {p : Addr}
+    (h : Inv s as xs []) (hp : Payload s.m as p n) (hf : s.indexed.length + 1 ≤ fuel) :
+    ∃ s' as' xs' c, free fuel p s = some ((), s') ∧ Inv s' as' xs' [] ∧
+      (s'.mr = some c ∧ c ≤ headerOf p ∧ next s.m (headerOf p) ≤ next s'.m c) ∧
+      ¬ (Real as' (headerOf p) ∧ used s'.m (headerOf p) = true) ∧
+      s'.indexed.length ≤ s.indexed.length + 1 ∧
+      Evolves s as s' as' (some (headerOf p)) none := by
+  obtain ⟨hI1, E1⟩ := setUnused_inv h hp.real hp.used
+  have hbn : used (setUnused s.m (headerOf p)) (headerOf p) = false := used_setUnused_self _ _
+  have hbz : next (setUnused s.m (headerOf p)) (headerOf p) = next s.m (headerOf p) :=
+    next_setUnused _ _ _
+  have hrun : ∀ {s₁ s₂ : State σ} {c : Addr},
+      coalesceBlock fuel (headerOf p) { s with m := setUnused s.m (headerOf p) } = some (c, s₁) →
+      attach fuel (some c) s₁ = some ((), s₂) → free fuel p s = some ((), s₂) := by
+    intro s₁ s₂ c h1 h2
+    unfold free
+    rw [bind_run (show withMem _ s = some ((), _) from rfl), bind_run h1]; exact h2
+  have hbr := hp.real
+  generalize headerOf p = b at *
+  obtain ⟨s₁, xs₁, c, L, R, base, len, l, r, run1, e, hc, hnc, hI2, -, -, hco, hi1, hk1, hb1, e₁,
+    e₂, hD1, hD2, hlog1⟩ := coalesceBlock_spec hI1 (Nat.le_of_succ_le hf)
+  obtain ⟨s₂, xs₂, run2, hI3, hmr, hi2, hkh, hkp, es, hes, hlog2⟩ :=
+    attach_spec (bl := some c) (hand := []) hI2 hco (Nat.le_trans (Nat.succ_le_succ hi1) hf)
+  have E2 : Evolves { s with m := setUnused s.m b } as s₁
+      (L ++ ⟨base, len, l ++ c :: r⟩ :: R) none none := by
+    refine ⟨fun x hx hu _ => ?_, fun x hx hu => .inr ?_, fun hm => ?_, fun hb => ?_⟩
+    · obtain ⟨h1, h2, h3, h4⟩ := hk1 x hx hu
+      exact ⟨h1, h2, by rw [h3]; exact Nat.le_refl _, h4⟩
+    · obtain ⟨h1, h2⟩ := hb1 x hx
+      exact ⟨h1, h2 ▸ hu⟩
+    · rw [e] at hm
+      rw [span_edit, hm, hlog1]
+      have q1 := fun h => (hD1 h).quiet
+      have q2 := fun h => (hD2 h).quiet
+      split <;> split <;> simp_all [mapped, mappedStep]
+    · rw [e] at hb; exact blocks_edit (by simp) hb
+  have E3 : Evolves s₁ _ s₂ _ none none := .of_keeps hkh hkp
+    (fun c hc => (hI2.free_stored hc).2) (by rw [hlog2]; exact mapped_attached hes.quiet)
+  have hcr := ((hI2.hand_iff c).1 (by simp)).1
+  have hz1 := next_eq s.m b
+  refine ⟨s₂, _, xs₂, c, hrun run1 run2, hI3, ⟨hmr, ?_, ?_⟩, fun ⟨h1, h2⟩ => ?_,
+    Nat.le_trans hi2 (Nat.succ_le_succ hi1), (E1.trans E2).trans E3⟩
+  · rw [hc]; split
+    · exact Nat.le_refl _
+    · obtain ⟨a, ha, hba⟩ := hbr
+      have := (hI1.layout.tiled a ha).prev_bound hba
+      dsimp only [Addr] at *; omega
+  · rw [(hkh.fields hcr.header).next, hnc]
+    show next s.m b ≤ _
+    change _ ≤ if used (setUnused s.m b) (next (setUnused s.m b) b) = true then
+      next (setUnused s.m b) b else next (setUnused s.m b) (next (setUnused s.m b) b)
+    rw [hbz]; split
+    · exact Nat.le_refl _
+    · rw [next_eq _ (next s.m b)]; dsimp only [Addr] at *; omega
+  · rw [(hkh.fields h1.header).used, (hb1 b h1).2] at h2
+    change used (setUnused s.m b) b = true at h2
+    rw [hbn] at h2; cases h2
 
 end Oris.Mem

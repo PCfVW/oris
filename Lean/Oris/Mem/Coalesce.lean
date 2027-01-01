@@ -344,7 +344,8 @@ def nextFree (m : σ) (b : Addr) : List Addr := if used m (next m b) then [] els
 
 /-- **The first half of `coalesce_block`**: a free next neighbour is detached and merged into `b`,
 which is then followed by a used header. Nothing before `b` changes but its stores' links: each
-header there keeps its flag, size and `prev`, and is cached if and only if it was. -/
+header there keeps its flag, size and `prev`, and is cached if and only if it was. No block is new.
+-/
 theorem absorb_next [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base len b : Addr}
     {l r xs : List Addr}
     {fuel : Nat} (h : Inv s (L ++ ⟨base, len, l ++ b :: (nextFree s.m b ++ r)⟩ :: R) xs [b])
@@ -358,6 +359,8 @@ theorem absorb_next [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base l
       prev s₁.m b = prev s.m b ∧
       (∀ c, Header (L ++ ⟨base, len, l ++ b :: (nextFree s.m b ++ r)⟩ :: R) c →
         used s₁.m c = used s.m c ∧ (c < b → size s₁.m c = size s.m c ∧ prev s₁.m c = prev s.m c)) ∧
+      (∀ c, Real (L ++ ⟨base, len, l ++ b :: r⟩ :: R) c →
+        Real (L ++ ⟨base, len, l ++ b :: (nextFree s.m b ++ r)⟩ :: R) c) ∧
       (∀ c, c < b → (s₁.mr = some c ↔ s.mr = some c)) ∧
       s₁.indexed.length ≤ s.indexed.length ∧
       UsedKept s.m (L ++ ⟨base, len, l ++ b :: (nextFree s.m b ++ r)⟩ :: R)
@@ -371,7 +374,7 @@ theorem absorb_next [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base l
     rw [hnf, List.nil_append] at h
     rw [hnf, List.nil_append]
     exact ⟨s, xs, .inl ⟨rfl, rfl⟩, h, hu, by simp, rfl, fun _ _ => ⟨rfl, fun _ => ⟨rfl, rfl⟩⟩,
-      fun _ _ => Iff.rfl, Nat.le_refl _, .refl _ _, [], by simp, .inl ⟨rfl, rfl⟩⟩
+      fun _ => id, fun _ _ => Iff.rfl, Nat.le_refl _, .refl _ _, [], by simp, .inl ⟨rfl, rfl⟩⟩
   | false =>
     have hnf : nextFree s.m b = [next s.m b] := by simp [nextFree, hu]
     rw [hnf, List.singleton_append] at h
@@ -410,7 +413,8 @@ theorem absorb_next [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base l
     rw [fn.prev, hpn, fn.next] at hnx
     have hpd : prev d.m n = b := fn.prev.trans hpn
     have hnd : next d.m n = next s.m n := fn.next
-    refine ⟨_, xs₁, .inr ⟨rfl, d, hd, hm⟩, hIm, ?_, ?_, ?_, fun c hc => ?_, fun c hc => ?_, hlen,
+    refine ⟨_, xs₁, .inr ⟨rfl, d, hd, hm⟩, hIm, ?_, ?_, ?_, fun c hc => ?_, fun c hc => ?_,
+      fun c hc => ?_, hlen,
       (UsedKept.of_keeps hkh hku fun b hb => (h.free_stored hb).2).trans fun c hc huc => ?_,
       [e, .merge n], ?_,
       .inr ⟨rfl, e, hDe, rfl⟩⟩
@@ -424,6 +428,8 @@ theorem absorb_next [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base l
       refine ⟨f1.used.trans f2.used, fun hlt => ⟨?_, ?_⟩⟩
       · exact (f1.size (by rw [hpd]; dsimp only [Addr] at *; omega)).trans f2.size
       · exact (f1.prev (by rw [hnd]; dsimp only [Addr] at *; omega)).trans f2.prev
+    · have := ((hI'.layout.real_erase c).1 (by simpa using hc)).1
+      simpa using this
     · show d.mr = _ ↔ _
       rw [hmr]
       exact and_iff_left (by dsimp only [Addr] at *; omega)
@@ -441,7 +447,8 @@ theorem absorb_next [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base l
 returns the free block `c` that replaces, in its arena's list, `b` and its free neighbours: it
 starts where they start (`b`, or its free `prev`) and ends where they end. Both neighbours of `c`
 are used, so the run is maximal, and no two free neighbours are left. `c` is the only block in
-hand. Every used block survives with its payload. The events are, for the next neighbour and then
+hand. Every used block survives with its payload, and no block is new or changes its flag. The
+events are, for the next neighbour and then
 for the previous one, its `detach` and a `merge`, of the next neighbour and then of `b`. The fuel
 is the number of indexed nodes. That a free neighbour is in a store is needed
 (`coalesceBlock_spec_needs_stored`). -/
@@ -458,6 +465,8 @@ theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {
       Coalesced s'.m (L ++ ⟨base, len, l ++ c :: r⟩ :: R) [] ∧
       s'.indexed.length ≤ s.indexed.length ∧
       UsedKept s.m as s'.m (L ++ ⟨base, len, l ++ c :: r⟩ :: R) ∧
+      (∀ x, Real (L ++ ⟨base, len, l ++ c :: r⟩ :: R) x →
+        Real as x ∧ used s'.m x = used s.m x) ∧
       ∃ e₁ e₂, (used s.m (next s.m b) = false → Detached s (next s.m b) e₁) ∧
         (used s.m (prev s.m b) = false → Detached s (prev s.m b) e₂) ∧
         s'.log = s.log ++
@@ -479,7 +488,7 @@ theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {
   have hPh := h.layout.prev_header hbr
   have hPlt : prev s.m b < b := by
     have := ht.prev_bound (x := b) (by simp); dsimp only [Addr] at *; omega
-  obtain ⟨s₁, xs₁, run1, hI, hun, hnx, hpv, hhd, hmr, hlen, huk, es, hlog, hes⟩ :=
+  obtain ⟨s₁, xs₁, run1, hI, hun, hnx, hpv, hhd, hre, hmr, hlen, huk, es, hlog, hes⟩ :=
     absorb_next h hf
   obtain ⟨hup, hkp⟩ := hhd _ hPh
   obtain ⟨e₁, he₁, hes'⟩ : ∃ e₁, (used s.m (next s.m b) = false → Detached s (next s.m b) e₁) ∧
@@ -493,7 +502,8 @@ theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {
     refine ⟨s₁, xs₁, b, L, R, base, len, l, r,
       coalesceBlock_run run1 (.inl ⟨by rw [hpv, hup, hu], rfl, rfl⟩), by simp [prevFree, hu],
       by simp, hnx, hI, hpu, hun,
-      hI.coalesced.of_used hI.layout hun hpu, hlen, huk, e₁, .mr none, he₁,
+      hI.coalesced.of_used hI.layout hun hpu, hlen, huk,
+      fun x hx => ⟨hre x hx, (hhd x (hre x hx).header).1⟩, e₁, .mr none, he₁,
       fun h => (by cases h), by rw [hlog, hes']; simp⟩
   | false =>
     obtain ⟨l', rfl⟩ := ht.prev_free hu
@@ -550,7 +560,7 @@ theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {
       by simp [prevFree, hu, hp], by simp, (hnx2.1.trans fb.next).trans hnx, hIm, hpu, hnu,
       hIm.coalesced.of_used hIm.layout hnu hpu, Nat.le_trans hlen2 hlen,
       huk.trans ((UsedKept.of_keeps hkh hku fun b hb => (hI.free_stored hb).2).trans
-        fun c hc huc => ?_), e₁, e, he₁, fun _ => hDe', ?_⟩
+        fun c hc huc => ?_), fun x hx => ?_, e₁, e, he₁, fun _ => hDe', ?_⟩
     · have hne : c ≠ b := fun e => by
         rw [e, (hI2.free (b := b) (by simp [held])).2] at huc; cases huc
       have hne' : c ≠ p := fun e => by
@@ -558,6 +568,10 @@ theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {
       refine ⟨?_, (hfl c hc.header).used.trans huc, (hfl c hc.header).size (hpd ▸ hne'), hpay c hc⟩
       have := (hI2.layout.real_erase c).2 ⟨hc, hne⟩
       simpa using this
+    · have h1 := ((hI2.layout.real_erase x).1 (by simpa using hx)).1
+      have h2 := hre x h1
+      exact ⟨h2, (hfl x h1.header).used.trans ((hkh.fields h1.header).used.trans
+        (hhd x h2.header).1)⟩
     · show d.log ++ _ = _
       rw [hlog2, hlog, hes']; simp
 
