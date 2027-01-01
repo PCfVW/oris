@@ -42,6 +42,14 @@ structure Payload (m : σ) (as : List Arena) (p : Addr) (n : Nat) : Prop where
   used : used m (headerOf p) = true
   size : n ≤ (size m (headerOf p)).toNat
 
+/-- A payload is at a multiple of 16. -/
+theorem Payload.mod16 {m : σ} {as : List Arena} {p : Addr} {n : Nat} (hp : Payload m as p n)
+    (hL : Layout m as) : p % 16 = 0 := by
+  have h1 := hp.block
+  have h2 := (hL.header_bounds hp.real.header).2.1
+  rw [mem_eq] at h1
+  dsimp only [Addr] at *; omega
+
 /-- **Two payloads do not overlap.** -/
 theorem Payload.apart {m : σ} {as : List Arena} (hL : Layout m as) {p q : Addr} {n k : Nat}
     (hp : Payload m as p n) (hq : Payload m as q k) (hne : p ≠ q) : p + n ≤ q ∨ q + k ≤ p := by
@@ -426,7 +434,8 @@ theorem alignBlock_same {s : State σ} {fuel : Nat} {align : Usize} {b : Addr}
 
 /-- **The aligned block**: for a block in hand, between two used headers, with `sz` bytes left past
 its gap, the block in hand afterwards has at least `sz` bytes, a used header after it and, if the
-alignment is a power of two, an aligned payload. It is the only block in hand: the gap is not. -/
+alignment is a power of two, an aligned payload. It is the only block in hand: the gap is not. It
+ends where `b` did, and no word of its payload has changed. -/
 theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} {fuel : Nat}
     {sz align : Usize} (h : Inv s as xs [b]) (hn : used s.m (next s.m b) = true)
     (hp : used s.m (prev s.m b) = true) (h48 : 48 ≤ sz.toNat)
@@ -436,7 +445,9 @@ theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : A
       used s'.m (next s'.m c) = true ∧ sz.toNat ≤ (size s'.m c).toNat ∧
       (∀ k, align.toNat = 2 ^ k → (c + 16) % align.toNat = 0) ∧
       s'.indexed.length ≤ s.indexed.length + 1 ∧
-      Evolves s as s' as' none none := by
+      Evolves s as s' as' none none ∧
+      b ≤ c ∧ next s'.m c = next s.m b ∧
+      ∀ w, c + 16 ≤ w → w < next s.m b → rd s'.m w = rd s.m w := by
   obtain ⟨hr, hub, -⟩ := (h.hand_iff b).1 (by simp)
   have hz := h.layout.real_size hr
   have hb16 := h.layout.header_bounds hr.header
@@ -466,7 +477,7 @@ theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : A
   by_cases h56 : SPLIT_REMAINDER_MIN ≤ o
   · have h56' : 56 ≤ o.toNat := BitVec.le_def.1 h56
     obtain ⟨g1, g2, g3, -, -⟩ := alignedSplit_spec _ sz.toNat o (by omega) hsz h56' ho16
-    obtain ⟨s₁, run1, hI1, ⟨z1, u1, n1, n1', u1', pv, upv⟩, -, i1, E1⟩ :=
+    obtain ⟨s₁, run1, hI1, ⟨z1, u1, n1, n1', u1', pv, upv⟩, w1, i1, E1⟩ :=
       split_inv (n := o - BLOCK_HEADER) h (.inr (by simp)) (by omega) (by omega) (by omega)
     have e : b + 16 + (o - BLOCK_HEADER).toNat = b + o.toNat := by
       rw [g1]; dsimp only [Addr] at *; omega
@@ -479,26 +490,34 @@ theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : A
           (.inr (by rw [n1]; simp)) (.inl (by rw [pv, upv, hp]))) (by rw [i1]; exact hf)
     have E2 : Evolves s₁ _ s₂ _ none none := .of_keeps k2 p2
       (fun c hc => (hI1.free_stored hc).2) (by rw [hlog]; exact mapped_attached hes.quiet)
+    have hcs := ((hI1.hand_iff (b + 16 + (o - BLOCK_HEADER).toNat)).1 (by simp)).2.2
     have fc := k2.fields hcr1.header
     have hz1 := next_eq s₁.m (b + 16 + (o - BLOCK_HEADER).toNat)
     have hz0 := next_eq s.m b
     refine ⟨b + 16 + (o - BLOCK_HEADER).toNat, s₂, _, xs₂, ?_, hI2, ?_, ?_, ?_, ?_,
-      (E1.of_unused hub).trans E2⟩
+      (E1.of_unused hub).trans E2, by rw [e]; exact Nat.le_add_right _ _, fc.next.trans n1',
+      fun w h1 h2 => ?_⟩
     · rw [hsplit _ _ h56 run1 run2, (k2.fields hbr1.header).next, n1]
     · rw [fc.next, (k2.fields (hL1.next_header hcr1)).used, n1', u1', hn]
     · rw [fc.size]; rw [n1'] at hz1; dsimp only [Addr] at *; omega
     · rw [e, Nat.add_right_comm]; exact hoal
     · rw [← i1]; exact i2
+    · rw [p2 _ hcr1 hcs w h1 (by rw [n1'] at hz1; dsimp only [Addr] at *; omega)]
+      exact w1 w (by dsimp only [Addr] at *; omega) h2 (by dsimp only [Addr] at *; omega)
+        (by dsimp only [Addr] at *; omega)
   by_cases h0 : 0 < o
-  · obtain ⟨s', run, hI, ⟨z1, n1, u1⟩, i1, E⟩ := shift_inv h (by simp) (.inl hp) ho16 (by omega)
+  · obtain ⟨s', run, hI, ⟨z1, n1, u1⟩, w1, i1, E⟩ := shift_inv h (by simp) (.inl hp) ho16 (by omega)
     rw [List.erase_cons_head] at hI
     refine ⟨b + o.toNat, s', _, xs, (hshift h56 h0).trans run, hI, by rw [n1, u1, hn],
-      by rw [z1]; omega, by rw [Nat.add_right_comm]; exact hoal, by rw [i1]; exact Nat.le_succ _, E⟩
+      by rw [z1]; omega, by rw [Nat.add_right_comm]; exact hoal, by rw [i1]; exact Nat.le_succ _, E,
+      Nat.le_add_right _ _, n1, fun w h1 h2 => w1 w (by dsimp only [Addr] at *; omega) h2
+        (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)⟩
   · have hoz : o.toNat = 0 := by
       have := h0; rw [BitVec.lt_def] at this; simpa using this
     rw [hoz] at hoal hsz
     exact ⟨b, s, _, xs, hsame h56 h0, h, hn, hsz, hoal, Nat.le_succ _,
-      .of_keeps (ps := []) (fun _ _ => ⟨rfl, rfl⟩) (fun _ _ _ _ _ _ => rfl) (by simp) rfl⟩
+      .of_keeps (ps := []) (fun _ _ => ⟨rfl, rfl⟩) (fun _ _ _ _ _ _ => rfl) (by simp) rfl,
+      Nat.le_refl _, rfl, fun _ _ _ => rfl⟩
 
 omit [LawfulWordMem σ] in
 /-- `alloc_aligned` of a request that its guard refuses. -/
@@ -622,7 +641,7 @@ theorem allocAligned_spec {s : State σ} {as : List Arena} {xs : List Addr} {fue
           (∀ p k, r = some p → align.toNat = 2 ^ k → p % align.toNat = 0) ∧
           Returned s as s' as' size0.toNat why r := by
       intro b s₁ as₁ xs₁ hI hn hp hfit hi E1 why
-      obtain ⟨c, s₂, as₂, xs₂, run2, hI2, hn2, hz2, hal, hi2, E2⟩ :=
+      obtain ⟨c, s₂, as₂, xs₂, run2, hI2, hn2, hz2, hal, hi2, E2, -⟩ :=
         alignBlock_spec (fuel := fuel) hI hn hp h48 hfit (by omega)
       obtain ⟨s', as', xs', run3, hI', hP, hi3, E3⟩ := carve_spec (fuel := fuel) hI2 hn2 h16 h48 hz2
         (by omega)
@@ -653,35 +672,22 @@ theorem allocAligned_spec {s : State σ} {as : List Arena} {xs : List Addr} {fue
 
 /-! ## Theorem 7, `free` -/
 
-/-- **Theorem 7, `free`.** From the invariant with nothing in hand, `free` of a live payload
-succeeds and keeps it. The block, now unused or absorbed by the one before, is part of the free
-block that the cache then holds. Every other live allocation keeps its data (theorem 8), and no
-block became used. The fuel is one more than the number of indexed nodes. -/
-theorem free_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Nat} {p : Addr}
-    (h : Inv s as xs []) (hp : Payload s.m as p n) (hf : s.indexed.length + 1 ≤ fuel) :
-    ∃ s' as' xs' c, free fuel p s = some ((), s') ∧ Inv s' as' xs' [] ∧
-      (s'.mr = some c ∧ c ≤ headerOf p ∧ next s.m (headerOf p) ≤ next s'.m c) ∧
-      ¬ (Real as' (headerOf p) ∧ used s'.m (headerOf p) = true) ∧
+/-- **`coalesce_block`, then `attach`**: a block alone in hand goes back to the stores. The cache
+then holds a free block that covers it, and the used blocks are as they were, sizes included. The
+fuel is one more than the number of indexed nodes. -/
+theorem putBack_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel : Nat} {b : Addr}
+    (h : Inv s as xs [b]) (hf : s.indexed.length + 1 ≤ fuel) :
+    ∃ s' as' xs' c, (coalesceBlock fuel b >>= fun c => attach fuel (some c)) s = some ((), s') ∧
+      Inv s' as' xs' [] ∧ (s'.mr = some c ∧ c ≤ b ∧ next s.m b ≤ next s'.m c) ∧
       s'.indexed.length ≤ s.indexed.length + 1 ∧
-      Evolves s as s' as' (some (headerOf p)) none := by
-  obtain ⟨hI1, E1⟩ := setUnused_inv h hp.real hp.used
-  have hbn : used (setUnused s.m (headerOf p)) (headerOf p) = false := used_setUnused_self _ _
-  have hbz : next (setUnused s.m (headerOf p)) (headerOf p) = next s.m (headerOf p) :=
-    next_setUnused _ _ _
-  have hrun : ∀ {s₁ s₂ : State σ} {c : Addr},
-      coalesceBlock fuel (headerOf p) { s with m := setUnused s.m (headerOf p) } = some (c, s₁) →
-      attach fuel (some c) s₁ = some ((), s₂) → free fuel p s = some ((), s₂) := by
-    intro s₁ s₂ c h1 h2
-    unfold free
-    rw [bind_run (show withMem _ s = some ((), _) from rfl), bind_run h1]; exact h2
-  have hbr := hp.real
-  generalize headerOf p = b at *
+      (∀ x, Real as x → used s.m x = true → size s'.m x = size s.m x) ∧
+      Evolves s as s' as' none none := by
+  obtain ⟨hbr, -⟩ := h.free (b := b) (by simp [held])
   obtain ⟨s₁, xs₁, c, L, R, base, len, l, r, run1, e, hc, hnc, hI2, -, -, hco, hi1, hk1, hb1, e₁,
-    e₂, hD1, hD2, hlog1⟩ := coalesceBlock_spec hI1 (Nat.le_of_succ_le hf)
+    e₂, hD1, hD2, hlog1⟩ := coalesceBlock_spec h (Nat.le_of_succ_le hf)
   obtain ⟨s₂, xs₂, run2, hI3, hmr, hi2, hkh, hkp, es, hes, hlog2⟩ :=
     attach_spec (bl := some c) (hand := []) hI2 hco (Nat.le_trans (Nat.succ_le_succ hi1) hf)
-  have E2 : Evolves { s with m := setUnused s.m b } as s₁
-      (L ++ ⟨base, len, l ++ c :: r⟩ :: R) none none := by
+  have E2 : Evolves s as s₁ (L ++ ⟨base, len, l ++ c :: r⟩ :: R) none none := by
     refine ⟨fun x hx hu _ => ?_, fun x hx hu => .inr ?_, fun hm => ?_, fun hb => ?_⟩
     · obtain ⟨h1, h2, h3, h4⟩ := hk1 x hx hu
       exact ⟨h1, h2, by rw [h3]; exact Nat.le_refl _, h4⟩
@@ -697,23 +703,40 @@ theorem free_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Na
     (fun c hc => (hI2.free_stored hc).2) (by rw [hlog2]; exact mapped_attached hes.quiet)
   have hcr := ((hI2.hand_iff c).1 (by simp)).1
   have hz1 := next_eq s.m b
-  refine ⟨s₂, _, xs₂, c, hrun run1 run2, hI3, ⟨hmr, ?_, ?_⟩, fun ⟨h1, h2⟩ => ?_,
-    Nat.le_trans hi2 (Nat.succ_le_succ hi1), (E1.trans E2).trans E3⟩
+  refine ⟨s₂, _, xs₂, c, (bind_run run1).trans run2, hI3, ⟨hmr, ?_, ?_⟩,
+    Nat.le_trans hi2 (Nat.succ_le_succ hi1), fun x hx hu => ?_, E2.trans E3⟩
   · rw [hc]; split
     · exact Nat.le_refl _
     · obtain ⟨a, ha, hba⟩ := hbr
-      have := (hI1.layout.tiled a ha).prev_bound hba
+      have := (h.layout.tiled a ha).prev_bound hba
       dsimp only [Addr] at *; omega
   · rw [(hkh.fields hcr.header).next, hnc]
-    show next s.m b ≤ _
-    change _ ≤ if used (setUnused s.m b) (next (setUnused s.m b) b) = true then
-      next (setUnused s.m b) b else next (setUnused s.m b) (next (setUnused s.m b) b)
-    rw [hbz]; split
+    split
     · exact Nat.le_refl _
     · rw [next_eq _ (next s.m b)]; dsimp only [Addr] at *; omega
-  · rw [(hkh.fields h1.header).used, (hb1 b h1).2] at h2
-    change used (setUnused s.m b) b = true at h2
-    rw [hbn] at h2; cases h2
+  · obtain ⟨h1, -, h3, -⟩ := hk1 x hx hu
+    exact (hkh.fields h1.header).size.trans (BitVec.eq_of_toNat_eq (by rw [h3]))
+
+/-- **Theorem 7, `free`.** From the invariant with nothing in hand, `free` of a live payload
+succeeds and keeps it. The block, now unused or absorbed by the one before, is part of the free
+block that the cache then holds. Every other live allocation keeps its data (theorem 8), and no
+block became used. The fuel is one more than the number of indexed nodes. -/
+theorem free_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Nat} {p : Addr}
+    (h : Inv s as xs []) (hp : Payload s.m as p n) (hf : s.indexed.length + 1 ≤ fuel) :
+    ∃ s' as' xs' c, free fuel p s = some ((), s') ∧ Inv s' as' xs' [] ∧
+      (s'.mr = some c ∧ c ≤ headerOf p ∧ next s.m (headerOf p) ≤ next s'.m c) ∧
+      ¬ (Real as' (headerOf p) ∧ used s'.m (headerOf p) = true) ∧
+      s'.indexed.length ≤ s.indexed.length + 1 ∧
+      Evolves s as s' as' (some (headerOf p)) none := by
+  obtain ⟨hI1, E1⟩ := setUnused_inv h hp.real hp.used
+  obtain ⟨s', as', xs', c, run, hI, ⟨h1, h2, h3⟩, hi, -, E2⟩ := putBack_spec hI1 hf
+  refine ⟨s', as', xs', c, ?_, hI, ⟨h1, h2, ?_⟩, fun ⟨h4, h5⟩ => ?_, hi, E1.trans E2⟩
+  · unfold free
+    rw [bind_run (show withMem _ s = some ((), _) from rfl)]; exact run
+  · rw [← next_setUnused s.m (headerOf p) (headerOf p)]; exact h3
+  · obtain ⟨-, h6⟩ := (E2.back _ h4 h5).resolve_left (by simp)
+    change used (setUnused s.m (headerOf p)) (headerOf p) = true at h6
+    rw [used_setUnused_self] at h6; cases h6
 
 /-! ## Each condition is needed
 
@@ -764,6 +787,15 @@ private theorem first_answer {align : Usize} (h : growSize (112 + align) = 65536
   rw [h]
   exact ⟨by decide, by decide, by simp⟩
 
+/-- 48 is no power of two. Also for `Mem/Run.lean`'s and `Mem/Router.lean`'s theorems. -/
+theorem not_power_48 : ¬ ∃ k, (48 : Usize).toNat = 2 ^ k := fun ⟨k, hk⟩ => by
+  change 48 = 2 ^ k at hk
+  by_cases h : k < 6
+  · have : ∀ k < 6, 48 ≠ 2 ^ k := by decide
+    exact this k h hk
+  · have := Nat.pow_le_pow_right (n := 2) (by decide) (Nat.le_of_not_lt h)
+    omega
+
 /-- **The alignment clause of `allocAligned_spec` needs a power of two.** From an empty tree, 100
 bytes aligned to 48 come back at 65600, 32 past a multiple of 48. -/
 theorem allocAligned_spec_needs_power :
@@ -773,15 +805,9 @@ theorem allocAligned_spec_needs_power :
         OsAnswer base (growSize (sz + 48)).toNat (([] : List Arena).map Arena.span)) ∧
       (State.empty : State Mem).indexed.length + 2 ≤ 2 ∧ (¬ ∃ k, (48 : Usize).toNat = 2 ^ k) ∧
       ∃ s', allocAligned 2 (some 65536) 100 48 (State.empty : State Mem) = some (some 65600, s') ∧
-        ¬ 65600 % (48 : Usize).toNat = 0 := by
-  refine ⟨inv_empty, by decide, fun b sz e hs _ => first_answer (by decide +kernel) b sz e hs,
-    Nat.le_refl _, fun ⟨k, hk⟩ => ?_, _, rfl, by decide⟩
-  change 48 = 2 ^ k at hk
-  by_cases h : k < 6
-  · have : ∀ k < 6, 48 ≠ 2 ^ k := by decide
-    exact this k h hk
-  · have := Nat.pow_le_pow_right (n := 2) (by decide) (Nat.le_of_not_lt h)
-    omega
+        ¬ 65600 % (48 : Usize).toNat = 0 :=
+  ⟨inv_empty, by decide, fun b sz e hs _ => first_answer (by decide +kernel) b sz e hs,
+    Nat.le_refl _, not_power_48, _, rfl, by decide⟩
 
 /-- **`allocAligned_spec` needs an alignment that is not 0.** From an empty tree, with alignment 0,
 the gap wraps to `2^64 - 65568`, and the payload returned, at `2^64`, is no block's. -/

@@ -30,9 +30,11 @@ import Oris.Mem.Coalesce
 import Oris.Mem.Edit
 import Oris.Mem.Search
 import Oris.Mem.Ops
+import Oris.Mem.Realloc
 import Oris.Mem.Run
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem
 import Oris.Mem.Route
+import Oris.Mem.Router
 import Oris.Mem

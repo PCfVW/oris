@@ -4,7 +4,8 @@ import Oris.Mem.Coalesce
 /-!
 # The memory layer: the layout edits keep the invariant
 
-Step 6a of the memory layer (`Lean/docs/memory-layer.md`, §17), over any memory with the two laws.
+Steps 6a and 6b of the memory layer (`Lean/docs/memory-layer.md`, §17 and §18), over any memory
+with the two laws.
 `Mem/Layout.lean` shows that `split`, `shift`, `set_used`, `set_unused` and `grow` keep the layout.
 Here each keeps the whole invariant, its stores included.
 
@@ -13,6 +14,10 @@ Here each keeps the whole invariant, its stores included.
 - **The edits**: `split_inv`, `shift_inv`, `setUsed_inv`, `setUnused_inv`, `grow_inv`. None may
   touch a stored block: `split_inv_needs_unstored`, `shift_inv_needs_hand`, `shift_inv_needs_prev`,
   `setUsed_inv_needs_hand`, `setUnused_inv_needs_used`.
+- **`merge`** (`join_inv`): two consecutive blocks become one, `merge_inv` with what it does to the
+  used blocks.
+- **A copy into a used block** (`copyWords_inv`, `copyWords_rd`): several such writes, and the words
+  it leaves.
 - **The program's write** (`write_inv`): inside a used block's payload it disturbs nothing; outside,
   it may (`write_inv_needs_used`, `write_inv_needs_real`).
 - **What an operation does to the used blocks** (`Evolves`): each keeps its data, and none appears
@@ -59,37 +64,41 @@ structure Evolves (s : State σ) (as : List Arena) (s' : State σ) (as' : List A
   /-- If every arena had a real block, every arena still has one. -/
   blocks : (∀ a ∈ as, a.blocks ≠ []) → ∀ a ∈ as', a.blocks ≠ []
 
-/-- A step, then one that only keeps. -/
-theorem Evolves.trans {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena} {out new : Option Addr}
-    (h : Evolves s₁ as₁ s₂ as₂ out new) (h' : Evolves s₂ as₂ s₃ as₃ none none) :
+/-- **Two steps in a row**, whatever each excepts and adds: `out` must cover the blocks used at the
+start that either step excepts, and `new` the blocks used at the end that either step adds. -/
+theorem Evolves.comp {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena}
+    {out out₁ out₂ new new₁ new₂ : Option Addr} (h : Evolves s₁ as₁ s₂ as₂ out₁ new₁)
+    (h' : Evolves s₂ as₂ s₃ as₃ out₂ new₂)
+    (ho : ∀ b, Real as₁ b → used s₁.m b = true → out ≠ some b → out₁ ≠ some b ∧ out₂ ≠ some b)
+    (hn : ∀ b, Real as₃ b → used s₃.m b = true → new₁ = some b ∨ new₂ = some b →
+      new = some b ∨ (Real as₁ b ∧ used s₁.m b = true)) :
     Evolves s₁ as₁ s₃ as₃ out new where
-  kept b hb hu ho := by
-    obtain ⟨r2, u2, z2, w2⟩ := h.kept b hb hu ho
-    obtain ⟨r3, u3, z3, w3⟩ := h'.kept b r2 u2 (by simp)
+  kept b hb hu hb' := by
+    obtain ⟨o1, o2⟩ := ho b hb hu hb'
+    obtain ⟨r2, u2, z2, w2⟩ := h.kept b hb hu o1
+    obtain ⟨r3, u3, z3, w3⟩ := h'.kept b r2 u2 o2
     exact ⟨r3, u3, Nat.le_trans z2 z3, fun w h1 h2 =>
       (w3 w h1 (by dsimp only [Addr] at *; omega)).trans (w2 w h1 h2)⟩
   back b hb hu := by
     rcases h'.back b hb hu with e | ⟨r, u⟩
-    · cases e
-    · exact h.back b r u
+    · exact hn b hb hu (.inr e)
+    · rcases h.back b r u with e | e
+      · exact hn b hb hu (.inl e)
+      · exact .inr e
   arenas := h'.arenas ∘ h.arenas
   blocks := h'.blocks ∘ h.blocks
+
+/-- A step, then one that only keeps. -/
+theorem Evolves.trans {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena} {out new : Option Addr}
+    (h : Evolves s₁ as₁ s₂ as₂ out new) (h' : Evolves s₂ as₂ s₃ as₃ none none) :
+    Evolves s₁ as₁ s₃ as₃ out new :=
+  h.comp h' (fun _ _ _ e => ⟨e, by simp⟩) fun _ _ _ e => e.imp id fun e => by cases e
 
 /-- A step that only keeps, then another. -/
 theorem Evolves.after {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena} {out new : Option Addr}
     (h : Evolves s₁ as₁ s₂ as₂ none none) (h' : Evolves s₂ as₂ s₃ as₃ out new) :
-    Evolves s₁ as₁ s₃ as₃ out new where
-  kept b hb hu ho := by
-    obtain ⟨r2, u2, z2, w2⟩ := h.kept b hb hu (by simp)
-    obtain ⟨r3, u3, z3, w3⟩ := h'.kept b r2 u2 ho
-    exact ⟨r3, u3, Nat.le_trans z2 z3, fun w h1 h2 =>
-      (w3 w h1 (by dsimp only [Addr] at *; omega)).trans (w2 w h1 h2)⟩
-  back b hb hu := by
-    rcases h'.back b hb hu with e | ⟨r, u⟩
-    · exact .inl e
-    · exact .inr ((h.back b r u).resolve_left (by simp))
-  arenas := h'.arenas ∘ h.arenas
-  blocks := h'.blocks ∘ h.blocks
+    Evolves s₁ as₁ s₃ as₃ out new :=
+  h.comp h' (fun _ _ _ e => ⟨by simp, e⟩) fun _ _ _ e => e.elim (fun e => by cases e) .inl
 
 /-- Excepting a block that was not used excepts nothing. -/
 theorem Evolves.of_unused {s s' : State σ} {as as' : List Arena} {b : Addr} {new : Option Addr}
@@ -369,8 +378,9 @@ theorem shiftBlock_frame {m : σ} {base len b : Addr} {l r : List Addr} {offs : 
   exact rd_wr_of_ne h2
 
 /-- **`split` keeps the invariant**: the block `b`, used or in hand, keeps `n` bytes, and the new
-block after it, unused, is in hand. The first `n` bytes of `b`'s payload are the same. Under
-`split_layout`'s conditions. That `b` is in no store is needed (`split_inv_needs_unstored`). -/
+block after it, unused, is in hand. Every word of `b`'s old payload is the same but the two of the
+new header. Under `split_layout`'s conditions. That `b` is in no store is needed
+(`split_inv_needs_unstored`). -/
 theorem split_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs hand : List Addr}
     {n : Usize} (h : Inv s (L ++ ⟨base, len, l ++ b :: r⟩ :: R) xs hand)
     (hb : used s.m b = true ∨ b ∈ hand)
@@ -382,7 +392,8 @@ theorem split_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
         next s'.m b = b + 16 + n.toNat ∧ next s'.m (b + 16 + n.toNat) = next s.m b ∧
         used s'.m (next s.m b) = used s.m (next s.m b) ∧ prev s'.m b = prev s.m b ∧
         used s'.m (prev s.m b) = used s.m (prev s.m b)) ∧
-      (∀ w, b + 16 ≤ w → w < b + 16 + n.toNat → rd s'.m w = rd s.m w) ∧
+      (∀ w, b + 16 ≤ w → w < next s.m b → w ≠ b + 16 + n.toNat → w ≠ b + 16 + n.toNat + 8 →
+        rd s'.m w = rd s.m w) ∧
       s'.indexed = s.indexed ∧
       Evolves s (L ++ ⟨base, len, l ++ b :: r⟩ :: R) s'
         (L ++ ⟨base, len, l ++ b :: (b + 16 + n.toNat) :: r⟩ :: R) (some b) none := by
@@ -435,7 +446,9 @@ theorem split_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
   refine ⟨_, hrun, h.relayout hL' (h.counted.edit rfl) rfl rfl (fun w hw => ?_) (fun d hd => ?_)
     (fun d => ?_) (List.nodup_cons.2 ⟨fun hm => hcn ((h.hand_iff c).1 hm).1.header,
       (List.nodup_append.1 h.once).2.1⟩) fun d hd h1 h2 => ?_,
-    ⟨hzb, hub, hnb, ?_, hus _ hN, ?_, hus _ (hL.prev_header hbr)⟩, fun w h1 h2 => ?_, rfl, ?_, ?_,
+    ⟨hzb, hub, hnb, ?_, hus _ hN, ?_, hus _ (hL.prev_header hbr)⟩,
+    fun w h1 h2 h3 h4 => fr w h3 h4 (Nat.ne_of_lt h2) (by dsimp only [Addr] at *; omega), rfl,
+    ?_, ?_,
     fun e => ?_, blocks_edit (by simp)⟩
   · exact fr w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
       (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
@@ -472,8 +485,6 @@ theorem split_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
     rw [next_eq]; dsimp only [Addr] at *; omega
   · exact hdr_of_rd.1 (fr b (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
       (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega))
-  · exact fr w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
-      (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
   · intro d hd hu ho
     have hne : d ≠ b := fun e => ho (by rw [e])
     exact ⟨(hre d).2 (.inr hd), (hus d hd.header).trans hu,
@@ -487,9 +498,9 @@ theorem split_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
     exact span_edit
 
 /-- **`shift` keeps the invariant**: the block `b`, in hand, starts `offs` bytes later, still in
-hand, and the block before it, used or in hand, is `offs` bytes longer. Under `shift_layout`'s
-conditions. That neither is in a store is needed (`shift_inv_needs_hand`,
-`shift_inv_needs_prev`). -/
+hand, and the block before it, used or in hand, is `offs` bytes longer. Every word of `b`'s old
+payload is the same but the two of the moved header. Under `shift_layout`'s conditions. That neither
+is in a store is needed (`shift_inv_needs_hand`, `shift_inv_needs_prev`). -/
 theorem shift_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs hand : List Addr}
     {offs : Usize} (h : Inv s (L ++ ⟨base, len, l ++ b :: r⟩ :: R) xs hand) (hb : b ∈ hand)
     (hp : used s.m (prev s.m b) = true ∨ prev s.m b ∈ hand)
@@ -500,6 +511,8 @@ theorem shift_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
       ((size s'.m (b + offs.toNat)).toNat = (size s.m b).toNat - offs.toNat ∧
         next s'.m (b + offs.toNat) = next s.m b ∧
         used s'.m (next s.m b) = used s.m (next s.m b)) ∧
+      (∀ w, b + 16 ≤ w → w < next s.m b → w ≠ b + offs.toNat → w ≠ b + offs.toNat + 8 →
+        rd s'.m w = rd s.m w) ∧
       s'.indexed = s.indexed ∧
       Evolves s (L ++ ⟨base, len, l ++ b :: r⟩ :: R) s'
         (L ++ ⟨base, len, l ++ (b + offs.toNat) :: r⟩ :: R) none none := by
@@ -559,7 +572,9 @@ theorem shift_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
   have hNb : next s.m b ≠ b := by dsimp only [Addr] at *; omega
   refine ⟨_, hrun, h.relayout hL' (h.counted.edit rfl) rfl rfl (fun w hw => ?_) (fun d hd => ?_)
     (fun d => ?_) (List.nodup_cons.2 ⟨fun hm => ?_, hnh.erase _⟩) fun d hd h1 h2 => ?_,
-    ⟨hzc, ?_, hus _ hN hNb⟩, rfl, ?_, ?_, fun e => ?_, blocks_edit (by simp)⟩
+    ⟨hzc, ?_, hus _ hN hNb⟩,
+    fun w h1 h2 h3 h4 => fr w h3 h4 (Nat.ne_of_lt h2) (by dsimp only [Addr] at *; omega), rfl,
+    ?_, ?_, fun e => ?_, blocks_edit (by simp)⟩
   · exact fr w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
       (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
   · have hdr := (h.free_stored hd).1
@@ -623,6 +638,67 @@ theorem shift_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
     · rw [e, huc] at hu; cases hu
     · exact .inr ⟨hd, (hus d hd.header hne).symm.trans hu⟩
   · rw [show mapped (s.log ++ [.shift b offs]) = mapped s.log from mapped_snoc _ _, ← e]
+    exact span_edit
+
+/-! ## `merge` -/
+
+/-- **`merge` joins two consecutive blocks**: `merge_inv`, read on the list `p`, `t`, with what it
+does to the used blocks. `t` is in no store (used, or in hand), and so is `p`. Afterwards `p` covers
+both, keeps its flag, and no word of either payload nor any other size has changed. A used `t` is
+used no more, which `out` must say. -/
+theorem join_inv {s : State σ} {L R : List Arena} {base len p t : Addr} {l r xs hand : List Addr}
+    {out : Option Addr} (h : Inv s (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) xs hand)
+    (ht : used s.m t = true ∨ t ∈ hand) (hp : used s.m p = true ∨ p ∈ hand)
+    (ho : used s.m t = true → out = some t) :
+    ∃ s', merge t s = some ((), s') ∧
+      Inv s' (L ++ ⟨base, len, l ++ p :: r⟩ :: R) xs (hand.erase t) ∧
+      (next s'.m p = next s.m t ∧ used s'.m p = used s.m p ∧
+        (size s'.m p).toNat = (size s.m p).toNat + 16 + (size s.m t).toNat ∧
+        prev s'.m p = prev s.m p ∧ used s'.m (prev s.m p) = used s.m (prev s.m p) ∧
+        used s'.m (next s.m t) = used s.m (next s.m t)) ∧
+      (∀ b, Real (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) b → ∀ w, b + 16 ≤ w →
+        w < b + 16 + (size s.m b).toNat → rd s'.m w = rd s.m w) ∧
+      (∀ c, Header (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) c → c ≠ p →
+        size s'.m c = size s.m c) ∧
+      s'.indexed = s.indexed ∧ s'.mr = s.mr ∧
+      Evolves s (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) s'
+        (L ++ ⟨base, len, l ++ p :: r⟩ :: R) out none := by
+  have hL := h.layout
+  have hT : Tiled s.m base len (l ++ p :: t :: r) := hL.tiled ⟨base, len, _⟩ (by simp)
+  obtain ⟨-, -, hpp, B, hB⟩ := hT.around
+  have hnp : next s.m p = t := (List.cons.inj hB).1.symm
+  rw [hnp] at hpp
+  have e : l ++ p :: t :: r = (l ++ [p]) ++ t :: r := by simp
+  have e' : l ++ p :: r = (l ++ [p]) ++ r := by simp
+  have hpr : Real (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) p := real_mid.2 (.inl (by simp))
+  have htr : Real (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) t := real_mid.2 (.inl (by simp))
+  have hre : ∀ c, Real (L ++ ⟨base, len, l ++ p :: r⟩ :: R) c ↔
+      Real (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) c ∧ c ≠ t := fun c => by
+    rw [e']; rw [e] at hL ⊢; exact hL.real_erase c
+  obtain ⟨m', run, hI, ⟨hn, hu⟩, hk, hw⟩ := merge_inv (e ▸ h) ht (by rw [hpp]; exact hp)
+  rw [← e] at hk hw
+  rw [← e'] at hI
+  rw [hpp] at hn hu
+  have n1 := next_eq s.m p
+  have n2 := next_eq s.m t
+  have n3 := next_eq m' p
+  have hz : (size m' p).toNat = (size s.m p).toNat + 16 + (size s.m t).toNat := by
+    rw [hn, n2] at n3; rw [hnp] at n1; dsimp only [Addr] at *; omega
+  refine ⟨_, run, hI, ⟨hn, hu, hz, (hk p hpr.header).prev ?_, (hk _ (hL.prev_header hpr)).used,
+    (hk _ (hL.next_header htr)).used⟩, hw, fun c hc hcp => (hk c hc).size (by rw [hpp]; exact hcp),
+    rfl, rfl, ?_, ?_, fun hm => ?_, blocks_edit (by simp)⟩
+  · rw [n2]; rw [hnp] at n1; dsimp only [Addr] at *; omega
+  · intro d hd hdu hdo
+    have hne : d ≠ t := fun e => hdo (by rw [e]; exact ho (e ▸ hdu))
+    refine ⟨(hre d).2 ⟨hd, hne⟩, (hk d hd.header).used.trans hdu, ?_, hw d hd⟩
+    by_cases hdp : d = p
+    · rw [hdp]; show _ ≤ (size m' p).toNat; omega
+    · exact Nat.le_of_eq (congrArg BitVec.toNat
+        ((hk d hd.header).size (by rw [hpp]; exact hdp))).symm
+  · intro d hd hdu
+    have hd := ((hre d).1 hd).1
+    exact .inr ⟨hd, (hk d hd.header).used.symm.trans hdu⟩
+  · rw [show mapped (s.log ++ [.merge t]) = mapped s.log from mapped_snoc _ _, ← hm]
     exact span_edit
 
 /-! ## `grow` -/
@@ -765,12 +841,82 @@ theorem write_inv {s : State σ} {as : List Arena} {xs hand : List Addr} {a b : 
     exact ⟨hc, f.used.trans hcu, Nat.le_of_eq (congrArg BitVec.toNat f.size).symm,
       hpay c hc fun hm => ho (by rw [List.mem_singleton.1 hm])⟩
 
+/-! ## A copy into a block -/
+
+omit [LawfulWordMem σ] in
+/-- One more word. -/
+theorem copyWords_succ (m : σ) (dst src n : Nat) : copyWords m dst src (n + 1) =
+    wr (copyWords m dst src n) (dst + 8 * n) (rd (copyWords m dst src n) (src + 8 * n)) := by
+  unfold copyWords; rw [List.range_succ, List.foldl_append]; rfl
+
+/-- A copy changes no word but those it writes, whatever the order of the ranges. -/
+theorem copyWords_frame (m : σ) {dst src n w : Nat} (hw : ∀ i, i < n → w ≠ dst + 8 * i) :
+    rd (copyWords m dst src n) w = rd m w := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    rw [copyWords_succ, rd_wr_of_ne (hw n (Nat.lt_succ_self n))]
+    exact ih fun i hi => hw i (Nat.lt_succ_of_lt hi)
+
+/-- **What a copy of `n` words brings**: the words of the source, as they were before it, if it goes
+down, or between ranges that do not overlap. That order of the ranges is needed
+(`copyWords_rd_needs_order`). -/
+theorem copyWords_rd (m : σ) {dst src n : Nat} (h : dst ≤ src ∨ src + 8 * n ≤ dst) {i : Nat}
+    (hi : i < n) : rd (copyWords m dst src n) (dst + 8 * i) = rd m (src + 8 * i) := by
+  induction n with
+  | zero => exact absurd hi (Nat.not_lt_zero i)
+  | succ n ih =>
+    rw [copyWords_succ]
+    rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hi) with e | rfl
+    · have hne : dst + 8 * i ≠ dst + 8 * n := by omega
+      rw [rd_wr_of_ne hne, ih (by omega) e]
+    · rw [LawfulWordMem.rd_wr_self]
+      exact copyWords_frame m fun j hj => by omega
+
+/-- **A copy into a used block's payload does not disturb `tree.rs`**, whatever the source: each of
+its writes is one that `write_inv` allows. -/
+theorem copyWords_inv {s : State σ} {as : List Arena} {xs hand : List Addr} {b : Addr}
+    {dst src n : Nat} (h : Inv s as xs hand) (hr : Real as b) (hu : used s.m b = true)
+    (h1 : b + 16 ≤ dst) (h2 : dst + 8 * n ≤ b + 16 + (size s.m b).toNat) :
+    Inv { s with m := copyWords s.m dst src n } as xs hand ∧
+      KeepsHeaders s.m (copyWords s.m dst src n) as ∧
+      Evolves s as { s with m := copyWords s.m dst src n } as (some b) none := by
+  induction n with
+  | zero =>
+    exact ⟨h, fun _ _ => ⟨rfl, rfl⟩, fun c hc hcu _ => ⟨hc, hcu, Nat.le_refl _, fun _ _ _ => rfl⟩,
+      fun c hc hcu => .inr ⟨hc, hcu⟩, id, id⟩
+  | succ n ih =>
+    obtain ⟨hI, hk, hE⟩ := ih (by omega)
+    have f := hk.fields hr.header
+    obtain ⟨s', e, hI', hk', -, -, -, hE'⟩ := write_inv (a := dst + 8 * n)
+      (v := rd (copyWords s.m dst src n) (src + 8 * n)) hI hr (f.used.trans hu)
+      (by dsimp only [Addr] at *; omega)
+      (by show _ < b + 16 + (size (copyWords s.m dst src n) b).toNat
+          rw [f.size]; dsimp only [Addr] at *; omega)
+    have e' := (congrArg Prod.snd (Option.some.inj e)).symm
+    subst e'
+    rw [copyWords_succ]
+    refine ⟨hI', fun c hc => ⟨(hk' c hc).1.trans (hk c hc).1, (hk' c hc).2.trans (hk c hc).2⟩,
+      hE.comp hE' (fun c _ _ hne => ⟨hne, hne⟩) fun c _ _ hc => ?_⟩
+    rcases hc with hc | hc <;> cases hc
+
 /-! ## Each condition is needed
 
 The conditions on sizes and offsets are those of `splitBlock_tiled` and `shiftBlock_tiled`, whose
 `_needs_` theorems are in `Mem/Tiled.lean`. `grow_inv`'s are `grow_spec`'s: `Mem/Layout.lean` shows
 its size and its disjoint answer needed, and says why the answer's page and bound have none. Below
-are the conditions on the stores. -/
+are the conditions on the stores, and on the order of a copy. `copyWords_inv`'s conditions are
+`write_inv`'s, for each word. -/
+
+/-- Words for `copyWords_rd_needs_order`: 1 at address 0, 2 at address 8. -/
+private noncomputable def cexWords : Mem := fun a => if a = 0 then 1 else if a = 8 then 2 else 0
+
+/-- **`copyWords_rd` needs the order of the ranges**: copying two words one word up, the first write
+overwrites the second word before it is read. -/
+theorem copyWords_rd_needs_order :
+    ¬ ((8 : Nat) ≤ 0 ∨ 0 + 8 * 2 ≤ 8) ∧
+      rd (copyWords cexWords 8 0 2) (8 + 8 * 1) ≠ rd cexWords (0 + 8 * 1) :=
+  ⟨by decide, by decide +kernel⟩
 
 /-- `split_inv_needs_unstored`'s state before its one `attach`: 65552 (size 304), free and cached;
 the rest used. -/
