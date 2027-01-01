@@ -13,6 +13,8 @@ and comparison, with the fuel that suffices.
   (`inOrder_sorted`). `FirstIn p l r`: `r` is the first address of `l` that satisfies `p`.
 - **The bounds** (`lowerBound_spec`, `upperBound_spec`): the first node of the walk whose key is not
   below `k`, or is above `k`. Fuel: the tree's depth plus one.
+- **The walk** (`succ_spec`): `succ` returns the next node of the walk, duplicates included, or the
+  sentinel after the last. Fuel: the tree's depth. `next_spec`: `next` stays in the group.
 -/
 
 namespace Oris.RB
@@ -235,6 +237,174 @@ theorem inOrder_sorted [Std.TransCmp cmp] (ho : t.Ordered fun a b => cmp (key a)
     decide
 
 end Bounds
+
+/-! ## `succ` and `next` -/
+
+section Walk
+
+variable {h : Heap} {head : Addr} {t : RBNode Addr} {g : Addr → List Addr}
+
+/-- A node of a tree is not nil. -/
+private theorem Rep.isNil_false {a p : Addr} {s : Side} (hr : Rep h head a p s t)
+    (ha : a ≠ head) : isNil h a = false := by
+  cases hr with
+  | nil => exact absurd rfl ha
+  | node ha hn hp hs hc hl hr =>
+    have hnd := nodup_node (Rep.node ha hn hp hs hc hl hr).nodup
+    refine beq_eq_false_iff_ne.2 fun e => hnd.not_mem_right ?_
+    have e : (h a).right = a := e
+    have := hr.root_mem (by rw [e]; exact ha)
+    rwa [e] at this
+
+/-- `pred_or_succ`'s descent to the left ends at the subtree's first node. -/
+private theorem toExtreme_eq (hnil : isNil h head = true) :
+    ∀ {t : RBNode Addr} {fuel : Nat} {a p y : Addr} {s : Side} {B : List Addr},
+      Rep h head a p s t → t.toList = y :: B → t.depth ≤ fuel →
+      toExtreme h .left fuel a = some y := by
+  intro t
+  induction t with
+  | nil => intro fuel a p y s B _ e _; simp at e
+  | node c l v r ihl _ =>
+    intro fuel a p y s B hr e hf
+    have hv := hr.node_inv
+    obtain rfl := hv.eq
+    simp only [RBNode.depth] at hf
+    obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    simp only [RBNode.toList_node] at e
+    by_cases hl : (h a).left = head
+    · have : l = .nil := by
+        have := hv.left; rw [hl] at this; cases this with
+        | nil => rfl
+        | node hh => exact absurd rfl hh
+      subst this
+      simp only [RBNode.toList_nil, List.nil_append, List.cons.injEq] at e
+      obtain ⟨rfl, -⟩ := e
+      simp [toExtreme, childAt, hl, hnil]
+    · simp only [toExtreme, childAt, hv.left.isNil_false hl]
+      have hm := hv.left.root_mem hl
+      cases hlt : l.toList with
+      | nil => rw [hlt] at hm; cases hm
+      | cons z C =>
+        rw [hlt] at e
+        obtain rfl := (List.cons.injEq .. ▸ e : z = y ∧ _).1
+        exact ihl hv.left hlt (by omega)
+
+/-- `pred_or_succ` after its chain: from the attached node `x`, the climb or the descent. -/
+private def treeStep (h : Heap) (fuel : Nat) (x : Addr) : Option Addr :=
+  if isNil h (childAt h x .right) then climb h .right fuel x (parent h x)
+  else toExtreme h .left fuel (childAt h x .right)
+
+/-- **Where the step from `x` lands**, seen from a subtree that holds `x`: at the node after `x` in
+the subtree, or, when `x` is its last, where a climb from the subtree's root does. -/
+private theorem treeStep_rep (hnil : isNil h head = true) {a p x : Addr} {s : Side} {fuel : Nat}
+    (hr : Rep h head a p s t) (hx : x ∈ t.toList) (hf : t.depth ≤ fuel) :
+    ∃ A B, t.toList = A ++ x :: B ∧
+      ((∃ y C, B = y :: C ∧ treeStep h fuel x = some y) ∨
+        (B = [] ∧ ∃ f, fuel + 1 ≤ f + t.depth ∧ treeStep h fuel x = climb h .right f a p)) := by
+  induction hr with
+  | nil => simp at hx
+  | @node a p s c l r ha hn hp hs hc hl hr ihl ihr =>
+    simp only [RBNode.depth] at hf ⊢
+    simp only [RBNode.toList_node, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with hx | rfl | hx
+    · obtain ⟨A, B, e, ⟨y, C, rfl, hy⟩ | ⟨rfl, f, hf', hy⟩⟩ := ihl hx (by omega)
+      · exact ⟨A, y :: C ++ a :: r.toList, by rw [e]; simp, .inl ⟨y, _, rfl, hy⟩⟩
+      · refine ⟨A, a :: r.toList, by rw [e]; simp, .inl ⟨a, _, rfl, ?_⟩⟩
+        obtain ⟨f, rfl⟩ : ∃ k, f = k + 1 := ⟨f - 1, by omega⟩
+        rw [hy]; simp [climb, parentSide, (hl.root_fields hx).2]
+    · refine ⟨l.toList, r.toList, rfl, ?_⟩
+      by_cases hrn : (h x).right = head
+      · have : r = .nil := by
+          rw [hrn] at hr; cases hr with
+          | nil => rfl
+          | node hh => exact absurd rfl hh
+        subst this
+        exact .inr ⟨rfl, fuel, by omega, by simp [treeStep, childAt, hrn, hnil, parent, hp]⟩
+      · have hm := hr.root_mem hrn
+        cases hrt : r.toList with
+        | nil => rw [hrt] at hm; cases hm
+        | cons y C =>
+          refine .inl ⟨y, C, rfl, ?_⟩
+          have := toExtreme_eq hnil hr hrt (fuel := fuel) (by omega)
+          simpa [treeStep, childAt, hr.isNil_false hrn] using this
+    · obtain ⟨A, B, e, ⟨y, C, rfl, hy⟩ | ⟨rfl, f, hf', hy⟩⟩ := ihr hx (by omega)
+      · exact ⟨l.toList ++ a :: A, y :: C, by rw [e]; simp, .inl ⟨y, C, rfl, hy⟩⟩
+      · refine ⟨l.toList ++ a :: A, [], by rw [e]; simp, .inr ⟨rfl, ?_⟩⟩
+        obtain ⟨f, rfl⟩ : ∃ k, f = k + 1 := ⟨f - 1, by omega⟩
+        refine ⟨f, by omega, ?_⟩
+        rw [hy]; simp [climb, parentSide, (hr.root_fields hx).2, parent, hp]
+
+/-- From an attached node, the step lands on the tree's next node, or on the sentinel. -/
+private theorem treeStep_eq (hT : Tree h head t) {x : Addr} {A B : List Addr} {fuel : Nat}
+    (e : t.toList = A ++ x :: B) (hf : t.depth ≤ fuel) :
+    treeStep h fuel x = some (B.headD head) := by
+  have hnil : isNil h head = true := beq_iff_eq.2 hT.2.1
+  have hx : x ∈ t.toList := by rw [e]; simp
+  obtain ⟨A', B', e', hs⟩ := treeStep_rep hnil hT.1 hx hf
+  have hnd := hT.1.nodup
+  obtain ⟨rfl, rfl⟩ := split_unique hnd e e'
+  rcases hs with ⟨y, C, rfl, hy⟩ | ⟨rfl, f, hf', hy⟩
+  · exact hy
+  · obtain ⟨f, rfl⟩ : ∃ k, f = k + 1 := ⟨f - 1, by omega⟩
+    rw [hy]; simp [climb, parentSide, (hT.1.root_fields hx).2]
+
+/-- An attached node has a `parent`: the sentinel or another node. -/
+private theorem parent_ne_null (hT : Tree h head t) (h0 : head ≠ null) {a : Addr}
+    (ha : a ∈ t.toList) : parent h a ≠ null := by
+  obtain ⟨P, S, c, l, r, path, rfl, hl⟩ := hT.located_of_mem ha
+  rw [parent, hl.1.node_inv.parent]
+  rcases hl.2.slot with rfl | hP
+  · exact h0
+  · refine (hT.1.mem_ne (x := P) ?_).2
+    rw [RBNode.Path.fill_toList]
+    simp only [RBNode.Path.withList, List.mem_append] at hP ⊢
+    exact hP.elim (fun h => .inl (.inl h)) .inr
+
+/-- **`succ` walks the multi-tree in order**: from a node of the walk, it returns the one after it,
+the rest of the node's group first, then the tree's next attached node; after the last, the
+sentinel. The fuel is the tree's depth. The sentinel must not be null. -/
+theorem succ_spec (hT : Tree h head t) (hg : Groups h head t g) (h0 : head ≠ null) {x : Addr}
+    {A B : List Addr} {fuel : Nat} (e : inOrder t g = A ++ x :: B) (hf : t.depth ≤ fuel) :
+    succ fuel h x = some (B.headD head) := by
+  have hnd := hg.inOrder_nodup hT.1.nodup
+  have hx : x ∈ inOrder t g := by rw [e]; simp
+  obtain ⟨a, ha, hx⟩ := List.mem_flatMap.1 hx
+  obtain ⟨T, U, hTU⟩ := List.append_of_mem ha
+  obtain ⟨C, D, hCD⟩ := List.append_of_mem hx
+  have e' : inOrder t g = (T.flatMap fun a => a :: g a) ++ C ++
+      x :: (D ++ U.flatMap fun a => a :: g a) := by
+    simp only [inOrder, hTU, List.flatMap_append, List.flatMap_cons, hCD, List.append_assoc,
+      List.cons_append]
+  obtain ⟨-, rfl⟩ := split_unique hnd e e'
+  have hr := hg.ring a ha
+  rw [hCD, List.append_assoc, List.cons_append, linked_append_iff] at hr
+  cases D with
+  | cons y D =>
+    have hy : y ∈ g a := by
+      cases C with
+      | nil => rw [(List.cons.inj hCD).2]; simp
+      | cons _ C => rw [(List.cons.inj hCD).2]; simp
+    have hn : (h x).next = y := (linked_cons_cons.1 hr.2).1
+    simp [succ, predOrSucc, neighbour, hn, hg.detached a ha y hy]
+  | nil =>
+    have hn : (h x).next = a := (linked_cons_cons.1 hr.2).1
+    have hp : parent h a ≠ null := parent_ne_null hT h0 ha
+    have := treeStep_eq hT hTU hf
+    simp only [succ, predOrSucc, neighbour, hn, beq_iff_eq, hp, ite_false, Side.other]
+    simp only [treeStep] at this
+    rw [this]
+    cases U <;> simp
+
+/-- **`next` stays in the group**: from a stored node, it is a stored node with the same key. -/
+theorem next_spec {α : Type _} {cmp : α → α → Ordering} [Std.TransCmp cmp] {key : Addr → α}
+    (hg : Groups h head t g) (hk : Keyed cmp key t g) {x : Addr} (hx : Stored t g x) :
+    Stored t g (next h x) ∧ cmp (key (next h x)) (key x) = .eq := by
+  obtain ⟨a, ha, hx⟩ := List.mem_flatMap.1 (mem_inOrder.2 hx)
+  have hn : next h x ∈ a :: g a := (hg.neighbours_mem ha hx).1
+  exact ⟨stored_of_mem ha hn,
+    Std.TransCmp.eq_trans (hk.ring ha hn) (Std.OrientedCmp.eq_symm (hk.ring ha hx))⟩
+
+end Walk
 
 end Heap
 end Oris.RB
