@@ -15,6 +15,7 @@ import Oris.RB.Heap.Counted
 import Oris.RB.Heap.Footprint
 import Oris.RB.Heap.Chains
 import Oris.RB.Heap.Spec
+import Oris.RB.Heap.Multi
 import Oris.Mem.Block
 import Oris.Mem.Rd
 import Oris.Mem.Ring
