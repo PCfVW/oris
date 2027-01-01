@@ -12,6 +12,16 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the best-fit searches** (step 5 of `Lean/docs/memory-layer.md`;
+  `Lean/Oris/RB/Heap/Search.lean`, `Lean/Oris/Mem/Search.lean`), theorem 6. At the heap layer,
+  `lowerBound_spec`, `upperBound_spec`, `succ_spec` and `next_spec` say what `rbtree.rs`'s searches
+  return on any multi-tree, duplicates included. `extract_spec` and `extractAligned_spec`: from the
+  invariant, `extract` and `extract_aligned` return the cached block if it fits, otherwise a block
+  of the smallest fitting size in the tree, and `None` only when no block of the cache or the tree
+  fits; both keep the invariant. `lowerBound_spec_needs_ordered`, `_needs_keyed`,
+  `upperBound_spec_needs_ordered`, `_needs_keyed`, `succ_spec_needs_headNotNull`,
+  `extract_spec_needs_inv`, `extractAligned_spec_needs_inv`, `_needs_guard` and `_needs_nonzero`
+  show conditions needed.
 - **Lean: the three stores of free blocks** (step 4b of `Lean/docs/memory-layer.md`;
   `Lean/Oris/Mem/Stores.lean`, `Lean/Oris/Mem/Coalesce.lean`). `Inv` states the whole invariant of
   the large-allocation path: the arenas, the byte counter, the tree and the list on one memory,

@@ -42,8 +42,9 @@ in the other modules of `Oris/RB/Heap/` (overview: `Oris/RB/Heap.lean`).
   so any fuel (`eraseCounted_link`, `eraseCounted_promote`). From an ordered, valid tree, the same
   bounds suffice with no further hypothesis (`insertCounted_spec`, `eraseCounted_spec`). Each
   loop's doc repeats this. The searches `tree.rs` calls (`lowerBound`, `upperBound`,
-  `predOrSucc`, added for the memory layer's step 2a) take fuel too; no theorem bounds it yet
-  (the memory layer's step 5).
+  `predOrSucc`, added for the memory layer's step 2a) take fuel too: the tree's depth plus one for
+  the two bounds (`lowerBound_spec`, `upperBound_spec`), its depth for `succ` (`succ_spec`), which
+  is `predOrSucc` to the right; its other side, which nothing here calls, has no theorem.
 - `erase_fixup`'s root comes in two readings: `eraseFixup` reads it once on entry, as the Rust
   does, and `eraseFixupHpha` re-reads it, as `Cpp/hpha.cpp` does (reading it before testing
   `cur`'s colour, where HPHA's `&&` short-circuits: a read, so no field changes). They return
@@ -471,7 +472,8 @@ def eraseCounted (fuel : Nat) (h : Heap) (head node : Addr) : Option (Heap × Er
 Reads only. `lower_bound`, `upper_bound` and `succ` call `head_ptr` first, whose lazy
 initialization the operations here leave to their caller, as `insertCounted` does: the `head`
 they take is initialized. Their loops take fuel, this file's one departure from the Rust's
-behaviour: `none` when it runs out. No theorem bounds it yet; the memory layer's step 5 will. -/
+behaviour: `none` when it runs out. `Heap/Search.lean` proves what suffices, and what they return
+(the memory layer's step 5). -/
 
 /-- `NodeBase::is_nil`: `raw_child(this, Right) == this`. Only the initialized sentinel is its
 own right child. -/

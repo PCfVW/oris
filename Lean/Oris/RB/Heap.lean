@@ -22,8 +22,8 @@ is `rotateAt_refines`, in step 2).
 - **Step 1, the definitions** (`Heap/Model.lean`). Every function there transcribes one function
   of `Rust/src/rbtree.rs`, **one heap update per Rust write, in the Rust's order**, with every
   read where the Rust reads it. The four searches `tree.rs` calls (`lowerBound`, `upperBound`,
-  `succ`, `next`) were added there for the memory layer's step 2a; no theorem here is about
-  them yet.
+  `succ`, `next`) were added there for the memory layer's step 2a, and `Heap/Search.lean` proves
+  what they return.
 - **Step 2, the abstraction relation and the first refinement theorem.** `Rep`, `RepPath`,
   `Located` and `Tree` say when a heap represents a zipper state of `Oris/RB/Fixup.lean`, and
   `rotateAt_refines_left` and `rotateAt_refines_right` prove that `rotateAt` (`NodeBase::rotate`)
@@ -110,6 +110,8 @@ Every declaration lives in the namespace `Oris.RB.Heap`, whichever file defines 
 - `Heap/Spec.lean`: the transfer theorems.
 - `Heap/Multi.lean`: the multi-tree as one relation (`MultiTree`), kept by every branch of the
   counted operations, and what those operations write (added for the memory layer, step 4a).
+- `Heap/Search.lean`: what `lower_bound`, `upper_bound`, `succ` and `next` return on a multi-tree
+  (added for the memory layer, step 5).
 
 The type `Heap` lives at `Oris.RB.Heap.Heap`, so `Heap.modify` is `Oris.RB.Heap.Heap.modify`.
 -/
