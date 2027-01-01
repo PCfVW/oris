@@ -23,6 +23,8 @@ invariant.
   that arena; `setUsed_layout` and `setUnused_layout` on the memory.
 - **`grow`**: `grow_spec`, an arena added to the layout and its bytes to the counter, or
   nothing changed without an answer from the OS (`grow_none`).
+- **Each condition is needed**: `split_layout_needs_disjoint`, `shift_layout_needs_disjoint`,
+  `grow_spec_needs_size` and `grow_spec_needs_disjoint`.
 -/
 
 namespace Oris.Mem
@@ -331,5 +333,78 @@ theorem grow_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} (fuel : Na
     · obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hx
       have := (h.tiled a ha).extent.2
       unfold Arena.span; dsimp only [Addr] at *; omega
+
+/-! ## Each condition is needed
+
+On concrete memories, computed by the kernel (`decide +kernel`). The conditions of
+`split_layout` and `shift_layout` on the sizes are those of `splitBlock_tiled` and
+`shiftBlock_tiled`, whose `_needs_` theorems are in `Mem/Tiled.lean`. The conditions below are
+the ones about several arenas and about `grow`. Some get no theorem, because the conclusion
+states them again, so that dropping one refutes the theorem for no interesting reason: the
+alignment and bounds of `grow`'s answer and of `addBlock_spec`'s base (`placed`, `extent`), the
+starting layout and counter of `grow_spec`, and the disjointness in `merge_layout`, `merge`
+writing only to headers its arena already has. -/
+
+/-- A one-block arena of three pages at 65536, with another, of one page at 131072, laid out
+inside that block's payload: each is tiled, and they overlap. For
+`split_layout_needs_disjoint` and `shift_layout_needs_disjoint`. -/
+private noncomputable def cexOverlap : Mem :=
+  addBlockMem (addBlockMem WordMem.empty 65536 196608) 131072 65536
+
+/-- **`split_layout` needs the arenas disjoint.** Two overlapping arenas, each tiled and well
+placed; splitting the first one's block puts a header on one of the second's, which no list
+tiles any more. -/
+theorem split_layout_needs_disjoint :
+    Tiled cexOverlap 65536 196608 [65552] ∧ Tiled cexOverlap 131072 65536 [131088] ∧
+    (65520 : Usize).toNat % 16 = 0 ∧ 48 ≤ (65520 : Usize).toNat ∧
+    (65520 : Usize).toNat + 56 ≤ (size cexOverlap 65552).toNat ∧
+    ∃ m', split 65552 65520 ⟨cexOverlap, none, 0, [], []⟩ =
+        some ((), ⟨m', none, 0, [], [.split 65552 65520]⟩) ∧
+      ¬ ∃ xs, Tiled m' 131072 65536 xs :=
+  ⟨by decide +kernel, by decide +kernel, by decide, by decide, by decide +kernel,
+    _, rfl, by decide +kernel⟩
+
+/-- **`shift_layout` needs the arenas disjoint.** As `split_layout_needs_disjoint`: the moved
+header lands on one of the second arena's. -/
+theorem shift_layout_needs_disjoint :
+    Tiled cexOverlap 65536 196608 [65552] ∧ Tiled cexOverlap 131072 65536 [131088] ∧
+    (65536 : Usize).toNat % 16 = 0 ∧
+    (65536 : Usize).toNat + 48 ≤ (size cexOverlap 65552).toNat ∧
+    ∃ m', shift 65552 65536 ⟨cexOverlap, none, 0, [], []⟩ =
+        some (131088, ⟨m', none, 0, [], [.shift 65552 65536]⟩) ∧
+      ¬ ∃ xs, Tiled m' 131072 65536 xs :=
+  ⟨by decide +kernel, by decide +kernel, by decide, by decide +kernel,
+    _, rfl, by decide +kernel⟩
+
+/-- **`grow_spec` needs the bound on the size.** For `2^64 - 48` bytes, the size and its three
+headers wrap to 0: from the empty tree, `grow` maps no byte, returns a block all the same, and
+has written a header where nothing is mapped. -/
+theorem grow_spec_needs_size :
+    growSize (BitVec.ofNat 64 (2^64 - 48)) = 0 ∧
+    ∃ s', grow 0 (some 65536) (BitVec.ofNat 64 (2^64 - 48)) (State.empty : State Mem) =
+        some (some 65552, s') ∧
+      rd s'.m 65552 ≠ rd (State.empty : State Mem).m 65552 ∧
+      ¬ ∃ xs, Tiled s'.m 65536 0 xs :=
+  ⟨by decide +kernel, _, rfl, by decide +kernel, by decide +kernel⟩
+
+/-- The tree after one `grow` from empty, of 65536 bytes: one arena of two pages at 65536. For
+`grow_spec_needs_disjoint`. -/
+private noncomputable def cexGrown : State Mem :=
+  match grow 0 (some 65536) 65536 (State.empty : State Mem) with
+  | some (_, s) => s
+  | none => State.empty
+
+/-- **`grow_spec` needs an answer disjoint from every arena.** After a first `grow`, an answer
+on the second page of its arena meets every other condition; the new arena's headers overwrite
+the first one's back fence, and no list tiles the first arena any more. -/
+theorem grow_spec_needs_disjoint :
+    Layout cexGrown.m [⟨65536, 131072, [65552]⟩] ∧
+    Counted cexGrown [⟨65536, 131072, [65552]⟩] ∧
+    (256 : Usize).toNat ≤ MAX_ALLOCATION.toNat + 16 ∧ (131072 : Nat) % 65536 = 0 ∧
+    131072 + (growSize 256).toNat < 2^63 ∧
+    ∃ s', grow 0 (some 131072) 256 cexGrown = some (some 131088, s') ∧
+      ¬ ∃ xs, Tiled s'.m 65536 131072 xs :=
+  ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide, by decide +kernel,
+    _, rfl, by decide +kernel⟩
 
 end Oris.Mem

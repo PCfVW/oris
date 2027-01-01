@@ -44,8 +44,9 @@ files that follow.
   and `_needs_tiled`, `shiftBlock_tiled_needs_room` and `_needs_multiple`, and
   `unlink_tiled_needs_member` (a merge repeated on a stale header),
   `linkAfter_tiled_needs_multiple`, `_needs_room`, `_needs_real` and `_needs_link`, and
-  `setUsed_tiled_needs_member`,
-  `setUnused_tiled_needs_member`, each on a concrete arena that no list tiles afterwards.
+  `setUsed_tiled_needs_member` and `setUnused_tiled_needs_member`, and
+  `addBlock_spec_needs_min` and `_needs_multiple`, each on a concrete arena that no list tiles
+  afterwards.
 -/
 
 namespace Oris.Mem
@@ -1348,5 +1349,21 @@ theorem setUnused_tiled_needs_member :
     Tiled cexArena 65536 256 [65552, 65632] ∧ 65776 ∉ [65552, 65632] ∧
       ¬ ∃ xs, Tiled (setUnused cexArena 65776) 65536 256 xs := by
   decide +kernel
+
+/-- **`addBlock_spec` needs 96 bytes.** With 80, a multiple of 16 that the Rust's contract
+allows, the real block has 32 bytes, too few for an index entry, and no list tiles the arena. -/
+theorem addBlock_spec_needs_min :
+    (80 : Usize).toNat % 16 = 0 ∧
+    ∃ s', addBlock 0 65536 80 (State.empty : State Mem) = some (65552, s') ∧
+      (size s'.m 65552).toNat = 32 ∧ ¬ ∃ xs, Tiled s'.m 65536 80 xs :=
+  ⟨by decide, _, rfl, by decide +kernel, by decide +kernel⟩
+
+/-- **`addBlock_spec` needs a multiple of 16.** With 104 bytes, the back fence, and the real
+block's size, are 8 bytes off, and no list tiles the arena. -/
+theorem addBlock_spec_needs_multiple :
+    96 ≤ (104 : Usize).toNat ∧
+    ∃ s', addBlock 0 65536 104 (State.empty : State Mem) = some (65552, s') ∧
+      (size s'.m 65552).toNat = 56 ∧ ¬ ∃ xs, Tiled s'.m 65536 104 xs :=
+  ⟨by decide, _, rfl, by decide +kernel, by decide +kernel⟩
 
 end Oris.Mem
