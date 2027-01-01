@@ -3,6 +3,7 @@ import Oris.Mem.Block
 import Oris.Mem.Rd
 import Oris.Mem.Ring
 import Oris.Mem.Tiled
+import Oris.Mem.Layout
 import Oris.Mem.View
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
@@ -17,9 +18,9 @@ The model of `Lean/docs/memory-layer.md`, written at step 2a (§5, §9) and cros
 calls, over one memory of 64-bit words that holds block headers, list links, tree nodes and
 payloads alike (§2, decision 2), with `orisnik.rs`'s routing in front of it. The replay of the
 trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines. Proven so far: the
-two memories' laws, the runs below, theorem 3, the list ring (step 3a, §11), and theorem 2 for
-every block primitive but `add_block` (step 3b-i, §12); steps 3b-ii to 7 prove the rest of the
-invariant and theorems.
+two memories' laws, the runs below, theorem 3, the list ring (step 3a, §11), and theorem 2, the
+block primitives and the layout over every arena (step 3b, §12 and §13); steps 4 to 7 prove the
+rest of the invariant and theorems.
 
 - `Mem/Block.lean`: the memory, generic over its representation (`WordMem`, its laws
   `LawfulWordMem`, the function memory `Mem`); `block.rs`'s header accessors and `list.rs`'s
@@ -42,9 +43,12 @@ invariant and theorems.
   (`pushBack_spec`, `unlinkNode_spec`), with their frames and `_needs_` theorems.
 - `Mem/Tiled.lean`: the tiling of an arena by block headers (`Tiled`), the list of its real
   blocks determined by the memory (`Tiled.unique`); theorem 2 for `split_block`, `shift_block`,
-  `unlink`, `link_after` and the flag writes (`splitBlock_tiled`, `shiftBlock_tiled`,
-  `unlink_tiled`), with their `_needs_` theorems.
+  `unlink`, `link_after`, the flag writes and `add_block` (`splitBlock_tiled`,
+  `shiftBlock_tiled`, `unlink_tiled`, `addBlock_spec`), with their `_needs_` theorems.
+- `Mem/Layout.lean`: the layout over every arena (`Layout`) and the byte counter (`Counted`);
+  theorem 2 lifted to it (`split_layout`, `shift_layout`, `merge_layout`, `setUsed_layout`,
+  `setUnused_layout`), and `grow`, which adds an arena (`grow_spec`), with their `_needs_`
+  theorems.
 
-What remains: steps 3b-ii to 7 prove the rest of the invariant (§3), theorem 2 for `add_block`
-and every arena at once, and theorems 4 to 9 (§4).
+What remains: steps 4 to 7 prove the rest of the invariant (§3) and theorems 4 to 9 (§4).
 -/
