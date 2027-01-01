@@ -426,7 +426,8 @@ theorem alignBlock_same {s : State σ} {fuel : Nat} {align : Usize} {b : Addr}
 
 /-- **The aligned block**: for a block in hand, between two used headers, with `sz` bytes left past
 its gap, the block in hand afterwards has at least `sz` bytes, a used header after it and, if the
-alignment is a power of two, an aligned payload. It is the only block in hand: the gap is not. -/
+alignment is a power of two, an aligned payload. It is the only block in hand: the gap is not. It
+ends where `b` did, and no word of its payload has changed. -/
 theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} {fuel : Nat}
     {sz align : Usize} (h : Inv s as xs [b]) (hn : used s.m (next s.m b) = true)
     (hp : used s.m (prev s.m b) = true) (h48 : 48 ≤ sz.toNat)
@@ -436,7 +437,9 @@ theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : A
       used s'.m (next s'.m c) = true ∧ sz.toNat ≤ (size s'.m c).toNat ∧
       (∀ k, align.toNat = 2 ^ k → (c + 16) % align.toNat = 0) ∧
       s'.indexed.length ≤ s.indexed.length + 1 ∧
-      Evolves s as s' as' none none := by
+      Evolves s as s' as' none none ∧
+      b ≤ c ∧ next s'.m c = next s.m b ∧
+      ∀ w, c + 16 ≤ w → w < next s.m b → rd s'.m w = rd s.m w := by
   obtain ⟨hr, hub, -⟩ := (h.hand_iff b).1 (by simp)
   have hz := h.layout.real_size hr
   have hb16 := h.layout.header_bounds hr.header
@@ -466,7 +469,7 @@ theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : A
   by_cases h56 : SPLIT_REMAINDER_MIN ≤ o
   · have h56' : 56 ≤ o.toNat := BitVec.le_def.1 h56
     obtain ⟨g1, g2, g3, -, -⟩ := alignedSplit_spec _ sz.toNat o (by omega) hsz h56' ho16
-    obtain ⟨s₁, run1, hI1, ⟨z1, u1, n1, n1', u1', pv, upv⟩, -, i1, E1⟩ :=
+    obtain ⟨s₁, run1, hI1, ⟨z1, u1, n1, n1', u1', pv, upv⟩, w1, i1, E1⟩ :=
       split_inv (n := o - BLOCK_HEADER) h (.inr (by simp)) (by omega) (by omega) (by omega)
     have e : b + 16 + (o - BLOCK_HEADER).toNat = b + o.toNat := by
       rw [g1]; dsimp only [Addr] at *; omega
@@ -479,26 +482,34 @@ theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : A
           (.inr (by rw [n1]; simp)) (.inl (by rw [pv, upv, hp]))) (by rw [i1]; exact hf)
     have E2 : Evolves s₁ _ s₂ _ none none := .of_keeps k2 p2
       (fun c hc => (hI1.free_stored hc).2) (by rw [hlog]; exact mapped_attached hes.quiet)
+    have hcs := ((hI1.hand_iff (b + 16 + (o - BLOCK_HEADER).toNat)).1 (by simp)).2.2
     have fc := k2.fields hcr1.header
     have hz1 := next_eq s₁.m (b + 16 + (o - BLOCK_HEADER).toNat)
     have hz0 := next_eq s.m b
     refine ⟨b + 16 + (o - BLOCK_HEADER).toNat, s₂, _, xs₂, ?_, hI2, ?_, ?_, ?_, ?_,
-      (E1.of_unused hub).trans E2⟩
+      (E1.of_unused hub).trans E2, by rw [e]; exact Nat.le_add_right _ _, fc.next.trans n1',
+      fun w h1 h2 => ?_⟩
     · rw [hsplit _ _ h56 run1 run2, (k2.fields hbr1.header).next, n1]
     · rw [fc.next, (k2.fields (hL1.next_header hcr1)).used, n1', u1', hn]
     · rw [fc.size]; rw [n1'] at hz1; dsimp only [Addr] at *; omega
     · rw [e, Nat.add_right_comm]; exact hoal
     · rw [← i1]; exact i2
+    · rw [p2 _ hcr1 hcs w h1 (by rw [n1'] at hz1; dsimp only [Addr] at *; omega)]
+      exact w1 w (by dsimp only [Addr] at *; omega) h2 (by dsimp only [Addr] at *; omega)
+        (by dsimp only [Addr] at *; omega)
   by_cases h0 : 0 < o
-  · obtain ⟨s', run, hI, ⟨z1, n1, u1⟩, i1, E⟩ := shift_inv h (by simp) (.inl hp) ho16 (by omega)
+  · obtain ⟨s', run, hI, ⟨z1, n1, u1⟩, w1, i1, E⟩ := shift_inv h (by simp) (.inl hp) ho16 (by omega)
     rw [List.erase_cons_head] at hI
     refine ⟨b + o.toNat, s', _, xs, (hshift h56 h0).trans run, hI, by rw [n1, u1, hn],
-      by rw [z1]; omega, by rw [Nat.add_right_comm]; exact hoal, by rw [i1]; exact Nat.le_succ _, E⟩
+      by rw [z1]; omega, by rw [Nat.add_right_comm]; exact hoal, by rw [i1]; exact Nat.le_succ _, E,
+      Nat.le_add_right _ _, n1, fun w h1 h2 => w1 w (by dsimp only [Addr] at *; omega) h2
+        (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)⟩
   · have hoz : o.toNat = 0 := by
       have := h0; rw [BitVec.lt_def] at this; simpa using this
     rw [hoz] at hoal hsz
     exact ⟨b, s, _, xs, hsame h56 h0, h, hn, hsz, hoal, Nat.le_succ _,
-      .of_keeps (ps := []) (fun _ _ => ⟨rfl, rfl⟩) (fun _ _ _ _ _ _ => rfl) (by simp) rfl⟩
+      .of_keeps (ps := []) (fun _ _ => ⟨rfl, rfl⟩) (fun _ _ _ _ _ _ => rfl) (by simp) rfl,
+      Nat.le_refl _, rfl, fun _ _ _ => rfl⟩
 
 omit [LawfulWordMem σ] in
 /-- `alloc_aligned` of a request that its guard refuses. -/
@@ -622,7 +633,7 @@ theorem allocAligned_spec {s : State σ} {as : List Arena} {xs : List Addr} {fue
           (∀ p k, r = some p → align.toNat = 2 ^ k → p % align.toNat = 0) ∧
           Returned s as s' as' size0.toNat why r := by
       intro b s₁ as₁ xs₁ hI hn hp hfit hi E1 why
-      obtain ⟨c, s₂, as₂, xs₂, run2, hI2, hn2, hz2, hal, hi2, E2⟩ :=
+      obtain ⟨c, s₂, as₂, xs₂, run2, hI2, hn2, hz2, hal, hi2, E2, -⟩ :=
         alignBlock_spec (fuel := fuel) hI hn hp h48 hfit (by omega)
       obtain ⟨s', as', xs', run3, hI', hP, hi3, E3⟩ := carve_spec (fuel := fuel) hI2 hn2 h16 h48 hz2
         (by omega)
