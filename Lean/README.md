@@ -47,7 +47,7 @@ CI runs all five (`../.github/workflows/lean-ci.yml`).
 | `Oris/Arith.lean` | Size arithmetic: `round_up`, `normalize_size`, `MAX_ALLOCATION`, `Tree::grow`, `alloc_aligned`'s guard, the bucket size classes, the tree path's block arithmetic (the memory layer's step 1) |
 | `Oris/RB/Fixup.lean` | `rbtree.rs`'s `insert_fixup`, `insert_counted`, `erase_fixup` and `erase_counted` (its `Node` branch), on zippers |
 | `Oris/RB/Heap.lean`, `Oris/RB/Heap/` | The same functions as pointer code on a model heap, one write per Rust write (`Heap/Model.lean`); the abstraction relation to zippers (`Heap/Rep.lean`), and refinement proofs for `rotate`, `attach_to`, `substitute_with`, `switch_with` (`Heap/Structural.lean`), `insert_fixup` (`Heap/InsertFixup.lean`) and `erase_fixup` (`Heap/EraseFixup.lean`), the agreement of `erase_fixup`'s two root readings (`Heap/CachedRoot.lean`), the counted operations' descents and `Node` branches (`Heap/Counted.lean`), what the tree's pointer code leaves alone (`Heap/Footprint.lean`), the equal-key chains, every branch of the counted operations (`Heap/Chains.lean`), and the transfer theorems, `insert_spec` and `eraseAt_spec` for the pointer code, and order and validity across a `Promote` (`Heap/Spec.lean`), the multi-tree as one relation, with what the counted operations write (`Heap/Multi.lean`), and what the searches return (`Heap/Search.lean`); `Heap.lean` gives the overview (the plan: `docs/heap-layer.md`) |
-| `Oris/Mem.lean`, `Oris/Mem/` | The memory layer's model (`docs/memory-layer.md`, steps 2a and 2b): one word memory, generic over its representation, with `block.rs` and `list.rs` (`Mem/Block.lean`), the tree as a view of it with the write-back's obligations (`Mem/View.lean`), `tree.rs` with its events (`Mem/Tree.lean`), kernel-checked runs against corpus records (`Mem/Smoke.lean`), a hash-map memory for the replay (`Mem/HashMem.lean`), and `orisnik.rs`'s routing (`Mem/Route.lean`); its proofs (step 3a on): reading after writes (`Mem/Rd.lean`), the list ring (`Mem/Ring.lean`), the tiling of an arena (`Mem/Tiled.lean`), the layout over every arena (`Mem/Layout.lean`), the write-back (`Mem/WriteBack.lean`), the free tree (`Mem/FreeTree.lean`), the three stores of free blocks (`Mem/Stores.lean`), `coalesce_block` (`Mem/Coalesce.lean`) and the best-fit searches (`Mem/Search.lean`) |
+| `Oris/Mem.lean`, `Oris/Mem/` | The memory layer's model (`docs/memory-layer.md`, steps 2a and 2b): one word memory, generic over its representation, with `block.rs` and `list.rs` (`Mem/Block.lean`), the tree as a view of it with the write-back's obligations (`Mem/View.lean`), `tree.rs` with its events (`Mem/Tree.lean`), kernel-checked runs against corpus records (`Mem/Smoke.lean`), a hash-map memory for the replay (`Mem/HashMem.lean`), and `orisnik.rs`'s routing (`Mem/Route.lean`); its proofs (step 3a on): reading after writes (`Mem/Rd.lean`), the list ring (`Mem/Ring.lean`), the tiling of an arena (`Mem/Tiled.lean`), the layout over every arena (`Mem/Layout.lean`), the write-back (`Mem/WriteBack.lean`), the free tree (`Mem/FreeTree.lean`), the three stores of free blocks (`Mem/Stores.lean`), `coalesce_block` (`Mem/Coalesce.lean`), the layout edits on the whole invariant (`Mem/Edit.lean`), the best-fit searches (`Mem/Search.lean`), `alloc`, `alloc_aligned` and `free` (`Mem/Ops.lean`), and every run of them (`Mem/Run.lean`) |
 | `Oris.lean` | Imports every proof module (what the kernel replay checks) |
 | `Tools/Audit.lean` | `lake exe audit`: the axiom audit, the import and namespace checks, and the lint, run outside the build |
 | `Tools/XCheck.lean` | `lake exe xcheck`: replays `rbtree.rs`'s cross-check trace through both models |
@@ -304,6 +304,27 @@ step 5 of `docs/memory-layer.md`).
   null, both `extract`s the invariant, and `extract_aligned` its caller's guard and an alignment
   that is not 0: each has a `_needs_` theorem.
 
+**Every run of `alloc`, `alloc_aligned`, `free` and the program's writes** (`Oris/Mem/Edit.lean`,
+`Oris/Mem/Ops.lean`, `Oris/Mem/Run.lean`; step 6a of `docs/memory-layer.md`), on the
+large-allocation path (`tree.rs`), over any memory with the laws.
+
+- `alloc_spec`, `allocAligned_spec`: from the invariant, each returns the payload of a block that
+  was not in use, of at least the size asked for, aligned (for an alignment that is a power of
+  two); or `None`, and then the request is too large, or nothing in the cache or the tree fits and
+  the OS refused. `free_spec`: `free` puts the block, joined with its free neighbours, in the
+  cache. Each keeps the invariant and the data of every other live allocation.
+- `run_good`: from an empty `Tree`, take any sequence of these operations and of writes in which
+  `free` gets live pointers, no alignment is 0, every write is inside a live allocation, and the OS
+  answers with fresh, page-aligned regions below `2^63`. Then no operation gets stuck, the
+  invariant holds at the end, and every word the program wrote in an allocation still live is
+  there.
+- `Good.apart`: live allocations never overlap. `Good.no_leak`: once everything is freed, each
+  arena is one free block.
+- These contracts are needed (but for the page alignment and the bound, which the invariant states
+  again), each shown by a run from an empty `Tree` that breaks only that one: `run_good_needs_live`
+  (freeing twice), `run_good_needs_inside` (writing through a freed pointer),
+  `run_good_needs_nonzero` and `run_good_needs_answer` (the OS answers the same region twice).
+
 **The model agrees with the Rust code.** `rbtree.rs`'s ignored test
 `print_lean_model_cross_check_trace` runs 20,000 inserts and erases and prints, after each, the
 rotation count and kind, the whole tree of keys with every node's colour, the whole tree again
@@ -343,10 +364,11 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
   chained, or groups that keep the keys. Each branch returns what the next call takes (the tree: the
   transfer theorems, with `Tree.located_of_mem` to locate the node an erase is handed; the groups
   and keys: step 4b's theorems, the keys for a transitive comparison), so from the empty tree they
-  hold over any sequence of calls that meets the operations' contracts; no theorem states that
-  induction. That the allocator meets the contracts (a fresh node at an insert, a stored node at an
-  erase) is `tree.rs`'s side. `eraseCounted_promote`'s `head ≠ null` says that the sentinel is a
-  real address, as the Rust's is: it lives inside the tree object (`rbtree.rs`, "Sentinel design").
+  hold over any sequence of calls that meets the operations' contracts. That the allocator meets
+  them (a fresh node at an insert, a stored node at an erase) is `tree.rs`'s side: `run_good`
+  (above) is the induction, for the calls that `alloc`, `alloc_aligned` and `free` make.
+  `eraseCounted_promote`'s `head ≠ null` says that the sentinel is a real address, as the Rust's
+  is: it lives inside the tree object (`rbtree.rs`, "Sentinel design").
 - **Memory management** (`tree.rs`'s invariants): planned in `docs/memory-layer.md` (agreed
   2026-12-22). Step 1, the size arithmetic, is done (above). Step 2a, the model, is written
   (`Oris/Mem/`): `tree.rs`, `block.rs` and `list.rs` on one word memory, with the tree as a view
@@ -359,10 +381,10 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
   proves theorem 3, the list ring (above), and step 3b theorem 2, the block primitives and `grow`
   on the layout of every arena (above). Step 4a proves that the free tree's insert and erase keep
   it, step 4b that `attach`, `detach` and `coalesce_block` call them as they ask and keep the
-  whole invariant (above), and step 5 what `extract` and `extract_aligned` return (above), not yet
-  that the public operations call those five as they ask. Beyond that, the memories' laws and
-  `Mem/Smoke.lean`'s runs, nothing is proven about the model yet. Next: step 6a, `alloc`,
-  `alloc_aligned`, `free` and the induction over every sequence of calls.
+  whole invariant (above), step 5 what `extract` and `extract_aligned` return (above), and step 6a
+  that `alloc`, `alloc_aligned` and `free` keep the invariant and the program's data over every
+  run (above). Nothing is proven yet about `realloc`, `realloc_aligned` and `resize` (step 6b,
+  next) or `purge` (step 7).
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.
 - **`orisnitsa`.** The theorems are about `orisnik`; they carry over to `orisnitsa` to the extent
