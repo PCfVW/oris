@@ -29,6 +29,7 @@ namespace Oris.Mem
 
 open Oris.Arith (Usize BLOCK_HEADER MAX_ALLOCATION ArenaDisjoint growSize growSize_spec)
 open Oris.RB.Heap (Addr null)
+open RBTree (RBNode)
 
 variable {σ : Type} [WordMem σ]
 
@@ -167,6 +168,27 @@ theorem Inv.hand_iff {s : State σ} {as : List Arena} {xs hand : List Addr}
   exact ⟨fun hc => ⟨.inr hc, fun hc' => hd.2.2 c hc' c hc rfl⟩,
     fun ⟨hc, hn⟩ => hc.resolve_left hn⟩
 
+/-- **The same free tree in another memory**, for one that keeps the sentinel's words and, for each
+stored block, its size word and its payload. -/
+theorem Inv.tree_same {s : State σ} {m' : σ} {as : List Arena} {xs hand : List Addr}
+    (h : Inv s as xs hand) (h64 : ∀ w, w < 64 → rd m' w = rd s.m w)
+    (hst : ∀ b ∈ held s xs [], ∀ w, b + 8 ≤ w → w < b + 16 + (size s.m b).toNat →
+      rd m' w = rd s.m w)
+    {t : RBNode Addr} {g : Addr → List Addr} (hF : FreeTree s.m t g s.indexed) :
+    FreeTree m' t g s.indexed := by
+  have hsz := fun b (hb : b ∈ held s xs []) => h.layout.real_size (h.free_stored hb).1
+  refine hF.frame (fun a ha w h1 h2 => ?_) fun a ha => ?_
+  · rcases List.mem_cons.1 ha with rfl | ha
+    · unfold treeHead at h2; exact h64 w (by dsimp only [Addr] at *; omega)
+    · obtain ⟨h3, h4⟩ := h.indexed_block ha
+      have h5 := hsz _ h4
+      rw [mem_eq] at h3
+      exact hst _ h4 w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+  · obtain ⟨h3, h4⟩ := h.indexed_block ha
+    have h5 := hsz _ h4
+    rw [mem_eq] at h3
+    exact hst _ h4 _ (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+
 /-- **The stores on a new layout.** If a layout `as'` holds in `s'`, whose cache and indexed nodes
 are those of `s`, the sentinels' words are kept, and so are, for each stored block, its size word
 and its payload, then the invariant holds with any list of blocks in hand that are the free blocks
@@ -186,18 +208,7 @@ theorem Inv.relayout {s s' : State σ} {as as' : List Arena} {xs hand hand' : Li
   · exact hL
   · exact hC
   · obtain ⟨t, g, hF⟩ := h.tree
-    rw [hix]
-    refine ⟨t, g, hF.frame (fun a ha w h1 h2 => ?_) fun a ha => ?_⟩
-    · rcases List.mem_cons.1 ha with rfl | ha
-      · unfold treeHead at h2; exact h64 w (by dsimp only [Addr] at *; omega)
-      · obtain ⟨h3, h4⟩ := h.indexed_block ha
-        have h5 := hsz _ h4
-        rw [mem_eq] at h3
-        exact (hst _ h4).2 w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
-    · obtain ⟨h3, h4⟩ := h.indexed_block ha
-      have h5 := hsz _ h4
-      rw [mem_eq] at h3
-      exact (hst _ h4).2 _ (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+    exact ⟨t, g, hix ▸ h.tree_same h64 (fun b hb => (hst b hb).2) hF⟩
   · refine h.list.frame fun x hx => ?_
     rcases List.mem_cons.1 hx with rfl | hx
     · exact ⟨h64 _ (by decide), h64 _ (by decide)⟩

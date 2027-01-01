@@ -30,6 +30,7 @@ import Oris.Mem.Coalesce
 import Oris.Mem.Edit
 import Oris.Mem.Search
 import Oris.Mem.Ops
+import Oris.Mem.Purge
 import Oris.Mem.Realloc
 import Oris.Mem.Run
 import Oris.Mem.Tree
