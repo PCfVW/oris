@@ -15,6 +15,8 @@ Here each keeps the whole invariant, its stores included.
   `setUsed_inv_needs_hand`, `setUnused_inv_needs_used`.
 - **`merge`** (`join_inv`): two consecutive blocks become one, `merge_inv` with what it does to the
   used blocks.
+- **A copy into a used block** (`copyWords_inv`, `copyWords_rd`): several such writes, and the words
+  it leaves.
 - **The program's write** (`write_inv`): inside a used block's payload it disturbs nothing; outside,
   it may (`write_inv_needs_used`, `write_inv_needs_real`).
 - **What an operation does to the used blocks** (`Evolves`): each keeps its data, and none appears
@@ -854,6 +856,62 @@ theorem write_inv {s : State σ} {as : List Arena} {xs hand : List Addr} {a b : 
   · have f := hk.fields hc.header
     exact ⟨hc, f.used.trans hcu, Nat.le_of_eq (congrArg BitVec.toNat f.size).symm,
       hpay c hc fun hm => ho (by rw [List.mem_singleton.1 hm])⟩
+
+/-! ## A copy into a block -/
+
+omit [LawfulWordMem σ] in
+/-- One more word. -/
+theorem copyWords_succ (m : σ) (dst src n : Nat) : copyWords m dst src (n + 1) =
+    wr (copyWords m dst src n) (dst + 8 * n) (rd (copyWords m dst src n) (src + 8 * n)) := by
+  unfold copyWords; rw [List.range_succ, List.foldl_append]; rfl
+
+/-- **What a copy of `n` words leaves**: the words of the source at the destination, if it goes
+down, or between ranges that do not overlap; and every other word as it was. The order of the ranges
+is needed (`copyWords_rd_needs_order`). -/
+theorem copyWords_rd (m : σ) {dst src n : Nat} (h : dst ≤ src ∨ src + 8 * n ≤ dst) :
+    (∀ i, i < n → rd (copyWords m dst src n) (dst + 8 * i) = rd m (src + 8 * i)) ∧
+      ∀ w, (∀ i, i < n → w ≠ dst + 8 * i) → rd (copyWords m dst src n) w = rd m w := by
+  induction n with
+  | zero => exact ⟨fun i hi => absurd hi (Nat.not_lt_zero i), fun _ _ => rfl⟩
+  | succ n ih =>
+    obtain ⟨ih1, ih2⟩ := ih (by omega)
+    rw [copyWords_succ]
+    have hlast : rd (copyWords m dst src n) (src + 8 * n) = rd m (src + 8 * n) :=
+      ih2 _ fun j hj => by omega
+    refine ⟨fun i hi => ?_, fun w hw => ?_⟩
+    · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hi) with e | rfl
+      · have hne : dst + 8 * i ≠ dst + 8 * n := by omega
+        rw [rd_wr_of_ne hne, ih1 i e]
+      · rw [LawfulWordMem.rd_wr_self, hlast]
+    · rw [rd_wr_of_ne (hw n (Nat.lt_succ_self n))]
+      exact ih2 w fun i hi => hw i (Nat.lt_succ_of_lt hi)
+
+/-- **A copy into a used block's payload does not disturb `tree.rs`**, whatever the source: each of
+its writes is one that `write_inv` allows. -/
+theorem copyWords_inv {s : State σ} {as : List Arena} {xs hand : List Addr} {b : Addr}
+    {dst src n : Nat} (h : Inv s as xs hand) (hr : Real as b) (hu : used s.m b = true)
+    (h1 : b + 16 ≤ dst) (h2 : dst + 8 * n ≤ b + 16 + (size s.m b).toNat) :
+    Inv { s with m := copyWords s.m dst src n } as xs hand ∧
+      KeepsHeaders s.m (copyWords s.m dst src n) as ∧
+      Evolves s as { s with m := copyWords s.m dst src n } as (some b) none := by
+  induction n with
+  | zero =>
+    exact ⟨h, fun _ _ => ⟨rfl, rfl⟩, fun c hc hcu _ => ⟨hc, hcu, Nat.le_refl _, fun _ _ _ => rfl⟩,
+      fun c hc hcu => .inr ⟨hc, hcu⟩, id, id⟩
+  | succ n ih =>
+    obtain ⟨hI, hk, hE⟩ := ih (by omega)
+    have f := hk.fields hr.header
+    obtain ⟨s', e, hI', hk', -, -, -, hE'⟩ := write_inv (a := dst + 8 * n)
+      (v := rd (copyWords s.m dst src n) (src + 8 * n)) hI hr (f.used.trans hu)
+      (by dsimp only [Addr] at *; omega)
+      (by show _ < b + 16 + (size (copyWords s.m dst src n) b).toNat
+          rw [f.size]; dsimp only [Addr] at *; omega)
+    have e' := (congrArg Prod.snd (Option.some.inj e)).symm
+    subst e'
+    rw [copyWords_succ]
+    refine ⟨hI', fun c hc => ⟨(hk' c hc).1.trans (hk c hc).1, (hk' c hc).2.trans (hk c hc).2⟩,
+      hE.comp hE' (fun c _ _ hne => ⟨hne, hne⟩) fun c _ _ hc => ?_⟩
+    rcases hc with hc | hc <;> cases hc
 
 /-! ## Each condition is needed
 
