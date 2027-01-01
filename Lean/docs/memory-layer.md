@@ -414,7 +414,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 4b ✅ | `Inv`'s store, tree and list parts; theorems 4 and 5 (§15) (2027-01-01, PR #51) | The `Tree` doc comments of `tree.rs` and `tree.zig` corrected |
 | 5 ✅ | Theorem 6, with the tree searches' pointer proofs (§16) (2027-01-01, PR #52) | `extract_aligned`'s comments in `tree.rs` and `tree.zig` corrected |
 | 6a ✅ | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems; no leak (§17) (2027-01-01, PR #53) | `README.md`'s "no theorem states that induction" removed |
-| 6b ✅ | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1), with the router's copy from tree to tree (§18) (2027-01-01) | The doc comments of the three in `tree.rs` and `tree.zig` corrected |
+| 6b ✅ | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1), with the router's copy from tree to tree (§18) (2027-01-01, PR #54) | The doc comments of the three in `tree.rs` and `tree.zig` corrected |
 | 7 | Theorem 9 | — |
 
 ## 6. Questions to settle
@@ -1576,7 +1576,7 @@ its doc now says; such a run can be given `None`.
 
 ## 18. Step 6b: plan and as built
 
-*Planned and built 2027-01-01.*
+*Planned and built 2027-01-01 (PR #54).*
 
 **Goal.** Theorems 7 and 8 for `realloc`, `realloc_aligned` and `resize`; the headline theorem
 extended to them; the routing lemma (decision 1).
