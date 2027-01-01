@@ -844,25 +844,24 @@ theorem alignUp_needs_addrBound :
       mem.toNat + (alignmentOffs mem (BitVec.ofNat 64 (2^63))).toNat := by
   decide
 
-/-- For a `mem` that is a multiple of 16 (every block's is) and any alignment `2^k`, the offset
-is a multiple of 16: for `k ≥ 4` it lands on a multiple of `2^k`, and below that it is 0. -/
-theorem alignmentOffs_mod16 (mem : Usize) (k : Nat) (hk : k < 64) (h16 : mem.toNat % 16 = 0) :
-    (alignmentOffs mem (BitVec.ofNat 64 (2^k))).toNat % 16 = 0 := by
-  obtain ⟨hlt, hal⟩ := alignmentOffs_spec mem k hk
-  by_cases hk4 : 4 ≤ k
-  · have hd : 16 ∣ 2^k := Nat.pow_dvd_pow 2 hk4
-    have := Nat.mod_mod_of_dvd (mem.toNat + (alignmentOffs mem (BitVec.ofNat 64 (2^k))).toNat) hd
-    rw [hal] at this
-    omega
-  · have hm : mem.toNat % 2^k = 0 := by
-      have := Nat.mod_mod_of_dvd mem.toNat (Nat.pow_dvd_pow 2 (by omega : k ≤ 4))
-      simp only [Nat.reducePow] at this
-      rw [h16, Nat.zero_mod] at this
-      exact this.symm
-    have h0 : (alignmentOffs mem (BitVec.ofNat 64 (2^k))).toNat = 0 := by
-      rw [Nat.add_mod, hm, Nat.zero_add, Nat.mod_mod, Nat.mod_eq_of_lt hlt] at hal
-      exact hal
-    omega
+/-- For a `mem` that is a multiple of 16 (every block's is), the offset is a multiple of 16,
+whatever the alignment, a power of two or not: the sum `mem + (align - 1)` has the four low bits of
+`align - 1`, which the mask clears. -/
+theorem alignmentOffs_mod16 (mem align : Usize) (h16 : mem.toNat % 16 = 0) :
+    (alignmentOffs mem align).toNat % 16 = 0 := by
+  unfold alignmentOffs alignUp roundUp
+  generalize align - 1 = m
+  have hw : (mem + m).toNat % 16 = m.toNat % 16 := by rw [BitVec.toNat_add]; omega
+  have hn : (~~~m).toNat % 16 = 15 - m.toNat % 16 := by rw [BitVec.toNat_not]; omega
+  have h : ((mem + m) &&& ~~~m).toNat % 16 = 0 := by
+    rw [BitVec.toNat_and, show (16 : Nat) = 2 ^ 4 from rfl, Nat.and_mod_two_pow]
+    show ((mem + m).toNat % 16) &&& ((~~~m).toNat % 16) = 0
+    rw [hw, hn]
+    have : ∀ x : Fin 16, x.val &&& (15 - x.val) = 0 := by decide
+    exact this ⟨_, Nat.mod_lt _ (by decide)⟩
+  rw [BitVec.toNat_sub]
+  have := mem.isLt
+  omega
 
 /-- **The fit test `size + alignment_offs`** (`extract_aligned`, `alloc_aligned`'s
 `debug_assert!`, `realloc_aligned`) does not overflow once `alloc_aligned`'s guard has passed

@@ -53,7 +53,8 @@ insert and erase (step 4a, §14), the whole invariant, kept by `attach`, `detach
 - `Mem/Search.lean`: the tree's searches on the free tree, and theorem 6, `extract` and
   `extract_aligned` return a block of the smallest fitting size (`extract_spec`,
   `extractAligned_spec`), with their `_needs_` theorems.
-- `Mem/Ops.lean`: theorem 7 for `alloc` (`alloc_spec`), and live payloads (`Payload`).
+- `Mem/Ops.lean`: theorem 7 for `alloc` and `alloc_aligned` (`alloc_spec`, `allocAligned_spec`), and
+  live payloads (`Payload`).
 - `Mem/Tree.lean`: the events, the state, and every `tree.rs` function of §1, one write per Rust
   write and one event per `chronicle!`.
 - `Mem/Smoke.lean`: runs against records of the trace corpus, checked by the kernel

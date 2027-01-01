@@ -3,7 +3,7 @@ import Oris.Mem.Edit
 import Oris.Mem.Search
 
 /-!
-# The memory layer: `alloc`
+# The memory layer: `alloc` and `alloc_aligned`
 
 Step 6a of the memory layer (`Lean/docs/memory-layer.md`, theorem 7 of §4, and §17), over any
 memory with the two laws.
@@ -12,17 +12,21 @@ memory with the two laws.
   (`Payload.apart`).
 - **`alloc`** (`alloc_spec`) returns the payload of a block that was not used, large enough, or
   `None` for one of the two reasons `tree.rs` can have.
+- **`alloc_aligned`** (`allocAligned_spec`) does the same with an aligned payload, for any power of
+  two.
 - Each keeps the invariant and the data of every other live allocation (`Evolves`): the first
   half of theorem 8.
 
-`carve` is a proof device: the end of `alloc` cut out as a function. The model's `alloc` is shown
-equal to it (`alloc_found`, `alloc_grow`).
+`carve` and `alignBlock` are proof devices: the parts of `alloc_aligned` cut out as functions, the
+first shared with `alloc`. The model's functions are shown equal to them (`alloc_found`,
+`alloc_grow`, `allocAligned_run`).
 -/
 
 namespace Oris.Mem
 
-open Oris.Arith (Usize MAX_ALLOCATION MAX_ALLOCATION_toNat SPLIT_REMAINDER_MIN growSize
-  normalizeSize normalizeSize_spec)
+open Oris.Arith (Usize BLOCK_HEADER MAX_ALLOCATION MAX_ALLOCATION_toNat SPLIT_REMAINDER_MIN growSize
+  normalizeSize normalizeSize_spec alignmentOffs alignmentOffs_spec alignmentOffs_mod16
+  alignmentOffs_lt alloc_aligned_guard alignedSplit_spec)
 open Oris.RB.Heap (Addr null)
 
 variable {σ : Type} [WordMem σ]
@@ -372,5 +376,278 @@ theorem alloc_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel : Nat
         exact ⟨_, s', as', xs', (alloc_grow hsz run1 run2).trans run3, hI',
           by rw [i2, e2] at hi; exact hi,
           .of_carve (E1.trans E2) hu2 hP hle (by dsimp only [Addr] at *; omega) E3⟩
+
+/-! ## Theorem 7, `alloc_aligned` -/
+
+/-- The middle of `alloc_aligned`: move the block's start so that its payload is aligned, by
+splitting the gap off and attaching it, or by a shift. A proof device, cut out of the function. -/
+def alignBlock (fuel : Nat) (align : Usize) (newBl : Addr) : M σ Addr := do
+  let offs := alignmentOffs (ofAddr (mem newBl)) align
+  if offs ≥ SPLIT_REMAINDER_MIN then
+    split newBl (offs - BLOCK_HEADER)
+    attach fuel (some newBl)
+    return next (← getMem) newBl
+  else if offs > 0 then
+    shift newBl offs
+  else
+    return newBl
+
+omit [LawfulWordMem σ] in
+/-- `alignBlock` when the gap is split off. -/
+theorem alignBlock_split {s s₁ s₂ : State σ} {fuel : Nat} {align : Usize} {b : Addr}
+    (h : SPLIT_REMAINDER_MIN ≤ alignmentOffs (ofAddr (mem b)) align)
+    (h1 : split b (alignmentOffs (ofAddr (mem b)) align - BLOCK_HEADER) s = some ((), s₁))
+    (h2 : attach fuel (some b) s₁ = some ((), s₂)) :
+    alignBlock fuel align b s = some (next s₂.m b, s₂) := by
+  unfold alignBlock
+  simp [h, h1, h2, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
+    getMem]
+
+omit [LawfulWordMem σ] in
+/-- `alignBlock` when the block is shifted. -/
+theorem alignBlock_shift {s : State σ} {fuel : Nat} {align : Usize} {b : Addr}
+    (h : ¬ SPLIT_REMAINDER_MIN ≤ alignmentOffs (ofAddr (mem b)) align)
+    (h0 : 0 < alignmentOffs (ofAddr (mem b)) align) :
+    alignBlock fuel align b s = shift b (alignmentOffs (ofAddr (mem b)) align) s := by
+  unfold alignBlock
+  simp only [ge_iff_le, h, ite_false, gt_iff_lt, h0, ite_true]
+
+omit [LawfulWordMem σ] in
+/-- `alignBlock` when the payload is aligned already. -/
+theorem alignBlock_same {s : State σ} {fuel : Nat} {align : Usize} {b : Addr}
+    (h : ¬ SPLIT_REMAINDER_MIN ≤ alignmentOffs (ofAddr (mem b)) align)
+    (h0 : ¬ 0 < alignmentOffs (ofAddr (mem b)) align) :
+    alignBlock fuel align b s = some (b, s) := by
+  unfold alignBlock
+  simp only [ge_iff_le, h, ite_false, gt_iff_lt, h0]
+  rfl
+
+/-- **The aligned block**: for a block in hand, between two used headers, with `sz` bytes left past
+its gap, the block in hand afterwards has at least `sz` bytes, a used header after it and, if the
+alignment is a power of two, an aligned payload. The gap is now a free block in the cache, or has
+lengthened the block before. -/
+theorem alignBlock_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} {fuel : Nat}
+    {sz align : Usize} (h : Inv s as xs [b]) (hn : used s.m (next s.m b) = true)
+    (hp : used s.m (prev s.m b) = true) (h48 : 48 ≤ sz.toNat)
+    (hsz : sz.toNat + (alignmentOffs (ofAddr (mem b)) align).toNat ≤ (size s.m b).toNat)
+    (hf : s.indexed.length + 1 ≤ fuel) :
+    ∃ c s' as' xs', alignBlock fuel align b s = some (c, s') ∧ Inv s' as' xs' [c] ∧
+      used s'.m (next s'.m c) = true ∧ sz.toNat ≤ (size s'.m c).toNat ∧
+      (∀ k, align.toNat = 2 ^ k → (c + 16) % align.toNat = 0) ∧
+      s'.indexed.length ≤ s.indexed.length + 1 ∧
+      Evolves s as s' as' none none := by
+  obtain ⟨hr, hub, -⟩ := (h.hand_iff b).1 (by simp)
+  have hz := h.layout.real_size hr
+  have hb16 := h.layout.header_bounds hr.header
+  have hm : (ofAddr (mem b)).toNat = b + 16 := toAddr_ofAddr (by
+    rw [mem_eq]; dsimp only [Addr] at *; omega)
+  have ho16 : (alignmentOffs (ofAddr (mem b)) align).toNat % 16 = 0 :=
+    alignmentOffs_mod16 _ _ (by rw [hm]; dsimp only [Addr] at *; omega)
+  have hoal : ∀ k, align.toNat = 2 ^ k →
+      (b + 16 + (alignmentOffs (ofAddr (mem b)) align).toNat) % align.toNat = 0 := by
+    intro k hk
+    have hk64 : k < 64 := by
+      have := align.isLt
+      rw [hk] at this
+      exact (Nat.pow_lt_pow_iff_right (by decide)).1 this
+    have hal : align = BitVec.ofNat 64 (2 ^ k) := BitVec.eq_of_toNat_eq (by
+      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) hk64), hk])
+    have := (alignmentOffs_spec (ofAddr (mem b)) k hk64).2
+    rw [hm, ← hal, ← hk] at this; exact this
+  have hsplit := fun s₁ s₂ => alignBlock_split (s₁ := s₁) (s₂ := s₂) (s := s) (fuel := fuel)
+    (align := align) (b := b)
+  have hshift := alignBlock_shift (s := s) (fuel := fuel) (align := align) (b := b)
+  have hsame := alignBlock_same (s := s) (fuel := fuel) (align := align) (b := b)
+  generalize alignmentOffs (ofAddr (mem b)) align = o at *
+  obtain ⟨⟨base, len, zs⟩, ha, hb⟩ := id hr
+  obtain ⟨L, R, rfl⟩ := List.append_of_mem ha
+  obtain ⟨l, r, rfl⟩ := List.append_of_mem (show b ∈ zs from hb)
+  by_cases h56 : SPLIT_REMAINDER_MIN ≤ o
+  · have h56' : 56 ≤ o.toNat := BitVec.le_def.1 h56
+    obtain ⟨g1, g2, g3, -, -⟩ := alignedSplit_spec _ sz.toNat o (by omega) hsz h56' ho16
+    obtain ⟨s₁, run1, hI1, ⟨z1, u1, n1, n1', u1', pv, upv⟩, -, i1, E1⟩ :=
+      split_inv (n := o - BLOCK_HEADER) h (.inr (by simp)) (by omega) (by omega) (by omega)
+    have e : b + 16 + (o - BLOCK_HEADER).toNat = b + o.toNat := by
+      rw [g1]; dsimp only [Addr] at *; omega
+    have hL1 := hI1.layout
+    have hbr1 := (hI1.free (b := b) (by simp [held])).1
+    have hcr1 := (hI1.free (b := b + 16 + (o - BLOCK_HEADER).toNat) (by simp [held])).1
+    obtain ⟨s₂, xs₂, run2, hI2, -, i2, k2, p2, es, hes, hlog⟩ :=
+      attach_spec (bl := some b) (hand := [b + 16 + (o - BLOCK_HEADER).toNat])
+        (hI1.perm (List.Perm.swap _ _ _)) ((hI1.perm (List.Perm.swap _ _ _)).coalesced.shrink hL1
+          (.inr (by rw [n1]; simp)) (.inl (by rw [pv, upv, hp]))) (by rw [i1]; exact hf)
+    have E2 : Evolves s₁ _ s₂ _ none none := .of_keeps k2 p2
+      (fun c hc => (hI1.free_stored hc).2) (by rw [hlog]; exact mapped_attached hes.quiet)
+    have fc := k2.fields hcr1.header
+    have hz1 := next_eq s₁.m (b + 16 + (o - BLOCK_HEADER).toNat)
+    have hz0 := next_eq s.m b
+    refine ⟨b + 16 + (o - BLOCK_HEADER).toNat, s₂, _, xs₂, ?_, hI2, ?_, ?_, ?_, ?_,
+      (E1.of_unused hub).trans E2⟩
+    · rw [hsplit _ _ h56 run1 run2, (k2.fields hbr1.header).next, n1]
+    · rw [fc.next, (k2.fields (hL1.next_header hcr1)).used, n1', u1', hn]
+    · rw [fc.size]; rw [n1'] at hz1; dsimp only [Addr] at *; omega
+    · rw [e, Nat.add_right_comm]; exact hoal
+    · rw [← i1]; exact i2
+  by_cases h0 : 0 < o
+  · obtain ⟨s', run, hI, ⟨z1, n1, u1⟩, i1, E⟩ := shift_inv h (by simp) (.inl hp) ho16 (by omega)
+    rw [List.erase_cons_head] at hI
+    refine ⟨b + o.toNat, s', _, xs, (hshift h56 h0).trans run, hI, by rw [n1, u1, hn],
+      by rw [z1]; omega, by rw [Nat.add_right_comm]; exact hoal, by rw [i1]; exact Nat.le_succ _, E⟩
+  · have hoz : o.toNat = 0 := by
+      have := h0; rw [BitVec.lt_def] at this; simpa using this
+    rw [hoz] at hoal hsz
+    exact ⟨b, s, _, xs, hsame h56 h0, h, hn, hsz, hoal, Nat.le_succ _,
+      .of_keeps (ps := []) (fun _ _ => ⟨rfl, rfl⟩) (fun _ _ _ _ _ _ => rfl) (by simp) rfl⟩
+
+omit [LawfulWordMem σ] in
+/-- `alloc_aligned` of a request that its guard refuses. -/
+theorem allocAligned_large {fuel : Nat} {os : Option Addr} {size0 align : Usize}
+    (h : ∀ sz, normalizeSize size0 = some sz →
+      align > MAX_ALLOCATION ∨ sz > MAX_ALLOCATION - align) (s : State σ) :
+    allocAligned fuel os size0 align s = some (none, s) := by
+  unfold allocAligned
+  cases hs : normalizeSize size0 with
+  | none => rfl
+  | some sz => simp only [h sz hs, ite_true]; rfl
+
+omit [WordMem σ] [LawfulWordMem σ] in
+/-- A step that succeeds hands its result and its state to the rest. -/
+theorem bind_run {α β : Type} {x : M σ α} {f : α → M σ β} {s s₁ : State σ} {a : α}
+    (h : x s = some (a, s₁)) : (x >>= f) s = f a s₁ := by
+  show (x s).bind _ = _
+  rw [h]; rfl
+
+omit [LawfulWordMem σ] in
+/-- **`alloc_aligned` past its guard**: with the block that `extract_aligned` found, or that `grow`
+mapped, `alignBlock`, then the end it shares with `alloc`; or `None` if the OS refused. -/
+theorem allocAligned_run {s s₁ : State σ} {fuel : Nat} {os : Option Addr}
+    {size0 align sz : Usize} {r : Option Addr} (h : normalizeSize size0 = some sz)
+    (hg : ¬ (align > MAX_ALLOCATION ∨ sz > MAX_ALLOCATION - align))
+    (h1 : extractAligned fuel sz align s = some (r, s₁)) :
+    allocAligned fuel os size0 align s = match r with
+      | some b => (alignBlock fuel align b >>= carve fuel sz) s₁
+      | none => (grow fuel os (sz + align) s₁).bind fun p => match p.1 with
+        | none => some (none, p.2)
+        | some b => (alignBlock fuel align b >>= carve fuel sz) p.2 := by
+  have key : ∀ b : Addr, ∀ s' : State σ, (do
+      let offs := alignmentOffs (ofAddr (mem b)) align
+      let mut newBl := b
+      if offs ≥ SPLIT_REMAINDER_MIN then
+        split newBl (offs - BLOCK_HEADER)
+        attach fuel (some newBl)
+        newBl := next (← getMem) newBl
+      else if offs > 0 then
+        newBl ← shift newBl offs
+      if size (← getMem) newBl ≥ sz + SPLIT_REMAINDER_MIN then
+        split newBl sz
+        let rem := next (← getMem) newBl
+        attach fuel (some rem)
+      withMem fun m => setUsed m newBl
+      return some (mem newBl) : M σ (Option Addr)) s' =
+      (alignBlock fuel align b >>= carve fuel sz) s' := by
+    intro b s'
+    unfold alignBlock carve
+    dsimp only
+    by_cases c1 : SPLIT_REMAINDER_MIN ≤ alignmentOffs (ofAddr (mem b)) align
+    · simp only [ge_iff_le, c1, ite_true, bind_assoc, pure_bind]
+    · by_cases c2 : 0 < alignmentOffs (ofAddr (mem b)) align
+      · simp only [ge_iff_le, c1, ite_false, gt_iff_lt, c2, ite_true]
+      · simp only [ge_iff_le, c1, ite_false, gt_iff_lt, c2, pure_bind]
+  unfold allocAligned
+  rw [h]
+  simp only [hg, ite_false]
+  rw [bind_run h1]
+  cases r with
+  | some b => exact key b s₁
+  | none =>
+    dsimp only
+    cases hr : grow fuel os (sz + align) s₁ with
+    | none => show (grow fuel os (sz + align) s₁).bind _ = _; rw [hr]; rfl
+    | some p =>
+      obtain ⟨r, s₂⟩ := p
+      rw [bind_run hr]
+      cases r with
+      | none => rfl
+      | some b => exact key b s₂
+
+/-- **Theorem 7, `alloc_aligned`.** As `alloc_spec`, and the payload is a multiple of the alignment.
+That clause takes a power of two, `alloc_aligned`'s contract, and needs it
+(`allocAligned_spec_needs_power`); the rest holds for any alignment but 0
+(`allocAligned_spec_needs_nonzero`). `None` comes only if the normalized size and the alignment add
+up to more than `MAX_ALLOCATION` (or the request is above it), or if the OS refused and no block of
+the cache or the tree has the normalized size left past its gap. The OS's answer is for the
+normalized size plus the alignment. The fuel is two more than the number of indexed nodes: the gap
+and the remainder may both be attached. -/
+theorem allocAligned_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel : Nat}
+    {os : Option Addr} {size0 align : Usize} (h : Inv s as xs []) (h0 : align ≠ 0)
+    (ho : ∀ base sz, os = some base → normalizeSize size0 = some sz →
+      sz.toNat + align.toNat ≤ MAX_ALLOCATION.toNat →
+      OsAnswer base (growSize (sz + align)).toNat (as.map Arena.span))
+    (hf : s.indexed.length + 2 ≤ fuel) :
+    ∃ r s' as' xs', allocAligned fuel os size0 align s = some (r, s') ∧ Inv s' as' xs' [] ∧
+      s'.indexed.length ≤ s.indexed.length + 2 ∧
+      (∀ p k, r = some p → align.toNat = 2 ^ k → p % align.toNat = 0) ∧
+      Returned s as s' as' size0.toNat
+        ((∀ sz, normalizeSize size0 = some sz →
+            MAX_ALLOCATION.toNat < sz.toNat + align.toNat) ∨
+          os = none ∧ ∀ sz, normalizeSize size0 = some sz →
+            ∀ c ∈ s.mr.toList ++ s.indexed.map headerOf,
+              ¬ sz.toNat + (alignmentOffs (ofAddr (mem c)) align).toNat ≤
+                (size s.m c).toNat) r := by
+  have hself : Evolves s as s as none none :=
+    .of_keeps (ps := []) (fun _ _ => ⟨rfl, rfl⟩) (fun _ _ _ _ _ _ => rfl) (by simp) rfl
+  by_cases hg : ∀ sz, normalizeSize size0 = some sz →
+      align > MAX_ALLOCATION ∨ sz > MAX_ALLOCATION - align
+  · refine ⟨none, s, as, xs, allocAligned_large hg s, h, Nat.le_add_right _ _,
+      (fun _ _ e => by cases e),
+      .refused (.inl fun sz hs => ?_) rfl rfl rfl rfl hself⟩
+    rcases Decidable.em (align > MAX_ALLOCATION) with h1 | h1
+    · have := BitVec.lt_def.1 h1; omega
+    · have h2 := BitVec.lt_def.1 ((hg sz hs).resolve_left h1)
+      rw [gt_iff_lt, BitVec.lt_def] at h1
+      rw [BitVec.toNat_sub_of_le (BitVec.le_def.2 (by omega))] at h2; omega
+  · obtain ⟨sz, hg⟩ := Classical.not_forall.1 hg
+    obtain ⟨hs, hg⟩ := Classical.not_imp.1 hg
+    obtain ⟨h16, h48, hle, -⟩ := normalized hs
+    obtain ⟨-, hsum, hmax⟩ := alloc_aligned_guard sz align (fun e => hg (.inl e))
+      (fun e => hg (.inr e))
+    obtain ⟨r, s₁, run1, hS, hK⟩ := extractAligned_spec h h0 hmax (Nat.le_of_succ_le hf)
+    have fin : ∀ {b : Addr} {s₁ : State σ} {as₁ : List Arena} {xs₁ : List Addr},
+        Inv s₁ as₁ xs₁ [b] → used s₁.m (next s₁.m b) = true → used s₁.m (prev s₁.m b) = true →
+        sz.toNat + (alignmentOffs (ofAddr (mem b)) align).toNat ≤ (size s₁.m b).toNat →
+        s₁.indexed.length ≤ s.indexed.length → Evolves s as s₁ as₁ none none → ∀ why : Prop,
+        ∃ r s' as' xs', (alignBlock fuel align b >>= carve fuel sz) s₁ = some (r, s') ∧
+          Inv s' as' xs' [] ∧ s'.indexed.length ≤ s.indexed.length + 2 ∧
+          (∀ p k, r = some p → align.toNat = 2 ^ k → p % align.toNat = 0) ∧
+          Returned s as s' as' size0.toNat why r := by
+      intro b s₁ as₁ xs₁ hI hn hp hfit hi E1 why
+      obtain ⟨c, s₂, as₂, xs₂, run2, hI2, hn2, hz2, hal, hi2, E2⟩ :=
+        alignBlock_spec (fuel := fuel) hI hn hp h48 hfit (by omega)
+      obtain ⟨s', as', xs', run3, hI', hP, hi3, E3⟩ := carve_spec (fuel := fuel) hI2 hn2 h16 h48 hz2
+        (by omega)
+      obtain ⟨hr2, hu2, -⟩ := (hI2.hand_iff c).1 (by simp)
+      have := hI2.layout.header_bounds hr2.header
+      exact ⟨_, s', as', xs', (bind_run run2).trans run3, hI', by omega,
+        fun p k e hk => by rw [← Option.some.inj e]; exact hal k hk,
+        .of_carve (E1.trans E2) hu2 hP hle (by dsimp only [Addr] at *; omega) E3⟩
+    rw [allocAligned_run hs hg run1]
+    cases r with
+    | some b =>
+      obtain ⟨⟨xs₁, hI⟩, hn, hp, hfit, hz, -, E1⟩ := searched_found h hS hK
+      exact fin hI hn hp (by rw [hz]; exact hfit) hK.indexed E1 _
+    | none =>
+      obtain ⟨hno, hI, ⟨e1, e2, e3⟩, E1⟩ := searched_nothing h hS hK
+      cases os with
+      | none =>
+        exact ⟨none, s₁, as, xs, by rw [grow_none]; rfl, hI, by rw [e2]; exact Nat.le_add_right _ _,
+          (fun _ _ e => by cases e),
+          .refused (.inr ⟨rfl, fun sz' h' => by rw [hs] at h'; cases h'; exact hno⟩) rfl e1 e2 e3
+            E1⟩
+      | some base =>
+        obtain ⟨s₂, run2, hI2, hfit, hp, hn, i2, E2⟩ :=
+          grow_inv fuel hI (sz := sz + align) (by rw [hsum]; omega) (ho base sz rfl hs hmax)
+        have := alignmentOffs_lt (ofAddr (mem (base + 16))) align h0
+        rw [run2]
+        exact fin hI2 hn hp (by omega) (by rw [i2, e2]; exact Nat.le_refl _) (E1.trans E2) _
 
 end Oris.Mem
