@@ -2,7 +2,7 @@
 import Oris.Mem.Ops
 
 /-!
-# The memory layer: `resize` and `realloc`
+# The memory layer: `resize`, `realloc` and `realloc_aligned`
 
 Step 6b of the memory layer (`Lean/docs/memory-layer.md`, theorem 7 of §4, and §18), over any
 memory with the two laws.
@@ -12,18 +12,21 @@ memory with the two laws.
 - **`realloc`** (`realloc_spec`) returns a payload, the old one or a new one, that holds the old
   data as far as the old block and the request go, or `None` for one of the two reasons `tree.rs`
   can have, with the old allocation as it was (`Moved`).
-- Both keep the invariant and the data of every other live allocation (`Evolves`), as the
+- **`realloc_aligned`** (`reallocAligned_spec`) does the same, and keeps the payload aligned, for
+  any power of two.
+- All three keep the invariant and the data of every other live allocation (`Evolves`), as the
   operations of `Mem/Ops.lean` do.
 
-`absorb`, `trim`, `shrinkTo`, `growNext`, `gather`, `moveTo` and `moveOut` are proof devices:
-lines that `tree.rs` writes out in these operations, cut out as functions. The model's functions are
-shown equal to them (`resize_shrink`, `resize_grow`, `realloc_shrink`, `realloc_grow`).
--/
+`absorb`, `trim`, `shrinkTo`, `growNext`, `gather`, `moveTo`, `moveToRead` and `moveOut` are proof
+devices: lines that `tree.rs` writes out in these operations, cut out as functions. The model's
+functions are shown equal to them (`resize_shrink`, `resize_grow`, `realloc_shrink`, `realloc_grow`,
+`reallocAligned_shrink`, `reallocAligned_grow`). -/
 
 namespace Oris.Mem
 
 open Oris.Arith (Usize BLOCK_HEADER MAX_ALLOCATION MAX_ALLOCATION_toNat SPLIT_REMAINDER_MIN growSize
-  normalizeSize normalizeSize_spec neighbourSize)
+  normalizeSize normalizeSize_spec neighbourSize alignmentOffs alignmentOffs_lt
+  alloc_aligned_guard)
 open Oris.RB.Heap (Addr null)
 
 variable {σ : Type} [WordMem σ]
@@ -865,5 +868,304 @@ theorem realloc_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n :
             obtain ⟨s', as', xs', run2, hI2, i2, hM⟩ := moveOut_spec (fuel := fuel) hL hp hI1 hP
               hq16 hfr E1 (by omega) hle (by omega)
             exact ⟨_, s', as', xs', run2, hI2, by omega, hM⟩
+
+/-! ## `realloc_aligned` -/
+
+omit [LawfulWordMem σ] in
+/-- `realloc_aligned` of a request that its guard refuses. -/
+theorem reallocAligned_large {fuel : Nat} {os : Option Addr} {p : Addr} {size0 align : Usize}
+    (h : ∀ sz, normalizeSize size0 = some sz →
+      align > MAX_ALLOCATION ∨ sz > MAX_ALLOCATION - align) (s : State σ) :
+    reallocAligned fuel os p size0 align s = some (none, s) := by
+  unfold reallocAligned
+  cases hs : normalizeSize size0 with
+  | none => rfl
+  | some sz => simp only [h sz hs, ite_true]; rfl
+
+omit [LawfulWordMem σ] in
+/-- `realloc_aligned` of a block large enough. -/
+theorem reallocAligned_shrink {s : State σ} {fuel : Nat} {os : Option Addr} {p : Addr}
+    {size0 align sz : Usize} (h : normalizeSize size0 = some sz)
+    (hg : ¬ (align > MAX_ALLOCATION ∨ sz > MAX_ALLOCATION - align))
+    (h1 : sz ≤ size s.m (headerOf p)) :
+    reallocAligned fuel os p size0 align s =
+      (shrinkTo fuel (headerOf p) sz >>= fun _ => pure (some p)) s := by
+  unfold reallocAligned shrinkTo
+  rw [h]
+  dsimp only
+  rw [ite_eq_right hg, bind_run (getMem_run s), ite_eq_left h1, bind_assoc,
+    bind_run (getMem_run s)]
+  by_cases h2 : sz + SPLIT_REMAINDER_MIN ≤ size s.m (headerOf p)
+  · simp only [ge_iff_le, h2, ite_true, bind_assoc]
+  · simp only [ge_iff_le, h2, ite_false, pure_bind]
+
+/-- `moveTo` as `realloc_aligned` writes it: the block's size is read before the copy. -/
+def moveToRead (fuel : Nat) (c p : Addr) (n : Nat) (sz : Usize) : M σ (Option Addr) := do
+  withMem fun m => setUsed m c
+  let z := size (← getMem) c
+  withMem fun m => copyWords m (mem c) p n
+  if z ≥ sz + SPLIT_REMAINDER_MIN then
+    split c sz
+    let rem := next (← getMem) c
+    attach fuel (some rem)
+  return some (mem c)
+
+omit [LawfulWordMem σ] in
+/-- The two orders agree if the copy leaves the size. -/
+theorem moveToRead_eq {s : State σ} {fuel n : Nat} {c p : Addr} {sz : Usize}
+    (h : size (copyWords (setUsed s.m c) (mem c) p n) c = size (setUsed s.m c) c) :
+    moveToRead fuel c p n sz s = moveTo fuel c p n sz s := by
+  unfold moveToRead moveTo trim
+  rw [bind_run (withMem_run _ s), bind_run (withMem_run _ s), bind_run (getMem_run _),
+    bind_run (withMem_run _ _), bind_run (withMem_run _ _), bind_assoc, bind_run (getMem_run _)]
+  dsimp only
+  rw [h]
+  by_cases h2 : sz + SPLIT_REMAINDER_MIN ≤ size (setUsed s.m c) c
+  · simp only [ge_iff_le, h2, ite_true, bind_assoc]
+  · simp only [ge_iff_le, h2, ite_false, pure_bind]
+
+/-- The offset that `realloc_aligned` asks of the previous block `c`: none if it is used. -/
+def prevOffs (m : σ) (c : Addr) (align : Usize) : Usize :=
+  if used m c then 0 else alignmentOffs (ofAddr (mem c)) align
+
+omit [LawfulWordMem σ] in
+/-- **`realloc_aligned` past its first test**, in terms of the pieces: as `realloc_grow`, with the
+previous block aligned between the merges and the copy. -/
+theorem reallocAligned_grow {s : State σ} {fuel : Nat} {os : Option Addr} {p : Addr}
+    {size0 align sz : Usize} (h : normalizeSize size0 = some sz)
+    (hg : ¬ (align > MAX_ALLOCATION ∨ sz > MAX_ALLOCATION - align))
+    (h1 : ¬ sz ≤ size s.m (headerOf p)) :
+    let b := headerOf p
+    let nx := next s.m b
+    let pv := prev s.m b
+    reallocAligned fuel os p size0 align s =
+      (if sz ≤ size s.m b + neighbourSize (used s.m nx) (size s.m nx) then
+        growNext fuel b sz >>= fun _ => pure (some p)
+      else if sz + prevOffs s.m pv align ≤ size s.m b + neighbourSize (used s.m pv) (size s.m pv) +
+          neighbourSize (used s.m nx) (size s.m nx) then
+        gather fuel pv b nx (used s.m nx) >>= fun _ =>
+          (if used s.m pv then pure pv else alignBlock fuel align pv) >>= fun c =>
+          moveToRead fuel c p ((size s.m b).toNat / 8) sz
+      else allocAligned fuel os sz align >>= fun r => match r with
+        | none => pure none
+        | some q => moveOut fuel q p ((size s.m b).toNat / 8)) s := by
+  intro b nx pv
+  unfold reallocAligned growNext gather moveOut absorb trim
+  rw [h]
+  dsimp only
+  rw [ite_eq_right hg, bind_run (getMem_run s), ite_eq_right h1, bind_run (getMem_run s),
+    bind_run (getMem_run s), neighbour_run s]
+  by_cases h2 : sz ≤ size s.m b + neighbourSize (used s.m nx) (size s.m nx)
+  · rw [ite_eq_left h2, ite_eq_left h2, bind_assoc, bind_run (getMem_run s)]
+    simp only [bind_assoc]
+    refine congrFun ?_ s
+    congr 1; funext _; congr 1; funext _; congr 1; funext m
+    by_cases h3 : sz + SPLIT_REMAINDER_MIN ≤ size m b
+    · simp only [ge_iff_le, b, h3, ite_true, bind_assoc]
+    · simp only [ge_iff_le, b, h3, ite_false, pure_bind]
+  · rw [ite_eq_right h2, ite_eq_right h2, bind_run (getMem_run s), bind_run (getMem_run s),
+      neighbour_run s]
+    by_cases h3 : sz + prevOffs s.m pv align ≤ size s.m b + neighbourSize (used s.m pv)
+        (size s.m pv) + neighbourSize (used s.m nx) (size s.m nx)
+    · show (if sz + prevOffs s.m pv align ≤ size s.m b + neighbourSize (used s.m pv) (size s.m pv) +
+        neighbourSize (used s.m nx) (size s.m nx) then _ else _ : M σ (Option Addr)) s = _
+      rw [ite_eq_left h3, ite_eq_left h3]
+      refine congrFun ?_ s
+      simp only [bind_assoc]
+      congr 1; funext _; congr 1; funext _
+      have tail : (do
+          let mut pv := pv
+          if prevOffs s.m pv align ≥ SPLIT_REMAINDER_MIN then
+            split pv (prevOffs s.m pv align - BLOCK_HEADER)
+            attach fuel (some pv)
+            pv := next (← getMem) pv
+          else if prevOffs s.m pv align > 0 then
+            pv ← shift pv (prevOffs s.m pv align)
+          moveToRead fuel pv p ((size s.m b).toNat / 8) sz : M σ (Option Addr)) =
+          (if used s.m pv then pure pv else alignBlock fuel align pv) >>= fun c =>
+            moveToRead fuel c p ((size s.m b).toNat / 8) sz := by
+        unfold alignBlock prevOffs
+        cases hup : used s.m pv
+        · simp only [hup, Bool.false_eq_true, ite_false]
+          by_cases c1 : SPLIT_REMAINDER_MIN ≤ alignmentOffs (ofAddr (mem pv)) align
+          · simp only [ge_iff_le, c1, ite_true, bind_assoc, pure_bind]
+          · by_cases c2 : 0 < alignmentOffs (ofAddr (mem pv)) align
+            · simp only [ge_iff_le, c1, ite_false, gt_iff_lt, c2, ite_true]
+            · simp only [ge_iff_le, c1, ite_false, gt_iff_lt, c2, pure_bind]
+        · simp only [hup, ite_true]; rfl
+      unfold moveToRead prevOffs at tail
+      unfold moveToRead
+      cases hu : used s.m nx
+      · simp only [Bool.not_false, ite_true, bind_assoc]
+        congr 1; funext _; congr 1; funext _
+        exact tail
+      · simp only [Bool.not_true, Bool.false_eq_true, ite_false, pure_bind]
+        exact tail
+    · show (if sz + prevOffs s.m pv align ≤ size s.m b + neighbourSize (used s.m pv) (size s.m pv) +
+        neighbourSize (used s.m nx) (size s.m nx) then _ else _ : M σ (Option Addr)) s = _
+      rw [ite_eq_right h3, ite_eq_right h3]
+      refine congrFun ?_ s
+      congr 1; funext r
+      cases r <;> rfl
+
+/-- **Theorem 7, `realloc_aligned`.** As `realloc_spec`, and the payload returned is a multiple of
+the alignment, for a power of two and a payload that was one: the Rust's contract. `None` comes
+only if the normalized size and the alignment add up to more than `MAX_ALLOCATION`, or if the OS
+refused, the block and its free neighbours are too small, the previous one counted past its gap, and
+no block of the cache or the tree is large enough past its own. The fuel is three more than the
+number of indexed nodes: `alloc_aligned` may attach two blocks, and the old one is freed. -/
+theorem reallocAligned_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Nat}
+    {os : Option Addr} {p : Addr} {size0 align : Usize} (h : Inv s as xs [])
+    (hp : Payload s.m as p n) (h0 : align ≠ 0)
+    (ho : ∀ base sz, os = some base → normalizeSize size0 = some sz →
+      sz.toNat + align.toNat ≤ MAX_ALLOCATION.toNat →
+      OsAnswer base (growSize (sz + align)).toNat (as.map Arena.span))
+    (hf : s.indexed.length + 3 ≤ fuel) :
+    ∃ r s' as' xs', reallocAligned fuel os p size0 align s = some (r, s') ∧ Inv s' as' xs' [] ∧
+      s'.indexed.length ≤ s.indexed.length + 3 ∧
+      (∀ q k, r = some q → align.toNat = 2 ^ k → p % align.toNat = 0 → q % align.toNat = 0) ∧
+      Moved s as s' as' p size0.toNat
+        ((∀ sz, normalizeSize size0 = some sz →
+            MAX_ALLOCATION.toNat < sz.toNat + align.toNat) ∨
+          os = none ∧ ∀ sz, normalizeSize size0 = some sz → withNext s.m (headerOf p) < sz.toNat ∧
+            withBoth s.m (headerOf p) <
+              sz.toNat + (prevOffs s.m (prev s.m (headerOf p)) align).toNat ∧
+            ∀ c ∈ s.mr.toList ++ s.indexed.map headerOf,
+              ¬ sz.toNat + (alignmentOffs (ofAddr (mem c)) align).toNat ≤
+                (size s.m c).toNat) r := by
+  have hpb := hp.block
+  rw [mem_eq] at hpb
+  have hL := h.layout
+  have hz := hL.real_size hp.real
+  have hb16 := (hL.header_bounds hp.real.header).2.1
+  have hp16 : p % 16 = 0 := by dsimp only [Addr] at *; omega
+  obtain ⟨a, ha, hba⟩ := id hp.real
+  have hz16 := ((hL.tiled a ha).real _ hba).2
+  by_cases hg : ∀ sz, normalizeSize size0 = some sz →
+      align > MAX_ALLOCATION ∨ sz > MAX_ALLOCATION - align
+  · refine ⟨none, s, as, xs, reallocAligned_large hg s, h, Nat.le_add_right _ _,
+      (fun _ _ e => by cases e), .refused (.inl fun sz hs => ?_) rfl rfl rfl rfl
+        (.of_keeps (ps := []) (fun _ _ => ⟨rfl, rfl⟩) (fun _ _ _ _ _ _ => rfl) (by simp) rfl)⟩
+    rcases Decidable.em (align > MAX_ALLOCATION) with h1 | h1
+    · have := BitVec.lt_def.1 h1; omega
+    · have h2 := BitVec.lt_def.1 ((hg sz hs).resolve_left h1)
+      rw [gt_iff_lt, BitVec.lt_def] at h1
+      rw [BitVec.toNat_sub_of_le (BitVec.le_def.2 (by omega))] at h2; omega
+  · obtain ⟨sz, hg⟩ := Classical.not_forall.1 hg
+    obtain ⟨hs, hg⟩ := Classical.not_imp.1 hg
+    obtain ⟨h16, h48, hle, -⟩ := normalized hs
+    obtain ⟨-, -, hmax⟩ := alloc_aligned_guard sz align (fun e => hg (.inl e))
+      (fun e => hg (.inr e))
+    by_cases h1 : sz ≤ size s.m (headerOf p)
+    · obtain ⟨s', as', xs', run, hI, hi, hR⟩ :=
+        shrinkTo_spec h hp.real hp.used h16 h48 (BitVec.le_def.1 h1) (show _ ≤ fuel by omega)
+      refine ⟨some p, s', as', xs', ?_, hI, by omega,
+        (fun q k e _ hpa => by rw [← Option.some.inj e]; exact hpa),
+        .of_refitted hp hp16 hR hle⟩
+      rw [reallocAligned_shrink hs hg h1, bind_run run]; rfl
+    · rw [reallocAligned_grow hs hg h1]
+      have h1' : ¬ sz.toNat ≤ (size s.m (headerOf p)).toNat := fun e => h1 (BitVec.le_def.2 e)
+      obtain ⟨sum1, sum2⟩ := sums_toNat hL hp.real
+      have hoff : (prevOffs s.m (prev s.m (headerOf p)) align).toNat ≤ align.toNat := by
+        unfold prevOffs; split
+        · exact Nat.zero_le _
+        · exact Nat.le_of_lt (alignmentOffs_lt _ align h0)
+      have sum3 : (sz + prevOffs s.m (prev s.m (headerOf p)) align).toNat =
+          sz.toNat + (prevOffs s.m (prev s.m (headerOf p)) align).toNat := by
+        rw [MAX_ALLOCATION_toNat] at hmax
+        rw [BitVec.toNat_add]; exact Nat.mod_eq_of_lt (by omega)
+      have t1 : sz ≤ size s.m (headerOf p) +
+            neighbourSize (used s.m (next s.m (headerOf p))) (size s.m (next s.m (headerOf p))) ↔
+          sz.toNat ≤ withNext s.m (headerOf p) := by rw [BitVec.le_def, sum1]
+      have t2 : sz + prevOffs s.m (prev s.m (headerOf p)) align ≤ size s.m (headerOf p) +
+            neighbourSize (used s.m (prev s.m (headerOf p))) (size s.m (prev s.m (headerOf p))) +
+            neighbourSize (used s.m (next s.m (headerOf p))) (size s.m (next s.m (headerOf p))) ↔
+          sz.toNat + (prevOffs s.m (prev s.m (headerOf p)) align).toNat ≤
+            withBoth s.m (headerOf p) := by rw [BitVec.le_def, sum2, sum3]
+      by_cases h2 : sz.toNat ≤ withNext s.m (headerOf p)
+      · have hn : used s.m (next s.m (headerOf p)) = false := by
+          cases hn : used s.m (next s.m (headerOf p)) with
+          | false => rfl
+          | true => unfold withNext at h2; rw [hn] at h2; exact absurd h2 h1'
+        obtain ⟨s', as', xs', run, hI, hi, hR⟩ := growNext_spec h hp.real hp.used hn h16 h48
+          (by unfold withNext at h2; rw [hn] at h2; exact h2) (show _ ≤ fuel by omega)
+        refine ⟨some p, s', as', xs', ?_, hI, by omega,
+          (fun q k e _ hpa => by rw [← Option.some.inj e]; exact hpa),
+          .of_refitted hp hp16 hR hle⟩
+        rw [ite_eq_left (t1.2 h2), bind_run run]; rfl
+      · rw [ite_eq_right (mt t1.1 h2)]
+        by_cases h3 : sz.toNat + (prevOffs s.m (prev s.m (headerOf p)) align).toNat ≤
+            withBoth s.m (headerOf p)
+        · have hpv : used s.m (prev s.m (headerOf p)) = false := by
+            cases hpv : used s.m (prev s.m (headerOf p)) with
+            | false => rfl
+            | true =>
+              unfold withBoth at h3; rw [hpv] at h3
+              exact absurd (Nat.le_trans (Nat.le_add_right _ _) h3) h2
+          have hoe : prevOffs s.m (prev s.m (headerOf p)) align =
+              alignmentOffs (ofAddr (mem (prev s.m (headerOf p)))) align := by
+            unfold prevOffs; rw [hpv]; rfl
+          obtain ⟨s₁, as₁, xs₁, run1, hI1, ⟨hn1, hpu1, z1, n1⟩, hbe, hgone, w1, i1, E1⟩ :=
+            gather_spec h hp.real hp.used hpv (show _ ≤ fuel by omega)
+          obtain ⟨c, s₂, as₂, xs₂, run2, hI2, hn2, hz2, hal, i2, E2, hpc, n2, w2⟩ :=
+            alignBlock_spec (fuel := fuel) hI1 hn1 hpu1 h48 (by rw [z1, ← hoe]; exact h3)
+              (by omega)
+          have hnx := next_eq s₂.m c
+          rw [n2, n1] at hnx
+          have hwn : (size s.m (headerOf p)).toNat ≤ withNext s.m (headerOf p) :=
+            Nat.le_add_right _ _
+          obtain ⟨hcr, hcu, -⟩ := (hI2.hand_iff c).1 (List.mem_singleton.2 rfl)
+          have hcb := hI2.layout.header_bounds hcr.header
+          have hclt : c < headerOf p := by dsimp only [Addr] at *; omega
+          obtain ⟨s', as', xs', run3, hI3, hP, hw, i3, E3⟩ := moveTo_spec (p := p) (fuel := fuel)
+            (n := (size s.m (headerOf p)).toNat / 8) hI2 hn2 h16 h48 hz2
+            (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega) (by omega)
+          have hh : headerOf (c + 16) = c := headerOf_mem _
+          have E12 := E1.trans E2
+          refine ⟨_, s', as', xs', ?_, hI3, by omega,
+            (fun q k e hk _ => by rw [← Option.some.inj e]; exact hal k hk),
+            .payload ⟨hP.block, hP.real, hP.used,
+            Nat.le_trans hle hP.size⟩ (by dsimp only [Addr] at *; omega) (.inr fun e => ?_)
+            (fun _ e => ?_) (fun i h4 h5 => ?_) ?_⟩
+          · rw [ite_eq_left (t2.2 h3), bind_run run1, hpv]
+            refine (bind_run run2).trans ((moveToRead_eq ?_).trans run3)
+            have k := (copyWords_inv (dst := c + 16) (src := p)
+              (n := (size s.m (headerOf p)).toNat / 8) (setUsed_inv hI2).1 hcr
+              (used_setUsed_self s₂.m c) (Nat.le_refl _)
+              (by show _ ≤ c + 16 + (size (setUsed s₂.m c) c).toNat
+                  rw [size_setUsed]; dsimp only [Addr] at *; omega)).2.1
+            exact (k.fields hcr.header).size
+          · rw [hh] at e
+            have := (E12.kept c e.1 e.2 (fun e => by
+              have := Option.some.inj e; dsimp only [Addr] at *; omega)).2.1
+            rw [hcu] at this; cases this
+          · rcases E3.back _ e.1 e.2 with e' | e'
+            · have := Option.some.inj e'; dsimp only [Addr] at *; omega
+            · exact hgone ((E2.back _ e'.1 e'.2).resolve_left (by simp)).1
+          · rw [hw i (by omega) (by omega), w2 _ (by dsimp only [Addr] at *; omega)
+              (by rw [n1]; dsimp only [Addr] at *; omega)]
+            exact w1 _ (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+          · rw [hh]
+            exact E12.comp E3 (fun _ _ _ e => ⟨e, by simp⟩)
+              (fun _ _ _ e => e.symm.imp id fun e => by cases e)
+        · rw [ite_eq_right (mt t2.1 h3)]
+          have hid := normalizeSize_idem hs (by omega)
+          obtain ⟨r, s₁, as₁, xs₁, run1, hI1, i1, hal, hR⟩ := allocAligned_spec (fuel := fuel)
+            (os := os) (size0 := sz) h h0 (fun base sz' e e' => by
+              rw [hid] at e'; cases e'; exact ho base sz e hs) (show _ ≤ fuel by omega)
+          rw [bind_run run1]
+          cases hR with
+          | refused why e1 e2 e3 e4 E1 =>
+            refine ⟨none, s₁, as₁, xs₁, rfl, hI1, by omega, (fun _ _ e => by cases e),
+              .refused ?_ e1 e2 e3 e4 E1⟩
+            rcases why with e | ⟨e, hno⟩
+            · have := e sz hid; omega
+            · exact .inr ⟨e, fun sz' e' => by
+                rw [hs] at e'; cases e'; exact ⟨by omega, by omega, hno sz hid⟩⟩
+          | payload hP hq16 hfr E1 =>
+            obtain ⟨s', as', xs', run2, hI2, i2, hM⟩ := moveOut_spec (fuel := fuel) hL hp hI1 hP
+              hq16 hfr E1 (by omega) hle (by omega)
+            exact ⟨_, s', as', xs', run2, hI2, by omega,
+              (fun q k e hk _ => hal q k e hk), hM⟩
 
 end Oris.Mem
