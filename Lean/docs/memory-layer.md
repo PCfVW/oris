@@ -2,7 +2,7 @@
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
 decisions. Steps 1, 2a, 2b, 3a and 3b-i done (2a 2026-12-22, 2b 2026-12-29, 3a and 3b-i
-2026-12-31; §9 to §12, as built). Next: step 3b-ii.*
+2026-12-31; §9 to §12, as built). Step 3b-ii planned (§13).*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -925,3 +925,77 @@ tiled witness and the write sets recorded above; doc comments on `decHdrLinked`,
 instance and `hdrLinked_cons_cons`; `cexArena`'s doc names its theorems; the departure row for
 `set_next`'s subtraction no longer claims what no theorem states. Declined: stating
 `setUsed_tiled` for the fences too (the Rust sets fence flags only in `add_block`, step 3b-ii).
+
+## 13. Step 3b-ii: plan and as built
+
+*Planned 2027-01-01. The plan as agreed; "As built" will follow at the end of the section.*
+
+**Goal.** Theorem 2 of §4 for `add_block`, which completes it, and the layout part of `Inv`
+(§3) over every arena at once: `split`, `shift`, `merge`, the flag writes and `grow` keep it.
+
+**Decisions** (2027-01-01):
+- **The byte counter is proven here**: `allocated_bytes` is the sum of the arenas' sizes (`Inv`'s
+  `bytes`), since `grow` is the only tree function that maps memory and `Arith.lean`'s
+  `allocated_map` does the arithmetic over the same ghost list.
+- **Every arena is a whole number of pages long**, as `grow` maps it and as `whole_arena`'s
+  `debug_assert_eq!` checks (step 7).
+- **The theorems over every arena are about the model's functions**: the run succeeds, one
+  arena's list is edited, and every other field of the state is stated.
+
+**What planning found** (the note checked against the code):
+- `add_block`'s contract allows a 48-byte arena, whose real block holds 0 bytes, where `Tiled`
+  asks for 48. Its theorem takes a size of at least 96, a multiple of 16. `grow`, its only
+  caller outside the tests, passes whole pages.
+- It assumes nothing about the prior contents: every read-modify-write ends in a known size
+  and flag.
+- Its `coalesce_block` does nothing: both neighbours are fences, so it writes nothing, emits
+  nothing and uses no fuel.
+- `grow`'s `size + 48`, rounded up to a page, can wrap (`2^64 - 48` would map 0 bytes). The
+  theorem takes `growSize_spec`'s bound, which both callers meet.
+
+**Design.** `Mem/Layout.lean`, over any memory with the laws:
+```lean
+-- Sketch.
+structure Arena where  base : Addr;  len : Addr;  blocks : List Addr
+structure Layout (m : σ) (as : List Arena) : Prop where
+  tiled    : ∀ a ∈ as, Tiled m a.base a.len a.blocks
+  placed   : ∀ a ∈ as, 65536 ≤ a.base ∧ a.base % 65536 = 0 ∧ a.len % 65536 = 0
+  disjoint : as.Pairwise (ArenaDisjoint on (base, len))
+def Counted (s : State σ) (as : List Arena) : Prop := s.allocated.toNat = totalSize (spans of as)
+```
+- `addBlock_spec`: from any memory, `add_block` returns `base + 16` and changes only the memory,
+  no word of it outside the arena, which is then tiled with the one block `base + 16`, unused
+  and `size - 48` bytes long.
+- Each block primitive writes only inside its arena (§12 left this unstated).
+- `Layout.edit`: when only one arena's bytes change and a new list tiles it, the layout holds
+  with that list in its place (`Tiled.frame` and disjointness).
+- `split_layout`, `shift_layout`, `merge_layout`, and for the flag writes, which the model runs
+  on the memory, `setUsed_layout` and `setUnused_layout`.
+- `grow_spec`: for an answer of `os::map` as §2 assumes it (page-aligned, disjoint from every
+  arena, in the address bounds), the new arena joins the layout and the counter; the log gains
+  `map t`. `grow_none`: without an answer nothing changes.
+- For step 4: a block belongs to one arena only, and no sentinel word lies in an arena.
+- `_needs_` theorems by `decide +kernel`: `add_block` without 96 bytes or a multiple of 16;
+  `grow` without the size bound, or with an answer overlapping an arena; `split` on two
+  overlapping arenas. A hypothesis that the conclusion would only restate (an unaligned base)
+  gets no witness.
+
+**Risks, measured first.** Reading back `add_block`'s 11 nested writes (commit 2); `decide
++kernel` on a whole `grow` run and on the layout of several arenas (commit 4).
+
+**Commits.**
+1. `docs(lean): plan memory layer step 3b-ii` (this section).
+2. `lean: add_block lays out an arena`, with the first measurement.
+3. `lean: the block primitives write only in their arena`.
+4. `lean: the layout over every arena (Mem/Layout.lean)`, with the second.
+5. `lean: split, shift, merge and the flag writes keep the layout`.
+6. `lean: grow adds an arena to the layout`.
+7. `lean: the _needs_ theorems of step 3b-ii`.
+8. `docs: memory layer step 3b-ii`, then `lean: step 3b-ii consistency pass` (a fresh reviewer).
+9. The pull request's number here.
+
+**Verification.** The gates of `Lean/CLAUDE.md`, before each commit.
+
+**Not in this change.** `Inv`'s store, tree and list parts, `attach`, `detach` and
+`coalesce_block` in general (step 4); `whole_arena` and removing an arena (step 7); any change to
+the model or to the Rust.
