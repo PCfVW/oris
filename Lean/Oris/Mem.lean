@@ -7,6 +7,8 @@ import Oris.Mem.Layout
 import Oris.Mem.View
 import Oris.Mem.WriteBack
 import Oris.Mem.FreeTree
+import Oris.Mem.Stores
+import Oris.Mem.Coalesce
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem
@@ -21,9 +23,9 @@ calls, over one memory of 64-bit words that holds block headers, list links, tre
 payloads alike (§2, decision 2), with `orisnik.rs`'s routing in front of it. The replay of the
 trace corpus (`Tools/MemReplay.lean`) reproduces every record's tree lines. Proven so far: the
 two memories' laws, the runs below, theorem 3, the list ring (step 3a, §11), and theorem 2, the
-block primitives and the layout over every arena (step 3b, §12 and §13), and the free tree kept by
-its insert and erase (step 4a, §14); steps 4b to 7 prove the
-rest of the invariant and theorems.
+block primitives and the layout over every arena (step 3b, §12 and §13), the free tree kept by its
+insert and erase (step 4a, §14), and the whole invariant, kept by `attach`, `detach` and
+`coalesce_block` (theorems 4 and 5, step 4b, §15); steps 5 to 7 prove the rest of the theorems.
 
 - `Mem/Block.lean`: the memory, generic over its representation (`WordMem`, its laws
   `LawfulWordMem`, the function memory `Mem`); `block.rs`'s header accessors and `list.rs`'s
@@ -36,6 +38,11 @@ rest of the invariant and theorems.
 - `Mem/FreeTree.lean`: the free tree in memory (`FreeTree`), its frame, obligation 1
   (`insertWritesWithin`, `eraseWritesWithin`), and `insert_counted` and `erase_counted` keeping it
   (`treeInsert_spec`, `treeErase_spec`), with their `_needs_` theorems.
+- `Mem/Stores.lean`: the separation of payloads and headers, the invariant with its three stores
+  of free blocks (`Inv`), and theorem 4, `attach` and `detach` keep it (`attach_spec`,
+  `detach_spec`).
+- `Mem/Coalesce.lean`: theorem 5, `coalesce_block` returns the maximal free run
+  (`coalesceBlock_spec`), and the `_needs_` theorems of both files.
 - `Mem/Tree.lean`: the events, the state, and every `tree.rs` function of §1, one write per Rust
   write and one event per `chronicle!`.
 - `Mem/Smoke.lean`: runs against records of the trace corpus, checked by the kernel
@@ -57,5 +64,6 @@ rest of the invariant and theorems.
   `setUnused_layout`), and `grow`, which adds an arena (`grow_spec`), with their `_needs_`
   theorems.
 
-What remains: steps 4b to 7 prove the rest of the invariant (§3) and theorems 4 to 9 (§4).
+What remains: steps 5 to 7 prove theorems 6 to 9 (§4), and that every operation keeps the
+invariant.
 -/

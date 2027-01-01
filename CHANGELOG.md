@@ -12,6 +12,16 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 
 ### Added
 
+- **Lean: the three stores of free blocks** (step 4b of `Lean/docs/memory-layer.md`;
+  `Lean/Oris/Mem/Stores.lean`, `Lean/Oris/Mem/Coalesce.lean`). `Inv` states the whole invariant of
+  the large-allocation path: the arenas, the byte counter, the tree and the list on one memory,
+  every free block in exactly one store or in the running operation's hands, and no two free
+  neighbours outside those. `inv_empty`: a new `Tree` satisfies it. `attach_spec` and
+  `detach_spec`: `attach` and `detach` keep it. `coalesceBlock_spec`: `coalesce_block` keeps it and
+  returns the maximal free run around its argument. None of the three changes a used block's size
+  or payload. `attach_spec_needs_hand`, `detach_spec_needs_stored`,
+  `coalesceBlock_spec_needs_stored`, `merge_inv_needs_prev` and `merge_inv_needs_unstored` show
+  conditions needed. That the public operations keep the invariant is not proven yet.
 - **Lean: the free tree in memory** (step 4a of `Lean/docs/memory-layer.md`;
   `Lean/Oris/Mem/FreeTree.lean`). `FreeTree m t g L` states that memory holds the red-black tree of
   free blocks `L`, with its equal-size chains, keyed by the sizes in the blocks' headers.

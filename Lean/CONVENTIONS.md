@@ -155,8 +155,8 @@ settles it. The current ones (update this table with the module docs):
 | `Heap/Model.lean` | the loops' fuel: `none` when it runs out | `insertFixup_refines_depth`; `eraseFixupHpha_refines_depth` and `eraseFixup_refines_depth` (`erase_fixup`, both readings); `insertDescent_refines` and `successorDescent_refines` (the descents); `insertCounted_refines` and `eraseCounted_refines` (`insert_counted`, and `erase_counted`'s `Node` branch); `eraseCounted_link` and `eraseCounted_promote` (the `Link` and `Promote` branches, which run no loop: any fuel); `insertCounted_spec` and `eraseCounted_spec` (from an ordered, valid tree, with the same bounds); the searches' loops (`lowerBound`, `upperBound`, `predOrSucc`), not yet: the memory layer's step 5 |
 | `Heap/Model.lean` | `eraseFixupHpha` reads the root before testing `cur`'s colour, where HPHA's `&&` short-circuits | harmless: a read |
 | `Mem/Block.lean` | addresses are `Nat`, and `ofAddr` keeps a pointer's low 64 bits | equal to the Rust's wherever no sum wraps: `Arith.lean`'s theorems, from the address bound; for the block primitives on a tiled arena, below `2^63`, step 3b's theorems (`Mem/Tiled.lean`; for `add_block`, `addBlock_spec`) |
-| `Mem/Block.lean` | `set_next`'s subtraction truncates at 0 | the Rust's `debug_assert!` rules the case out; step 3b's theorems (`Mem/Tiled.lean`) take conditions under which each call's target is at or after the payload; unreachable in every run once the invariant is proven (step 4b) |
-| `Mem/Block.lean` | `headerOf`'s subtraction truncates at 0 | the Rust's contract (a live payload) rules the case out; the invariant shows it unreachable once it ties every payload to a block of a tiled arena (step 4b) |
+| `Mem/Block.lean` | `set_next`'s subtraction truncates at 0 | the Rust's `debug_assert!` rules the case out; step 3b's theorems (`Mem/Tiled.lean`) take conditions under which each call's target is at or after the payload; unreachable in every run once the induction is proven (step 6a) |
+| `Mem/Block.lean` | `headerOf`'s subtraction truncates at 0 | the Rust's contract (a live payload) rules the case out; the invariant ties every free block's payload to a block of a tiled arena (`Inv`, step 4b), and the induction will tie the live ones (step 6a) |
 | `Mem/View.lean` | the write-back writes every word of its list's records, changed or not | the words it rewrites unchanged keep their values: `insertWritesWithin`, `eraseWritesWithin` (`Mem/FreeTree.lean`) and `writeBack_readsBack`, `writeBack_keeps` (`Mem/WriteBack.lean`), step 4a |
 | `Mem/Tree.lean` | the loops' fuel (with the searches') | not yet: steps 5 and 6 (the tree's and `extract_aligned`'s walks), step 7 (`purge`'s) |
 | `Mem/Tree.lean` | the copies are word copies in ascending order | sizes are multiples of 16, and the overlapping copy moves data down (`Arith.lean`'s `prevMove_below`); proven at step 6b |
@@ -287,7 +287,8 @@ Such a **proof device** is allowed when:
 **Ghost state** also models nothing in the Rust: a record of what the Rust does not keep, which a
 theorem quantifies over, and the definitions about it (`allocated_map`'s list of mapped regions,
 with `ArenaDisjoint` and `totalSize` in `Arith.lean`, for the `allocated_bytes` counters; the
-memory layer's list of arenas, `Arena`, with `Layout` and `Counted`, in `Mem/Layout.lean`). The
+memory layer's list of arenas, `Arena`, with `Layout` and `Counted`, in `Mem/Layout.lean`, and the
+list's elements and the free blocks in hand, with `held` and `Inv`, in `Mem/Stores.lean`). The
 docs say what it stands for and that the Rust does not keep it. Its hypotheses that nothing proves
 are what a reader must trust (`allocated_map`'s disjoint regions ending at or below `2^63`, and
 `grow_spec`'s page-aligned answer disjoint from every arena, which the operating system guarantees
@@ -455,6 +456,8 @@ contract).
 | `Oris/Mem/Tiled.lean` | The tiling of an arena (`Tiled`); theorem 2 for every block primitive |
 | `Oris/Mem/WriteBack.lean` | The write-back reads back (`writeBack_readsBack`, §2's obligation 2) |
 | `Oris/Mem/FreeTree.lean` | The free tree in memory (`FreeTree`); §2's obligation 1; `insert_counted` and `erase_counted` keep it |
+| `Oris/Mem/Stores.lean` | Payloads and headers do not overlap; the invariant with its three stores of free blocks (`Inv`); theorem 4: `attach` and `detach` keep it |
+| `Oris/Mem/Coalesce.lean` | Theorem 5: `coalesce_block` returns the maximal free run; the `_needs_` theorems of step 4b |
 | `Oris/Mem/Layout.lean` | The layout over every arena (`Layout`) and the byte counter (`Counted`); the block primitives and `grow` keep them |
 | `Tools/` | Executables, run after the build (`Audit.lean`, the axiom audit and lint; `XCheck.lean`, the cross-check consumer; `MemReplay.lean`, the trace corpus through the memory layer's model) |
 | `docs/` | Design notes (`heap-layer.md`, `memory-layer.md`), agreed before the proofs they plan; audit records (`audits/`), each with its findings and the scratch files behind them; evidence (`evidence/`), the scripts behind figures the docs quote; none of it built |

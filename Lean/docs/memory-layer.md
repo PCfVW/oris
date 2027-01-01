@@ -2,7 +2,7 @@
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
 decisions. Steps 1, 2a, 2b and 3 done (2a 2026-12-22, 2b 2026-12-29, 3a and 3b-i 2026-12-31,
-3b-ii 2027-01-01; §9 to §13, as built), and step 4a (2027-01-01; §14). Step 4b planned (§15).*
+3b-ii 2027-01-01; §9 to §13, as built), and step 4 (4a and 4b, 2027-01-01; §14 and §15).*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -139,8 +139,9 @@ The relation says when a memory *is* a valid `Tree` state. A sketch, to be fixed
 (the list's part is `Mem/Ring.lean`'s `ListRing`, step 3a; one arena's tiling, with the `aligned`
 part, is `Mem/Tiled.lean`'s `Tiled`, step 3b-i; `arenas`, `disjoint` and `bytes` over every arena
 are `Mem/Layout.lean`'s `Layout` and `Counted`, step 3b-ii; the tree's part is
-`Mem/FreeTree.lean`'s `FreeTree`, step 4a). Between the steps of an operation, `stores` and
-`coalesced` leave out the free blocks the operation holds, which are in no store (§15):
+`Mem/FreeTree.lean`'s `FreeTree`, step 4a; the whole is `Mem/Stores.lean`'s `Inv`, step 4b).
+Between the steps of an operation, `stores` and `coalesced` leave out the free blocks the
+operation holds, which are in no store (§15):
 
 ```lean
 -- Sketch, not compiled.
@@ -255,18 +256,32 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    Each hypothesis about the starting state is needed: `pushBack_spec_needs_listRing`,
    `pushBack_spec_needs_apart` (a node overlapping an element's words),
    `unlinkNode_spec_needs_member` (unlinking a stale link).
-4. **`attach` and `detach`** [steps 4a and 4b]. They keep `Inv`, its `stores`, `tree` and `list`
+4. ✅ **`attach` and `detach`** [steps 4a and 4b]. They keep `Inv`, its `stores`, `tree` and `list`
    parts included, moving one block between the stores as §1 says. On the tree they act as the heap
    layer's transfer theorems say, which is where those theorems are finally used.
 
-   As built so far, step 4a (`Mem/FreeTree.lean`, §14): the tree's part. `FreeTree m t g L`: the
+   As built, step 4a (`Mem/FreeTree.lean`, §14): the tree's part. `FreeTree m t g L`: the
    memory holds the multi-tree of the nodes `L`, keyed by their blocks' sizes.
    `treeInsert_spec` and `treeErase_spec`: `insert_counted` and `erase_counted` take it to that
    of `node :: L` and `L.erase node`, and write no word outside the records of the sentinel and
-   those nodes. `attach` and `detach` themselves are step 4b.
-5. **`coalesce_block`** [step 4b]. It returns the block covering the maximal free run around its
+   those nodes.
+
+   As built, step 4b (`Mem/Stores.lean`, §15): `Inv s as xs hand`, for the arenas `as`, the list's
+   elements `xs` and the free blocks in hand, `hand`. `attach_spec`: a block in hand, or `None`,
+   becomes the cached block, and the one cached so far goes to the tree or the list. `detach_spec`:
+   a block of one of the stores leaves it and is in hand. Both change no header, and no word of the
+   payload of a block that was in no store, used or in hand. Each needs the block where it says it
+   is: `attach_spec_needs_hand`, `detach_spec_needs_stored`.
+5. ✅ **`coalesce_block`** [step 4b]. It returns the block covering the maximal free run around its
    argument. It merges next before previous, which is the order the cross-port invariant counts
    (`merge` events). With the direct attaches of §1, it keeps `coalesced`.
+
+   As built (`Mem/Coalesce.lean`, §15): `coalesceBlock_spec`. With its argument alone in hand, the
+   block returned takes the place, in the arena's list, of the argument and its free neighbours,
+   and is then alone in hand. Both its neighbours are used, and no two free neighbours are left.
+   Every used block survives with its payload. `coalesceBlock_spec_needs_stored`: a free neighbour
+   must be in a store. That the direct attaches of §1 meet `attach_spec`'s conditions is for
+   steps 6a and 6b.
 6. **The searches** [step 5]. This needs pointer code the heap layer did not cover:
    `lower_bound`, `upper_bound`, `succ` and `next`, proven against `RBNode` list operations
    (bounds, the in-order successor with duplicates first).
@@ -377,7 +392,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 3b-i ✅ | The tiling of one arena; theorem 2 for `link_after`, `split_block`, `shift_block`, `unlink` and the flag writes (§12) (2026-12-31, PR #48) | — |
 | 3b-ii ✅ | Theorem 2 for `add_block`; `Inv`'s layout parts over every arena, each primitive lifted to them; `grow` (§13) (2027-01-01, PR #49) | — |
 | 4a ✅ | The free tree on memory: the write-back's two obligations (§2), and `insert_counted` and `erase_counted` keep the tree, its groups and its keys (§14) (2027-01-01, PR #50) | The heap layer's transfer theorems used |
-| 4b | `Inv`'s store, tree and list parts; theorems 4 and 5 | — |
+| 4b ✅ | `Inv`'s store, tree and list parts; theorems 4 and 5 (§15) (2027-01-01) | The `Tree` doc comments of `tree.rs` and `tree.zig` corrected |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
 | 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
 | 6b | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1) | — |
@@ -1192,7 +1207,7 @@ word, not an all-zero sentinel; step tags.
 
 ## 15. Step 4b: plan and as built
 
-*Planned 2027-01-01. The plan as agreed; "As built" will follow at the end of the section.*
+*Planned and built 2027-01-01. The plan as agreed, then "As built".*
 
 **Goal.** The invariant `Inv` (§3) with its three stores of free blocks, and theorems 4 and 5:
 `attach`, `detach` and `coalesce_block` keep it. It joins what steps 3a (`ListRing`), 3b
@@ -1272,3 +1287,43 @@ the two ports that a comment can affect.
 **Not in this change.** The searches (step 5); `split`, `shift`, `grow`, `set_used` and
 `set_unused` lifted to `Inv`, the public operations and the induction (steps 6a and 6b); `purge`
 (step 7); any change to what the model computes or to the ports' code.
+
+**As built** (2027-01-01).
+- **The risks, measured first.** Neither came true. (a) `omega` proves the separation across
+  arenas directly, from one lemma about a block and any header (`Layout.clear`). (b) Counting
+  occurrences (`List.perm_iff_count`) proves each move between the stores in two lines. No
+  fallback was needed.
+- **`Inv`** is as sketched; `Coalesced` speaks of the real blocks (`Real`) rather than of each
+  arena's list. `Inv.move` gives it for a state that holds the same blocks, moved between the
+  stores and the hand, and is what both specs end on.
+- **`attach_spec`** and **`detach_spec`** are as planned, with their events (`Attached`,
+  `Detached`). The fuel is the number of indexed nodes, one more for `attach`, as for the tree's
+  insert and erase.
+- **What both keep** is more than planned: every word of the payload of a block that was in no
+  store (`KeepsPayloads`), not only of the used ones. When `realloc` grows into the previous
+  block, the data it has yet to move lies in a free block in hand while the next one is detached.
+- **`merge_inv`**, which the plan did not foresee: `merge` keeps `Inv` when neither the absorbed
+  block nor the absorbing one is in a store. `realloc` and `realloc_aligned` merge this way too:
+  a detached next block into a used one, and a used block into a detached previous one.
+- **`coalesceBlock_spec`** is as planned. What it keeps of the used blocks is `UsedKept`: each is
+  still a real block, used, of the same size, with the same payload words.
+- **The `_needs_` theorems**: `attach_spec_needs_hand`, `detach_spec_needs_stored`,
+  `coalesceBlock_spec_needs_stored`, `merge_inv_needs_prev` and `merge_inv_needs_unstored`, on runs
+  of the model with no indexed block, where the kernel decides the invariant.
+- **Without a `_needs_` theorem**: `attach_spec`'s `Coalesced` for what stays in hand, which the
+  conclusion states again, no header having changed. The plan's counterexample, attaching next to
+  a stored free block, would only have restated it. Nor has the fuel, as at step 4a.
+- **The doc comments** of `Tree` and of `coalesce_block` (`coalesceBlock`), in `tree.rs` and
+  `tree.zig`, now say that the two invariants hold between operations, which splits are coalesced
+  and which are attached directly, that a free neighbour must be in a store, and (`attach`'s
+  too) that the argument must be in none.
+- **Departures**: none added.
+
+**Review** (a fresh reviewer, given `tree.rs`, `block.rs`, `list.rs`, `tree.zig`, the model and
+`CONVENTIONS.md`): no false theorem; the figures in the `_needs_` docs rerun and confirmed. Three
+must-fixes. The specs kept only the used payloads, too little for `realloc`'s data (above).
+`merge_inv` asked for the absorbed block in hand, which excluded the merge of a used one. The new
+comment of `Tree` said that only a block in hand may have a free neighbour, where of two free
+neighbours at least one is in hand. Applied nits: named fields instead of positional projections
+(`SameHeader`, `MergeKeeps`), `simp only` in the middle of proofs, one counting lemma
+(`count_held`), the dropped condition stated in every `_needs_` theorem, and `attach`'s contract.
