@@ -33,7 +33,8 @@ records it may have written are written back (`writeBack`).
   Rust writes only the words it changes, one at a time. The model relies on the heap layer's
   operation writing nothing outside that list and on the records not overlapping, so that the
   words it rewrites unchanged keep their values: §2's two obligations, stated here
-  (`InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack`) and proven at step 4.
+  (`InsertWritesWithin`, `EraseWritesWithin`, `WriteBackReadsBack`). The second is proven in
+  `Mem/WriteBack.lean` (`writeBack_readsBack`); step 4 proves the first.
 - The heap layer's own departures (its loops' fuel) carry over.
 -/
 
@@ -160,8 +161,9 @@ def treeNext (m : σ) (node : Addr) : Addr := Oris.RB.Heap.next (nodes m) node
 
 /-! ## §2's two obligations, stated for step 4
 
-These are propositions, not theorems: step 4 proves them under the invariant (`Inv`, §3), whose
-`tree` part says that `L` holds exactly the indexed nodes. -/
+These are propositions, not theorems. `writeBack_readsBack` (`Mem/WriteBack.lean`) proves the
+second as it stands. Step 4 proves the first under the invariant (`Inv`, §3), whose `tree` part
+says that `L` holds exactly the indexed nodes. -/
 
 /-- Obligation 1, for `insert_counted`: every record the heap layer's operation changes is in
 `treeHead :: node :: L`. -/
@@ -178,14 +180,27 @@ def EraseWritesWithin (fuel : Nat) (m : σ) (L : List Addr) (node : Addr) : Prop
 /-- Records at `a` and `b` (40 bytes each) share no word. -/
 def RecordsApart (a b : Addr) : Prop := a + 40 ≤ b ∨ b + 40 ≤ a
 
+/-- A record its five words can hold: every pointer below `2^64`, and the `parent` one a multiple
+of 4, since its word keeps the colour and the side in the two low bits. -/
+structure Encodable (r : NodeRec) : Prop where
+  /-- The left child fits a word. -/
+  left : r.left < 2 ^ 64
+  /-- The right child fits a word. -/
+  right : r.right < 2 ^ 64
+  /-- The left chain neighbour fits a word. -/
+  prev : r.prev < 2 ^ 64
+  /-- The right chain neighbour fits a word. -/
+  next : r.next < 2 ^ 64
+  /-- The parent fits a word and leaves the two tag bits free. -/
+  parent : r.parent < 2 ^ 64 ∧ r.parent % 4 = 0
+
 /-- Obligation 2, for a memory that keeps the laws (`LawfulWordMem`): when the records of `L`
-share no word and every address the written records hold is a multiple of 8 below `2^64` (so
-the tag bits and `ofAddr` lose nothing), the view of the written memory is the written heap on
-`L`, and every word outside `L`'s records is unchanged. -/
+share no word and the written ones can be encoded (`Encodable`, so the tag bits and `ofAddr` lose
+nothing), the view of the written memory is the written heap on `L`, and every word outside `L`'s
+records is unchanged. -/
 def WriteBackReadsBack (σ : Type) [WordMem σ] [LawfulWordMem σ] (L : List Addr) : Prop :=
   ∀ (m : σ) (h : Heap), L.Pairwise RecordsApart →
-    (∀ a ∈ L, ∀ b ∈ [(h a).left, (h a).right, (h a).prev, (h a).next, (h a).parent],
-      b % 8 = 0 ∧ b < 2 ^ 64) →
+    (∀ a ∈ L, Encodable (h a)) →
     (∀ a ∈ L, nodes (writeBack m L h) a = h a) ∧
     (∀ x, (∀ a ∈ L, x + 8 ≤ a ∨ a + 40 ≤ x) → rd (writeBack m L h) x = rd m x)
 

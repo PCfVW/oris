@@ -1119,6 +1119,9 @@ awkward on 64-bit words.
 
 - *Risk (a)* (commit 2): low. Every proof of the fix-ups went through unchanged. The field is
   `writes`, a relation of its own (`Writes`), which the chain branches can use too.
+- *Risk (b)* (commit 3): low. `tagWord_fields` takes a few lines of bitwise rewriting and a case
+  split on the two tags. Obligation 2 is a module of its own, `Mem/WriteBack.lean`, which checks
+  in under 2 seconds.
 
 **Commits.**
 1. `docs(lean): plan memory layer step 4a` (this section; §5's row 4 split).

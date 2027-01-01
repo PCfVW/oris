@@ -5,6 +5,7 @@ import Oris.Mem.Ring
 import Oris.Mem.Tiled
 import Oris.Mem.Layout
 import Oris.Mem.View
+import Oris.Mem.WriteBack
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem
@@ -29,6 +30,7 @@ rest of the invariant and theorems.
   and searches run on it, the write-back over a ghost list of indexed nodes, and §2's two
   obligations, stated for step 4 (`InsertWritesWithin`, `EraseWritesWithin`,
   `WriteBackReadsBack`).
+- `Mem/WriteBack.lean`: obligation 2, the write-back reads back (`writeBack_readsBack`).
 - `Mem/Tree.lean`: the events, the state, and every `tree.rs` function of §1, one write per Rust
   write and one event per `chronicle!`.
 - `Mem/Smoke.lean`: runs against records of the trace corpus, checked by the kernel
