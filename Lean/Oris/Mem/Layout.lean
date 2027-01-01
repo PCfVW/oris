@@ -21,12 +21,15 @@ invariant.
 - **Theorem 2 over every arena**, on the model's functions: `split_layout`, `shift_layout` and
   `merge_layout`, each run edits one arena's list, logs its event and writes nothing outside
   that arena; `setUsed_layout` and `setUnused_layout` on the memory.
+- **`grow`**: `grow_spec`, an arena added to the layout and its bytes to the counter, or
+  nothing changed without an answer from the OS (`grow_none`).
 -/
 
 namespace Oris.Mem
 
 open Oris.RB.Heap (Addr null exists_concat_of_ne_nil)
-open Oris.Arith (Usize ArenaDisjoint totalSize)
+open Oris.Arith (Usize MAX_ALLOCATION ArenaDisjoint totalSize growSize growSize_spec
+  allocated_map)
 
 variable {σ : Type} [WordMem σ]
 
@@ -253,5 +256,80 @@ theorem setUnused_layout {m : σ} {as : List Arena} (h : Layout m as) {a : Arena
   exact h.edit (setUnused_tiled ht hx) fun _ => setUnused_outside ht hx
 
 end Lifted
+
+/-! ## `grow` -/
+
+/-- **`grow` without an answer from the OS changes nothing**, and returns `None`. -/
+theorem grow_none (fuel : Nat) (sz : Usize) (s : State σ) :
+    grow fuel none sz s = some (none, s) := rfl
+
+/-- `grow` with an answer: the zeroing, the counter and the event of `system_alloc`, then
+`add_block`. -/
+theorem grow_run (fuel : Nat) (base : Addr) (sz : Usize) (s : State σ) :
+    grow fuel (some base) sz s =
+      (addBlock fuel base (growSize sz)
+        { s with
+          m := zero s.m base (growSize sz).toNat
+          allocated := s.allocated + growSize sz
+          log := s.log ++ [.map base (growSize sz)] }).bind fun p => some (some p.1, p.2) := rfl
+
+/-- **`grow` adds an arena to the layout**, and its bytes to the counter: the new arena,
+`growSize sz` bytes at the OS's answer, has one real block, unused and of at least `sz` bytes,
+whose header `grow` returns. The log gains `map t`, `mr` and `indexed` are unchanged, and no word
+outside the new arena changes. For a size up to `growSize_spec`'s bound, which both callers meet,
+and an answer as `docs/memory-layer.md` §2 assumes it: on a page other than the first, ending
+below `2^63`, disjoint from every arena. -/
+theorem grow_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} (fuel : Nat) {base : Addr}
+    {sz : Usize} (h : Layout s.m as) (hc : Counted s as)
+    (hsz : sz.toNat ≤ MAX_ALLOCATION.toNat + 16)
+    (hlo : 65536 ≤ base) (hpg : base % 65536 = 0) (hhi : base + (growSize sz).toNat < 2^63)
+    (hd : ∀ a ∈ as, ArenaDisjoint (base, (growSize sz).toNat) a.span) :
+    ∃ m', let s' : State σ := { s with
+            m := m'
+            allocated := s.allocated + growSize sz
+            log := s.log ++ [.map base (growSize sz)] }
+      grow fuel (some base) sz s = some (some (base + 16), s') ∧
+      Layout m' (⟨base, (growSize sz).toNat, [base + 16]⟩ :: as) ∧
+      Counted s' (⟨base, (growSize sz).toNat, [base + 16]⟩ :: as) ∧
+      (size m' (base + 16)).toNat = (growSize sz).toNat - 48 ∧
+      sz.toNat ≤ (size m' (base + 16)).toNat ∧ used m' (base + 16) = false ∧
+      ∀ w, w < base ∨ base + (growSize sz).toNat ≤ w → rd m' w = rd s.m w := by
+  obtain ⟨-, g1, g2, -⟩ := growSize_spec sz hsz
+  have hrun := grow_run fuel base sz s
+  generalize growSize sz = T at *
+  obtain ⟨m', e, ht, hs, hu, hf⟩ := addBlock_spec
+    { s with
+      m := zero s.m base T.toNat
+      allocated := s.allocated + T
+      log := s.log ++ [.map base T] } fuel (base := base) (sz := T)
+    (by dsimp only [Addr] at *; omega) (by omega) (by omega) hhi
+  have hout : ∀ w, w < base ∨ base + T.toNat ≤ w → rd m' w = rd s.m w := by
+    intro w hw
+    rw [hf w hw, LawfulWordMem.rd_zero, ite_eq_right (by dsimp only [Addr] at *; omega)]
+  have hdis : ((⟨base, T.toNat, [base + 16]⟩ :: as).map Arena.span).Pairwise ArenaDisjoint := by
+    rw [List.map_cons, List.pairwise_cons]
+    refine ⟨fun y hy => ?_, h.disjoint⟩
+    obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hy
+    exact hd a ha
+  rw [e] at hrun
+  refine ⟨m', hrun, ⟨?_, ?_, hdis⟩, ?_, hs, by omega, hu, hout⟩
+  · intro a ha
+    rcases List.mem_cons.1 ha with ha | ha
+    · rw [ha]; exact ht
+    · refine (h.tiled a ha).frame fun w h1 h2 => hout w ?_
+      have := hd a ha
+      unfold ArenaDisjoint Arena.span at this
+      dsimp only [Addr] at *; omega
+  · intro a ha
+    rcases List.mem_cons.1 ha with ha | ha
+    · rw [ha]; exact ⟨hlo, hpg, g1⟩
+    · exact h.placed a ha
+  · refine (allocated_map (as.map Arena.span) (base, T.toNat) s.allocated T ?_ hdis hc rfl).1
+    intro x hx
+    rcases List.mem_cons.1 hx with hx | hx
+    · rw [hx]; dsimp only [Addr] at *; omega
+    · obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hx
+      have := (h.tiled a ha).extent.2
+      unfold Arena.span; dsimp only [Addr] at *; omega
 
 end Oris.Mem
