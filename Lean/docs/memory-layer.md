@@ -985,6 +985,8 @@ def Counted (s : State σ) (as : List Arena) : Prop := s.allocated.toNat = total
 
 - *`add_block`'s writes* (commit 2): low. One `simp` call over `Mem/Rd.lean`'s header lemmas
   reads back all nine words; `Tiled.lean` with `addBlock_spec` in it compiles in 4.5 s.
+- *`decide +kernel` on a `grow` run and on overlapping arenas* (commit 4, on a draft of commit
+  7's theorems): low. `Layout.lean` with all of them in it compiles in 2.2 s.
 
 **Commits.**
 1. `docs(lean): plan memory layer step 3b-ii` (this section).

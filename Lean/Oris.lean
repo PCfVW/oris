@@ -19,6 +19,7 @@ import Oris.Mem.Block
 import Oris.Mem.Rd
 import Oris.Mem.Ring
 import Oris.Mem.Tiled
+import Oris.Mem.Layout
 import Oris.Mem.View
 import Oris.Mem.Tree
 import Oris.Mem.Smoke
