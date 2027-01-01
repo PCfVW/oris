@@ -1117,6 +1117,9 @@ structure FreeTree (m : σ) (t : RBNode Addr) (g : Addr → List Addr) (L : List
 them. (b) The tag word's round trip (a pointer, a colour and a side in one word) is slow or
 awkward on 64-bit words.
 
+- *Risk (a)* (commit 2): low. Every proof of the fix-ups went through unchanged. The field is
+  `writes`, a relation of its own (`Writes`), which the chain branches can use too.
+
 **Commits.**
 1. `docs(lean): plan memory layer step 4a` (this section; §5's row 4 split).
 2. `lean: footprints say what the tree writes`, with risk (a).

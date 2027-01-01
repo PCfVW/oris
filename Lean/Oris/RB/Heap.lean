@@ -103,7 +103,8 @@ Every declaration lives in the namespace `Oris.RB.Heap`, whichever file defines 
   the Rust's reading.
 - `Heap/Counted.lean`: the descents, `insert_counted`, and `erase_counted`'s `Node` branch perform
   their zipper operations.
-- `Heap/Footprint.lean`: what the tree's pointer code leaves alone (`Footprint`, `LinksClosed`).
+- `Heap/Footprint.lean`: what the tree's pointer code leaves alone (`Footprint`, `LinksClosed`)
+  and what it stores (`Writes`).
 - `Heap/Chains.lean`: the equal-key chains, every branch of the counted operations.
 - `Heap/Spec.lean`: the transfer theorems.
 
