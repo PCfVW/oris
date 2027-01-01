@@ -1327,3 +1327,74 @@ comment of `Tree` said that only a block in hand may have a free neighbour, wher
 neighbours at least one is in hand. Applied nits: named fields instead of positional projections
 (`SameHeader`, `MergeKeeps`), `simp only` in the middle of proofs, one counting lemma
 (`count_held`), the dropped condition stated in every `_needs_` theorem, and `attach`'s contract.
+
+## 16. Step 5: plan and as built
+
+*Planned 2027-01-01. The plan as agreed, then "As built".*
+
+**Goal.** Theorem 6: `extract` and `extract_aligned` return a block that fits, now in hand, with
+`Inv` kept, or `None` only if no block in the cache or the tree fits. With it, the pointer proofs
+of the tree searches they call: `lower_bound`, `upper_bound`, `succ`, `next`.
+
+**Decisions** (2027-01-01). One pull request. It also corrects three inexact sentences in
+`extract_aligned`'s comments, in `tree.rs` and in its twin in `tree.zig` (comments only).
+
+**What planning found** (the note and the Rust's docs checked against the code):
+- Theorem 6 agrees with the code, and can say more: `extract_aligned` too returns a block of the
+  smallest fitting size, since its walk goes up in size and stops at the first fit.
+- `succ` passes through a group's chain before it moves to the tree's next node, and
+  `lower_bound` and `upper_bound` return attached nodes, so a walk misses no duplicate.
+- The searches are not read-only: `head_ptr` may initialise the sentinel. `FreeTree.touch`
+  covers it.
+- `extract_aligned` adds `size + alignment` without a check. `alloc_aligned`'s guard makes it
+  safe, so the theorem takes that guard, and a power of two, as hypotheses.
+- The three sentences: "without more than `size` bytes of slack" (at least `size` bytes must
+  remain after the gap); the walked range `[size, size + alignment)` (its end is included);
+  "nothing in the tree is as large as `size_upper`" (larger than).
+- The list of small blocks is never searched: `None` does not mean that no free block fits.
+
+**Design.** `RB/Heap/Search.lean`, new, for any key and comparison:
+```lean
+-- Sketch. The order a walk follows: each attached node, then its duplicates.
+def inOrder (t : RBNode Addr) (g : Addr → List Addr) : List Addr :=
+  t.toList.flatMap fun a => a :: g a
+-- lowerBound: the first attached node with key ≥ k, or head
+-- upperBound: the first attached node with key > k, or head
+-- succ: if inOrder t g = A ++ x :: B then succ fuel h x = some (B.headD head)
+-- next: a member of the same group
+```
+`Mem/Search.lean`, new, over any memory with the laws: the same four on `FreeTree`, then
+- `extract_spec`: from `Inv s as xs hand`, `extract size` succeeds, changes no header and no
+  payload of a block in no store. Either it returns a block `b` of the cache or the tree, with
+  `size ≤ size b` and `Inv s' as xs' (b :: hand)`; if `b` was not the cached block, that one did
+  not fit, and `b` has the smallest fitting size in the tree. Or it returns `None`, no block of
+  the cache or the tree fits, `Inv` holds as before and no event is logged.
+- `extractAligned_spec`: the same, where a block fits if `size` bytes remain after the gap that
+  aligns its own payload. The walk is an induction along `inOrder`; past it, `alignedFit` shows
+  that the upper bound fits.
+- `_needs_` theorems by runs. Candidates: `lowerBound` without the order; `succ` from an address
+  the tree does not store; `extractAligned` without the guard, and with an alignment that is not
+  a power of two.
+
+**Risks, measured first.** (a) `succ` climbs `parent` pointers, where `Rep` is defined from the
+top down. (b) The walk of `extract_aligned` runs in the state monad and touches the sentinel at
+each step.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 5` (this section).
+2. `lean: lower_bound and upper_bound find the bounds`.
+3. `lean: succ and next walk the multi-tree in order`, with risk (a).
+4. `lean: the searches on the free tree in memory`.
+5. `lean: extract returns the smallest fitting block`.
+6. `lean: extract_aligned returns the smallest fitting block`, with risk (b).
+7. `lean: the _needs_ theorems of step 5`.
+8. `docs: say exactly what extract_aligned walks` (`tree.rs`, `tree.zig`).
+9. `lean: step 5 consistency pass` (a fresh reviewer).
+10. `docs: memory layer step 5`, then the pull request's number here.
+
+**Verification.** The gates of `Lean/CLAUDE.md`, before each commit; for commit 8, also those of
+the two ports that a comment can affect.
+
+**Not in this change.** `purge`'s walk, which erases while it walks (step 7); `alloc`,
+`alloc_aligned`, `free` and the induction (step 6a); `realloc` and the rest (step 6b); any change
+to what the model computes or to the ports' code.
