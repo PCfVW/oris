@@ -21,7 +21,8 @@ Here each keeps the whole invariant, its stores included.
 - **The program's write** (`write_inv`): inside a used block's payload it disturbs nothing; outside,
   it may (`write_inv_needs_used`, `write_inv_needs_real`).
 - **What an operation does to the used blocks** (`Evolves`): each keeps its data, and none appears
-  from nowhere.
+  from nowhere. Every arena's first block stays 16 or 48 bytes after the base (`Near`), on which
+  `purge` relies; `shift_inv` alone needs a condition for that (`shift_inv_needs_near`).
 -/
 
 namespace Oris.Mem
@@ -48,6 +49,13 @@ theorem mapped_snoc (log : List Event) (e : Event) :
     mapped (log ++ [e]) = mappedStep (mapped log) e := by
   unfold mapped; rw [List.foldl_append]; rfl
 
+/-- **Where an arena's first block may start**: 16 bytes after the base, past the front fence's
+header, or 48, once `shift` has moved it (`alignedShift_front`: once at most, and by 32 bytes). -/
+def Near (base b : Addr) : Prop := b = base + 16 ∨ b = base + 48
+
+/-- The arena has a real block, and the first one is where `Near` says. -/
+def Arena.Fronted (a : Arena) : Prop := ∃ b, a.blocks.head? = some b ∧ Near a.base b
+
 /-- **From `s` and its arenas `as` to `s'` and `as'`, what happened to the used blocks**: all but
 `out` keep their data, and all but `new` were used before. -/
 structure Evolves (s : State σ) (as : List Arena) (s' : State σ) (as' : List Arena)
@@ -61,8 +69,8 @@ structure Evolves (s : State σ) (as : List Arena) (s' : State σ) (as' : List A
   back : ∀ b, Real as' b → used s'.m b = true → new = some b ∨ (Real as b ∧ used s.m b = true)
   /-- If the log said where the arenas are, it still does. -/
   arenas : as.map Arena.span = mapped s.log → as'.map Arena.span = mapped s'.log
-  /-- If every arena had a real block, every arena still has one. -/
-  blocks : (∀ a ∈ as, a.blocks ≠ []) → ∀ a ∈ as', a.blocks ≠ []
+  /-- If every arena had a first block near its base, every arena still has one. -/
+  fronts : (∀ a ∈ as, a.Fronted) → ∀ a ∈ as', a.Fronted
 
 /-- **Two steps in a row**, whatever each excepts and adds: `out` must cover the blocks used at the
 start that either step excepts, and `new` the blocks used at the end that either step adds. -/
@@ -86,7 +94,7 @@ theorem Evolves.comp {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena
       · exact hn b hb hu (.inl e)
       · exact .inr e
   arenas := h'.arenas ∘ h.arenas
-  blocks := h'.blocks ∘ h.blocks
+  fronts := h'.fronts ∘ h.fronts
 
 /-- A step, then one that only keeps. -/
 theorem Evolves.trans {s₁ s₂ s₃ : State σ} {as₁ as₂ as₃ : List Arena} {out new : Option Addr}
@@ -105,7 +113,7 @@ theorem Evolves.of_unused {s s' : State σ} {as as' : List Arena} {b : Addr} {ne
     (h : Evolves s as s' as' (some b) new) (hu : used s.m b = false) :
     Evolves s as s' as' none new :=
   ⟨fun c hc hcu _ => h.kept c hc hcu fun e => (by
-    rw [Option.some.inj e, hcu] at hu; cases hu), h.back, h.arenas, h.blocks⟩
+    rw [Option.some.inj e, hcu] at hu; cases hu), h.back, h.arenas, h.fronts⟩
 
 /-- Steps that change no header, no used block's payload and no arena only keep. -/
 theorem Evolves.of_keeps {s s' : State σ} {as : List Arena} {ps : List Addr}
@@ -117,25 +125,36 @@ theorem Evolves.of_keeps {s s' : State σ} {as : List Arena} {ps : List Addr}
     exact ⟨h1, h2, by rw [h3]; exact Nat.le_refl _, h4⟩
   back b hb hu := .inr ⟨hb, (hh.fields hb.header).used ▸ hu⟩
   arenas h := h.trans hl.symm
-  blocks := id
+  fronts := id
 
 /-- Editing one arena's blocks changes no span. -/
 theorem span_edit {L R : List Arena} {base len : Addr} {xs ys : List Addr} :
     (L ++ ⟨base, len, ys⟩ :: R).map Arena.span = (L ++ ⟨base, len, xs⟩ :: R).map Arena.span := by
   simp [Arena.span]
 
-/-- Editing one arena's blocks, some left, leaves each arena one. -/
-theorem blocks_edit {L R : List Arena} {base len : Addr} {xs ys : List Addr} (hy : ys ≠ [])
-    (h : ∀ a ∈ L ++ ⟨base, len, xs⟩ :: R, a.blocks ≠ []) :
-    ∀ a ∈ L ++ ⟨base, len, ys⟩ :: R, a.blocks ≠ [] := by
+/-- Editing one arena's blocks, the first one still near the base if it was, keeps every arena's
+first block near its base. -/
+theorem fronts_edit {L R : List Arena} {base len : Addr} {xs ys : List Addr}
+    (hy : Arena.Fronted ⟨base, len, xs⟩ → Arena.Fronted ⟨base, len, ys⟩)
+    (h : ∀ a ∈ L ++ ⟨base, len, xs⟩ :: R, a.Fronted) :
+    ∀ a ∈ L ++ ⟨base, len, ys⟩ :: R, a.Fronted := by
   intro a ha
   rcases List.mem_append.1 ha with ha | ha
   · exact h a (by simp [ha])
   · rcases List.mem_cons.1 ha with rfl | ha
-    · exact hy
+    · exact hy (h _ (by simp))
     · exact h a (by simp [ha])
 
-/-! ## The stores on a new layout -/
+/-- A list with the same first block. -/
+theorem Arena.Fronted.head {base len : Addr} {xs ys : List Addr}
+    (h : Arena.Fronted ⟨base, len, xs⟩) (e : ys.head? = xs.head?) :
+    Arena.Fronted ⟨base, len, ys⟩ := by
+  obtain ⟨b, hb, hn⟩ := h
+  exact ⟨b, e.trans hb, hn⟩
+
+/-- Editing after a block leaves the first one. -/
+theorem head_mid {l r r' : List Addr} {b : Addr} :
+    (l ++ b :: r).head? = (l ++ b :: r').head? := by cases l <;> rfl
 
 /-- The blocks in hand are the free ones in no store. -/
 theorem Inv.hand_iff {s : State σ} {as : List Arena} {xs hand : List Addr}
@@ -449,7 +468,7 @@ theorem split_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
     ⟨hzb, hub, hnb, ?_, hus _ hN, ?_, hus _ (hL.prev_header hbr)⟩,
     fun w h1 h2 h3 h4 => fr w h3 h4 (Nat.ne_of_lt h2) (by dsimp only [Addr] at *; omega), rfl,
     ?_, ?_,
-    fun e => ?_, blocks_edit (by simp)⟩
+    fun e => ?_, fronts_edit fun h => h.head head_mid⟩
   · exact fr w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
       (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
   · have hdr := (h.free_stored hd).1
@@ -500,11 +519,13 @@ theorem split_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
 /-- **`shift` keeps the invariant**: the block `b`, in hand, starts `offs` bytes later, still in
 hand, and the block before it, used or in hand, is `offs` bytes longer. Every word of `b`'s old
 payload is the same but the two of the moved header. Under `shift_layout`'s conditions. That neither
-is in a store is needed (`shift_inv_needs_hand`, `shift_inv_needs_prev`). -/
+is in a store is needed (`shift_inv_needs_hand`, `shift_inv_needs_prev`). `hfr` is for
+`Evolves.fronts` alone, which needs it (`shift_inv_needs_near`). -/
 theorem shift_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs hand : List Addr}
     {offs : Usize} (h : Inv s (L ++ ⟨base, len, l ++ b :: r⟩ :: R) xs hand) (hb : b ∈ hand)
     (hp : used s.m (prev s.m b) = true ∨ prev s.m b ∈ hand)
-    (h16 : offs.toNat % 16 = 0) (ho : offs.toNat + 48 ≤ (size s.m b).toNat) :
+    (h16 : offs.toNat % 16 = 0) (ho : offs.toNat + 48 ≤ (size s.m b).toNat)
+    (hfr : Near base b → Near base (b + offs.toNat)) :
     ∃ s', shift b offs s = some (b + offs.toNat, s') ∧
       Inv s' (L ++ ⟨base, len, l ++ (b + offs.toNat) :: r⟩ :: R) xs
         ((b + offs.toNat) :: hand.erase b) ∧
@@ -574,7 +595,7 @@ theorem shift_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
     (fun d => ?_) (List.nodup_cons.2 ⟨fun hm => ?_, hnh.erase _⟩) fun d hd h1 h2 => ?_,
     ⟨hzc, ?_, hus _ hN hNb⟩,
     fun w h1 h2 h3 h4 => fr w h3 h4 (Nat.ne_of_lt h2) (by dsimp only [Addr] at *; omega), rfl,
-    ?_, ?_, fun e => ?_, blocks_edit (by simp)⟩
+    ?_, ?_, fun e => ?_, fronts_edit fun h => ?_⟩
   · exact fr w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
       (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
   · have hdr := (h.free_stored hd).1
@@ -639,6 +660,10 @@ theorem shift_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
     · exact .inr ⟨hd, (hus d hd.header hne).symm.trans hu⟩
   · rw [show mapped (s.log ++ [.shift b offs]) = mapped s.log from mapped_snoc _ _, ← e]
     exact span_edit
+  · obtain ⟨d, hd, hn⟩ := h
+    cases l with
+    | nil => exact ⟨c, rfl, hfr (Option.some.inj hd ▸ hn)⟩
+    | cons x l => exact ⟨d, hd, hn⟩
 
 /-! ## `merge` -/
 
@@ -686,7 +711,7 @@ theorem join_inv {s : State σ} {L R : List Arena} {base len p t : Addr} {l r xs
     rw [hn, n2] at n3; rw [hnp] at n1; dsimp only [Addr] at *; omega
   refine ⟨_, run, hI, ⟨hn, hu, hz, (hk p hpr.header).prev ?_, (hk _ (hL.prev_header hpr)).used,
     (hk _ (hL.next_header htr)).used⟩, hw, fun c hc hcp => (hk c hc).size (by rw [hpp]; exact hcp),
-    rfl, rfl, ?_, ?_, fun hm => ?_, blocks_edit (by simp)⟩
+    rfl, rfl, ?_, ?_, fun hm => ?_, fronts_edit fun h => h.head head_mid⟩
   · rw [n2]; rw [hnp] at n1; dsimp only [Addr] at *; omega
   · intro d hd hdu hdo
     have hne : d ≠ t := fun e => hdo (by rw [e]; exact ho (e ▸ hdu))
@@ -804,7 +829,7 @@ theorem grow_inv {s : State σ} {as : List Arena} {xs hand : List Addr} (fuel : 
   · show _ = mapped (s.log ++ [.map base (growSize sz)])
     rw [mapped_snoc, ← e]; rfl
   · rcases List.mem_cons.1 ha with rfl | ha
-    · simp
+    · exact ⟨_, rfl, .inl rfl⟩
     · exact hb a ha
 
 /-! ## The program's write -/
@@ -958,10 +983,11 @@ theorem shift_inv_needs_prev :
     ¬ (used cexBefore.m (prev cexBefore.m 65808) = true ∨
       prev cexBefore.m 65808 ∈ [(65808 : Addr)]) ∧
     (32 : Usize).toNat % 16 = 0 ∧ (32 : Usize).toNat + 48 ≤ (size cexBefore.m 65808).toNat ∧
+    (Near 65536 65808 → Near 65536 (65808 + (32 : Usize).toNat)) ∧
     ∃ s', shift 65808 32 cexBefore = some (65840, s') ∧
       ¬ ∃ xs, Inv s' [⟨65536, 65536, [65552, 65840, 65920]⟩] xs [65840] := by
-  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, by decide, by decide +kernel, _, rfl,
-    fun ⟨xs, hI⟩ => ?_⟩
+  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, by decide, by decide +kernel,
+    fun h => absurd h (by unfold Near; decide), _, rfl, fun ⟨xs, hI⟩ => ?_⟩
   have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
   exact absurd (hI.small _ hm) (by decide +kernel)
 
@@ -981,12 +1007,34 @@ theorem shift_inv_needs_hand :
     Inv cexInList [⟨65536, 65536, [65552, 65808, 65920]⟩] [65824] [] ∧
     (65808 : Addr) ∉ ([] : List Addr) ∧ used cexInList.m (prev cexInList.m 65808) = true ∧
     (32 : Usize).toNat % 16 = 0 ∧ (32 : Usize).toNat + 48 ≤ (size cexInList.m 65808).toNat ∧
+    (Near 65536 65808 → Near 65536 (65808 + (32 : Usize).toNat)) ∧
     ∃ s', shift 65808 32 cexInList = some (65840, s') ∧
       ¬ ∃ xs, Inv s' [⟨65536, 65536, [65552, 65840, 65920]⟩] xs [65840] := by
-  refine ⟨cexInList_inv, by simp, by decide +kernel, by decide, by decide +kernel, _, rfl,
-    fun ⟨xs, hI⟩ => ?_⟩
+  refine ⟨cexInList_inv, by simp, by decide +kernel, by decide, by decide +kernel,
+    fun h => absurd h (by unfold Near; decide), _, rfl, fun ⟨xs, hI⟩ => ?_⟩
   have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
   exact absurd (real_iff.1 (hI.free_stored (hI.listed_block hm).2).1) (by decide +kernel)
+
+/-- `shift_inv_needs_near`'s state: 65552 (size 240), the first block of its arena, free; the rest
+used. -/
+private noncomputable def cexFirst : State Mem := cexCut [240] [65808]
+
+/-- **`shift_inv`'s last clause needs its last condition.** Shifting 65552, the first block of the
+arena at 65536, by 16 bytes leaves it 32 bytes after the base, where no first block should be. -/
+theorem shift_inv_needs_near :
+    Inv cexFirst [⟨65536, 65536, [65552, 65808]⟩] [] [65552] ∧
+    (65552 : Addr) ∈ [65552] ∧ used cexFirst.m (prev cexFirst.m 65552) = true ∧
+    (16 : Usize).toNat % 16 = 0 ∧ (16 : Usize).toNat + 48 ≤ (size cexFirst.m 65552).toNat ∧
+    ¬ (Near 65536 65552 → Near 65536 (65552 + (16 : Usize).toNat)) ∧
+    ∃ s', shift 65552 16 cexFirst = some (65568, s') ∧
+      ¬ Evolves cexFirst [⟨65536, 65536, [65552, 65808]⟩] s'
+        [⟨65536, 65536, [65568, 65808]⟩] none none := by
+  refine ⟨Checks.inv (by decide +kernel), by simp, by decide +kernel, by decide, by decide +kernel,
+    by unfold Near; decide, _, rfl, fun h => ?_⟩
+  obtain ⟨b, hb, hn⟩ := h.fronts (fun a ha => by
+    rw [List.mem_singleton.1 ha]; exact ⟨_, rfl, .inl rfl⟩) _ (List.mem_singleton.2 rfl)
+  rw [← Option.some.inj hb] at hn
+  exact absurd hn (by unfold Near; decide)
 
 /-- **`setUsed_inv` needs the block in hand.** `set_used` on 65808, which is in the list, leaves a
 used block there. -/

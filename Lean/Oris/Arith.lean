@@ -38,11 +38,12 @@ which skips the round-up and which the ports followed up to v0.3.2, is in
 
 The tree path's block surgery (the memory layer's step 1, `docs/memory-layer.md`) is in the last
 section: the header word (`hdr_fields`), `split_block` (`split_spec`), `unlink` (`merge_spec`),
-`shift_block` (`shift_spec`, `alignedShift_spec`), `add_block` (`addBlock_spec`), the alignment
-offsets (`alignmentOffs_spec`, `alignmentOffs_lt`, `alignUp_spec`, `alignmentOffs_mod16`,
-`alignedFit`, `alignedSplit_spec`), the neighbour sums (`reallocSums_spec`, `resizeSum_toNat`,
-`prevMove_below`), `purge` (`wholeArena_spec`, `minPurgeable_toNat`, `threadSlot_spec`) and the
-`allocated_bytes` counters (`allocated_map`, `allocated_unmap`). Addresses are words like
+`shift_block` (`shift_spec`, `alignedShift_spec`, `alignedShift_front`), `add_block`
+(`addBlock_spec`), the alignment offsets (`alignmentOffs_spec`, `alignmentOffs_lt`, `alignUp_spec`,
+`alignmentOffs_modPow`, `alignmentOffs_mod16`, `alignedFit`, `alignedSplit_spec`), the neighbour
+sums (`reallocSums_spec`, `resizeSum_toNat`, `prevMove_below`), `purge` (`wholeArena_spec`,
+`minPurgeable_toNat`, `threadSlot_spec`) and the `allocated_bytes` counters (`allocated_map`,
+`allocated_unmap`). Addresses are words like
 sizes: a pointer offset (`byte_add`, `byte_sub`) is modelled as an addition or subtraction on
 the address, and its theorem shows that it does not overflow, since the Rust's offset is
 undefined on overflow where `BitVec` wraps.
@@ -844,23 +845,38 @@ theorem alignUp_needs_addrBound :
       mem.toNat + (alignmentOffs mem (BitVec.ofNat 64 (2^63))).toNat := by
   decide
 
+/-- For a `mem` that is a multiple of `2^j`, the offset is one too, whatever the alignment, a power
+of two or not: the sum `mem + (align - 1)` has the `j` low bits of `align - 1`, which the mask
+clears. -/
+theorem alignmentOffs_modPow (mem align : Usize) {j : Nat} (hj : j ≤ 64)
+    (h : mem.toNat % 2 ^ j = 0) : (alignmentOffs mem align).toNat % 2 ^ j = 0 := by
+  have low : ∀ x : Usize, (x.setWidth j).toNat = x.toNat % 2 ^ j := fun x =>
+    BitVec.toNat_setWidth ..
+  have hm : mem.setWidth j = 0#j := BitVec.eq_of_toNat_eq (by rw [low, h]; simp)
+  have hup : (alignUp mem align).setWidth j = 0#j := by
+    unfold alignUp roundUp
+    rw [BitVec.setWidth_and, BitVec.setWidth_add _ _ hj, BitVec.setWidth_not hj, hm]
+    simp
+  have := congrArg (BitVec.setWidth j) (BitVec.sub_add_cancel (alignUp mem align) mem)
+  rw [BitVec.setWidth_add _ _ hj, hm, hup, BitVec.add_zero] at this
+  rw [← low]
+  exact congrArg BitVec.toNat this
+
 /-- For a `mem` that is a multiple of 16 (every block's is), the offset is a multiple of 16,
-whatever the alignment, a power of two or not: the sum `mem + (align - 1)` has the four low bits of
-`align - 1`, which the mask clears. -/
+whatever the alignment (`alignmentOffs_modPow`). -/
 theorem alignmentOffs_mod16 (mem align : Usize) (h16 : mem.toNat % 16 = 0) :
-    (alignmentOffs mem align).toNat % 16 = 0 := by
-  unfold alignmentOffs alignUp roundUp
-  generalize align - 1 = m
-  have hw : (mem + m).toNat % 16 = m.toNat % 16 := by rw [BitVec.toNat_add]; omega
-  have hn : (~~~m).toNat % 16 = 15 - m.toNat % 16 := by rw [BitVec.toNat_not]; omega
-  have h : ((mem + m) &&& ~~~m).toNat % 16 = 0 := by
-    rw [BitVec.toNat_and, show (16 : Nat) = 2 ^ 4 from rfl, Nat.and_mod_two_pow]
-    show ((mem + m).toNat % 16) &&& ((~~~m).toNat % 16) = 0
-    rw [hw, hn]
-    have : ∀ x : Fin 16, x.val &&& (15 - x.val) = 0 := by decide
-    exact this ⟨_, Nat.mod_lt _ (by decide)⟩
-  rw [BitVec.toNat_sub]
-  have := mem.isLt
+    (alignmentOffs mem align).toNat % 16 = 0 :=
+  alignmentOffs_modPow mem align (j := 4) (by decide) h16
+
+/-- **An arena's first block moves once, by 32 bytes.** Its payload is 32 bytes after the arena's
+base, which is a multiple of 64, and a shift is of 1 to 55 bytes. A payload that is a multiple of 32
+and is shifted at all was 32 bytes past a multiple of 64, and moves by 32 bytes, to one: it is not
+shifted again. This holds whatever the alignment. -/
+theorem alignedShift_front (mem align : Usize) (h32 : mem.toNat % 32 = 0)
+    (h0 : 0 < (alignmentOffs mem align).toNat) (h56 : (alignmentOffs mem align).toNat < 56) :
+    mem.toNat % 64 = 32 ∧ (alignmentOffs mem align).toNat = 32 := by
+  have h5 := alignmentOffs_modPow mem align (j := 5) (by decide) h32
+  have h6 := alignmentOffs_modPow mem align (j := 6) (by decide)
   omega
 
 /-- **The fit test `size + alignment_offs`** (`extract_aligned`, `alloc_aligned`'s

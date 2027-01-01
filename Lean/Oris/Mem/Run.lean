@@ -147,8 +147,8 @@ structure GoodAt (w : World σ) (as : List Arena) (xs : List Addr) : Prop where
   inv : Inv w.s as xs []
   /-- The arenas are the regions that the log says are mapped. -/
   arenas : as.map Arena.span = mapped w.s.log
-  /-- Each has a real block. -/
-  blocks : ∀ a ∈ as, a.blocks ≠ []
+  /-- Each has a real block, the first one 16 or 48 bytes after its base. -/
+  fronts : ∀ a ∈ as, a.Fronted
   /-- A live allocation is the payload of a used block, of at least the size asked for. -/
   live : ∀ x ∈ w.live, Payload w.s.m as x.1 x.2
   /-- No pointer is live twice. -/
@@ -190,7 +190,7 @@ theorem Good.no_leak {w : World σ} (h : Good w) (h0 : w.live = []) :
     | true => have := h.all b hb hu; simp [h0] at this
   refine ⟨as, xs, h.inv, h.arenas, fun a ha => ?_⟩
   cases e : a.blocks with
-  | nil => exact absurd e (h.blocks a ha)
+  | nil => obtain ⟨b, hb, -⟩ := h.fronts a ha; rw [e] at hb; cases hb
   | cons x r =>
     cases r with
     | nil => exact ⟨x, rfl, hf x ⟨a, ha, by simp [e]⟩⟩
@@ -212,7 +212,7 @@ theorem GoodAt.returned {w : World σ} {as as' : List Arena} {xs xs' : List Addr
     GoodAt (w.returned s' size r) as' xs' := by
   cases hR with
   | refused _ _ _ _ _ hE =>
-    refine ⟨hI, hE.arenas h.arenas, hE.blocks h.blocks,
+    refine ⟨hI, hE.arenas h.arenas, hE.fronts h.fronts,
       fun x hx => ((h.live x hx).evolves hE (by simp)).1, h.once,
       fun b hb hu => ?_, fun x hx a h1 h2 v hv => ?_, h.words⟩
     · obtain ⟨h1, h2⟩ := (hE.back b hb hu).resolve_left (by simp)
@@ -223,7 +223,7 @@ theorem GoodAt.returned {w : World σ} {as as' : List Arena} {xs xs' : List Addr
     have hne : ∀ x ∈ w.live, x.1 ≠ p := fun x hx e => hnew (by
       have := h.live x hx; rw [e] at this; exact ⟨this.real, this.used⟩)
     have hlive := fun x hx => (h.live x hx).evolves hE (by simp)
-    refine ⟨hI, hE.arenas h.arenas, hE.blocks h.blocks, fun x hx => ?_, ?_,
+    refine ⟨hI, hE.arenas h.arenas, hE.fronts h.fronts, fun x hx => ?_, ?_,
       fun b hb hu => ?_, fun x hx a h1 h2 v hv => ?_, fun a v hv => ?_⟩
     · rcases List.mem_cons.1 hx with rfl | hx
       · exact hp
@@ -259,7 +259,7 @@ theorem GoodAt.moved {w : World σ} {as as' : List Arena} {xs xs' : List Addr} {
   dsimp only at hp16
   cases hM with
   | refused _ _ _ _ _ hE =>
-    refine ⟨hI, hE.arenas h.arenas, hE.blocks h.blocks,
+    refine ⟨hI, hE.arenas h.arenas, hE.fronts h.fronts,
       fun x hx => ((h.live x hx).evolves hE (by simp)).1, h.once,
       fun b hb hu => ?_, fun x hx a h1 h2 v hv => ?_, h.words⟩
     · obtain ⟨h1, h2⟩ := (hE.back b hb hu).resolve_left (by simp)
@@ -292,7 +292,7 @@ theorem GoodAt.moved {w : World σ} {as as' : List Arena} {xs xs' : List Addr} {
     have hal : ∀ a v, q ≤ a → w.wrote (p + (a - q)) = some v → a % 8 = 0 := fun a v h1 hv => by
       have := h.words _ v hv
       dsimp only [Addr] at *; omega
-    refine ⟨hI, hE.arenas h.arenas, hE.blocks h.blocks, fun x hx => ?_, ?_,
+    refine ⟨hI, hE.arenas h.arenas, hE.fronts h.fronts, fun x hx => ?_, ?_,
       fun b hb hu => ?_, fun x hx a h1 h2 v hv => ?_, fun a v hv => ?_⟩
     · rcases List.mem_cons.1 hx with rfl | hx
       · exact hq
@@ -348,7 +348,7 @@ theorem resize_moved {s : State σ} {as : List Arena} {xs : List Addr} {fuel n :
     (fun e => absurd rfl e) (fun i h1 h2 => hw _ (Nat.le_add_right _ _)
       (Nat.add_lt_add_left h1 _) (Nat.add_lt_add_left h2 _))
     ⟨hE.kept, fun b hb hu => .inr ((hE.back b hb hu).resolve_left (by simp)), hE.arenas,
-      hE.blocks⟩⟩
+      hE.fronts⟩⟩
 
 /-- **One operation that meets its contract** succeeds and keeps `Good`. It indexes at most three
 more nodes (`realloc_aligned`'s new gap, its remainder and the old block). -/
@@ -384,7 +384,7 @@ theorem step_good {w : World σ} {op : Op} {fuel : Nat} (h : Good w) (hm : Meets
       rw [← (h.live x hx.1).block, ← Option.some.inj e]; exact hp.block)
     refine ⟨{ w with s := s', live := w.live.filter fun x => x.1 != p },
       by dsimp only at e; simp only [step, e, Option.map_some],
-      ⟨as', xs', hI, hE.arenas h.arenas, hE.blocks h.blocks, fun x hx => (hlive x (hsub.1 hx)).1,
+      ⟨as', xs', hI, hE.arenas h.arenas, hE.fronts h.fronts, fun x hx => (hlive x (hsub.1 hx)).1,
       h.once.sublist (List.filter_sublist.map _), fun b hb hu => ?_, fun x hx a h1 h2 v hv => ?_,
       h.words⟩, by show s'.indexed.length ≤ _; omega⟩
     · obtain ⟨h1, h2⟩ := (hE.back b hb hu).resolve_left (by simp)
@@ -428,7 +428,7 @@ theorem step_good {w : World σ} {op : Op} {fuel : Nat} (h : Good w) (hm : Meets
       (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
     refine ⟨{ w with s := s', wrote := fun x => if x = a then some v else w.wrote x },
       by simp only [step, e, Option.map_some],
-      ⟨as, xs, hI, hE.arenas h.arenas, h.blocks, fun x hx => ?_, h.once, fun b hb hu => ?_,
+      ⟨as, xs, hI, hE.arenas h.arenas, h.fronts, fun x hx => ?_, h.once, fun b hb hu => ?_,
         fun x hx c h3 h4 u hu => ?_, fun c u hu => ?_⟩,
       by show s'.indexed.length ≤ _; rw [hi]; exact Nat.le_add_right _ _⟩
     · have hx := h.live x hx

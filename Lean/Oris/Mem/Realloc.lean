@@ -709,7 +709,7 @@ theorem Moved.of_refitted {s s' : State σ} {as as' : List Arena} {p : Addr} {n 
   refine .payload ⟨hp.block, h.real, h.used, Nat.le_trans hk h.fits⟩ h16 (.inl rfl)
     (fun e => absurd rfl e) (fun i h1 h2 => h.words _ ?_ ?_ ?_)
     ⟨h.evolves.kept, fun b hb hu => .inr ((h.evolves.back b hb hu).resolve_left (by simp)),
-      h.evolves.arenas, h.evolves.blocks⟩ <;> (dsimp only [Addr] at *; omega)
+      h.evolves.arenas, h.evolves.fronts⟩ <;> (dsimp only [Addr] at *; omega)
 
 /-- **The end of a move**: the payload `p` is freed once its data is in `q`'s payload, just
 allocated, in the memory `m'`. What was copied stays, and every used block but `p`'s is as it was.
