@@ -409,6 +409,17 @@ theorem KeepsHeaders.fields {m m' : σ} {as : List Arena} (h : KeepsHeaders m m'
   have ⟨h1, h2, h3⟩ := hdr_of_rd.2 (h c hc).2
   ⟨hdr_of_rd.1 (h c hc).1, h1, h2, h3⟩
 
+/-- Keeping the payloads composes, when the first step changes no header. -/
+theorem KeepsPayloads.trans {m₁ m₂ m₃ : σ} {as : List Arena} {ps : List Addr}
+    (h₁ : KeepsPayloads m₁ m₂ as ps) (hk : KeepsHeaders m₁ m₂ as)
+    (h₂ : KeepsPayloads m₂ m₃ as ps) : KeepsPayloads m₁ m₃ as ps := fun b hb hp w h1 h2 =>
+  (h₂ b hb hp w h1 ((hk.fields hb.header).size ▸ h2)).trans (h₁ b hb hp w h1 h2)
+
+/-- Keeping the headers composes. -/
+theorem KeepsHeaders.trans {m₁ m₂ m₃ : σ} {as : List Arena} (h₁ : KeepsHeaders m₁ m₂ as)
+    (h₂ : KeepsHeaders m₂ m₃ as) : KeepsHeaders m₁ m₃ as := fun c hc =>
+  ⟨(h₂ c hc).1.trans (h₁ c hc).1, (h₂ c hc).2.trans (h₁ c hc).2⟩
+
 /-- Past the two sentinels (which end at 64), `m'` differs from `m` only in the payloads of `ps`.
 -/
 def PayloadsOnly (m m' : σ) (ps : List Addr) : Prop :=
