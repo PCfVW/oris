@@ -18,11 +18,13 @@ memory, and the invariant they keep together.
   hand (`Coalesced`). Blocks in hand are needed in mid-operation: `alloc` attaches the remainder
   of a split while the block it will return is still free. `Tree::new()` satisfies it
   (`inv_empty`), and moving blocks between the places keeps it (`Inv.move`).
+- **Theorem 4, `attach`** (`attach_spec`).
 -/
 
 namespace Oris.Mem
 
 open Oris.Arith (ArenaDisjoint)
+open Oris.RB (InsertKind)
 open Oris.RB.Heap (Addr null exists_concat_of_ne_nil)
 
 variable {σ : Type} [WordMem σ]
@@ -533,5 +535,131 @@ theorem inv_empty [LawfulWordMem σ] : Inv (State.empty : State σ) [] [] [] whe
   large := by simp [State.empty]
   small := by simp
   coalesced := fun b hb => by simp [Real] at hb
+
+/-! ## `attach` -/
+
+/-- **What `attach` logs before `mr`**: nothing if no block was cached; otherwise the cached
+block's `tree+` (at most two rotations, none when it joined an equal-size group) or `list+`, by its
+size. -/
+inductive Attached (s : State σ) : List Event → Prop
+  | empty : s.mr = none → Attached s []
+  | tree {last : Addr} {kind : InsertKind} {rot : Nat} : s.mr = some last →
+      MAX_SMALL_ALLOCATION < size s.m last → rot ≤ 2 → (kind = .chain → rot = 0) →
+      Attached s [.treeInsert last (size s.m last) kind rot]
+  | list {last : Addr} : s.mr = some last → size s.m last ≤ MAX_SMALL_ALLOCATION →
+      Attached s [.listPush last (size s.m last)]
+
+/-- `attach` with an empty cache. -/
+theorem attach_none {s : State σ} (fuel : Nat) (bl : Option Addr) (h : s.mr = none) :
+    attach fuel bl s = some ((), { s with mr := bl, log := s.log ++ [.mr bl] }) := by
+  cases s; cases h; rfl
+
+/-- `attach` when the cached block goes to the tree. -/
+theorem attach_tree {s : State σ} {fuel : Nat} {last : Addr} {m' : σ} {kind : InsertKind}
+    {rot : Nat} (bl : Option Addr) (h : s.mr = some last)
+    (hsz : MAX_SMALL_ALLOCATION < size s.m last)
+    (hi : treeInsert fuel s.m s.indexed (mem last) = some (m', kind, rot)) :
+    attach fuel bl s = some ((), { s with
+      m := m', mr := bl, indexed := mem last :: s.indexed,
+      log := s.log ++ [.treeInsert last (size s.m last) kind rot] ++ [.mr bl] }) := by
+  unfold attach
+  simp [h, hsz, hi, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    StateT.pure, set, StateT.set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, emit,
+    getMem, liftOpt]
+
+/-- `attach` when the cached block goes to the list. -/
+theorem attach_list {s : State σ} {fuel : Nat} {last : Addr} (bl : Option Addr)
+    (h : s.mr = some last) (hsz : ¬ MAX_SMALL_ALLOCATION < size s.m last) :
+    attach fuel bl s = some ((), { s with
+      m := pushBack s.m (mem last), mr := bl,
+      log := s.log ++ [.listPush last (size s.m last)] ++ [.mr bl] }) := by
+  unfold attach
+  simp [h, hsz, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
+    modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, emit, withMem, getMem]
+
+/-- **Theorem 4, `attach`.** With `bl` in hand (or `None`), and no two free neighbours outside what
+stays in hand, `attach(bl)` succeeds, moves the block cached so far to the tree or to the list, and
+caches `bl`, which is no longer in hand. No header changes and no word of a used payload changes.
+The fuel is one more than the number of indexed nodes. That `bl` is in hand is needed
+(`attach_spec_needs_hand`); `Coalesced` for what stays in hand is part of the conclusion, where no
+header has changed, so it cannot be dropped. -/
+theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand : List Addr}
+    {bl : Option Addr}
+    {fuel : Nat} (h : Inv s as xs (bl.toList ++ hand)) (hc : Coalesced s.m as hand)
+    (hf : s.indexed.length + 1 ≤ fuel) :
+    ∃ s' xs', attach fuel bl s = some ((), s') ∧ Inv s' as xs' hand ∧ s'.mr = bl ∧
+      s'.indexed.length ≤ s.indexed.length + 1 ∧
+      KeepsHeaders s.m s'.m as ∧ KeepsUsed s.m s'.m as ∧
+      ∃ es, Attached s es ∧ s'.log = s.log ++ es ++ [.mr bl] := by
+  cases hmr : s.mr with
+  | none =>
+    refine ⟨_, xs, attach_none fuel bl hmr, ?_, rfl, Nat.le_succ _,
+      fun _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ => rfl, [], .empty hmr, by simp⟩
+    refine h.move (fun _ _ => ⟨rfl, rfl⟩) rfl h.tree h.list ?_ h.large h.small hc
+    refine List.perm_iff_count.2 fun a => ?_
+    simp [held, hmr, List.count_append]; omega
+  | some last =>
+    have hlast : last ∈ held s xs (bl.toList ++ hand) := by simp [held, hmr]
+    obtain ⟨hr, hu⟩ := h.free hlast
+    obtain ⟨hnode, hap⟩ := h.node hr
+    obtain ⟨hni, hnl⟩ := h.distinct.1 last hmr
+    by_cases hsz : MAX_SMALL_ALLOCATION < size s.m last
+    · obtain ⟨t, g, hF⟩ := h.tree
+      obtain ⟨m', kind, rot, t', g', hi, hF', hrot, hch, hw⟩ :=
+        treeInsert_spec (fuel := fuel) hF hnode (fun n hn => by
+          have h1 := h.indexed_block hn
+          have := hap _ (h.free h1.2).1 fun e => hni (e ▸ List.mem_map_of_mem hn)
+          rwa [h1.1] at this) hf
+      have hk := h.keeps (ns := mem last :: s.indexed) (fun n hn => by
+          rcases List.mem_cons.1 hn with rfl | hn
+          · exact ⟨last, hlast, rfl⟩
+          · exact ⟨_, (h.indexed_block hn).2, (h.indexed_block hn).1.symm⟩)
+        fun w h64 hn => hw w fun a ha => by
+          rcases List.mem_cons.1 ha with rfl | ha
+          · exact .inr h64
+          · exact hn a ha
+      have hl := h.list_kept (ns := mem last :: s.indexed) (fun n hn => by
+          rcases List.mem_cons.1 hn with rfl | hn
+          · exact ⟨last, hr, hnl, rfl⟩
+          · have h1 := h.indexed_block hn
+            exact ⟨_, (h.free h1.2).1, h.distinct.2.1 _ (List.mem_map_of_mem hn), h1.1.symm⟩) hw
+      refine ⟨_, xs, attach_tree bl hmr hsz hi, ?_, rfl, Nat.le_refl _, hk.1, hk.2, _,
+        .tree hmr hsz hrot hch, rfl⟩
+      refine h.move hk.1 rfl ⟨t', g', hF'⟩ hl ?_ (fun n hn => ?_) h.small hc
+      · refine List.perm_iff_count.2 fun a => ?_
+        simp [held, hmr, List.count_append, List.count_cons, headerOf_mem]; omega
+      · rcases List.mem_cons.1 hn with rfl | hn
+        · rw [headerOf_mem]; exact hsz
+        · exact h.large n hn
+    · have hl : ListRing (pushBack s.m (mem last)) (xs ++ [mem last]) := by
+        refine pushBack_spec h.list ⟨hnode.page, ?_⟩ fun x hx => ?_
+        · have := hnode.fits; dsimp only [Addr] at *; omega
+        · have h1 := h.listed_block hx
+          have := hap _ (h.free h1.2).1 fun e => hnl (e ▸ List.mem_map_of_mem hx)
+          rw [h1.1] at this
+          unfold NodesApart at this; unfold LinkApart; dsimp only [Addr] at *; omega
+      have hw := fun w => pushBack_outside (node := mem last) h.list (w := w)
+      have hk := h.keeps (ns := mem last :: xs) (fun n hn => by
+          rcases List.mem_cons.1 hn with rfl | hn
+          · exact ⟨last, hlast, rfl⟩
+          · exact ⟨_, (h.listed_block hn).2, (h.listed_block hn).1.symm⟩)
+        fun w h64 hn => hw w fun a ha => by
+          rcases List.mem_cons.1 ha with rfl | ha
+          · unfold listHead; dsimp only [Addr] at *; omega
+          · have := hn a ha; dsimp only [Addr] at *; omega
+      have ht := h.tree_kept (ns := mem last :: xs) (fun n hn => by
+          rcases List.mem_cons.1 hn with rfl | hn
+          · exact ⟨last, hr, hni, rfl⟩
+          · have h1 := h.listed_block hn
+            exact ⟨_, (h.free h1.2).1, fun e => h.distinct.2.1 _ e (List.mem_map_of_mem hn),
+              h1.1.symm⟩) hw
+      refine ⟨_, xs ++ [mem last], attach_list bl hmr hsz, ?_, rfl, Nat.le_succ _, hk.1, hk.2, _,
+        .list hmr (BitVec.not_lt.1 hsz), rfl⟩
+      refine h.move hk.1 rfl ht hl ?_ h.large (fun x hx => ?_) hc
+      · refine List.perm_iff_count.2 fun a => ?_
+        simp [held, hmr, List.count_append, List.count_cons, headerOf_mem]; omega
+      · rcases List.mem_append.1 hx with hx | hx
+        · exact h.small x hx
+        · rw [List.mem_singleton.1 hx, headerOf_mem]; exact BitVec.not_lt.1 hsz
 
 end Oris.Mem
