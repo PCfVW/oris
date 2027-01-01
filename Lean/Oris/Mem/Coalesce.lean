@@ -12,12 +12,15 @@ with the two laws.
 - **Theorem 5** (`coalesceBlock_spec`): `coalesce_block` replaces a block in hand and its free
   neighbours by one free block whose neighbours are used. Every used block survives with its
   payload (`UsedKept`).
+- **Each theorem needs the blocks where it says they are**: `attach_spec_needs_hand`,
+  `detach_spec_needs_stored`, `coalesceBlock_spec_needs_stored`, `merge_inv_needs_prev` and
+  `merge_inv_needs_hand`, on runs of the model.
 -/
 
 namespace Oris.Mem
 
-open Oris.Arith (ArenaDisjoint)
-open Oris.RB.Heap (Addr)
+open Oris.Arith (ArenaDisjoint Usize)
+open Oris.RB.Heap (Addr null)
 
 variable {σ : Type} [WordMem σ]
 
@@ -540,5 +543,174 @@ theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {
       simpa using this
     · show d.log ++ _ = _
       rw [hlog2, hlog, hes']; simp
+
+/-! ## Each condition is needed -/
+
+/-- The sentinel's `prev`, unless null or the sentinel, is an element of the list. The memory alone
+thus shows that an address is listed, in whichever list the memory holds. For the `_needs_`
+theorems below. -/
+theorem ListRing.last_mem {m : σ} {xs : List Addr} (h : ListRing m xs)
+    (h0 : linkPrev m listHead ≠ null) (h1 : linkPrev m listHead ≠ listHead) :
+    linkPrev m listHead ∈ xs := by
+  rcases h.ring with ⟨-, e⟩ | hr
+  · exact absurd e h0
+  · exact (List.mem_cons.1 (Ring.last_mem hr)).resolve_left h1
+
+/-- A list whose sentinel's `prev` is null is empty. For the `_needs_` theorems below. -/
+theorem ListRing.nil_of_fresh {m : σ} {xs : List Addr}
+    (h : ListRing m xs) (h0 : linkPrev m listHead = null) : xs = [] := by
+  rcases h.ring with ⟨e, -⟩ | hr
+  · exact e
+  · rcases List.mem_cons.1 (Ring.last_mem hr) with e | e <;> rw [h0] at e
+    · cases e
+    · have := (h.arena _ e).1; unfold null at this; dsimp only [Addr] at *; omega
+
+/-- The parts of `Inv` about the stores, on the list `bs` of real blocks. For `Checks`. -/
+private def StoresCheck (s : State Mem) (bs xs hand : List Addr) : Prop :=
+  (∀ b ∈ held s xs hand, b ∈ bs ∧ used s.m b = false) ∧
+    (∀ b ∈ bs, used s.m b = false → b ∈ held s xs hand) ∧ (held s xs hand).Nodup ∧
+    (∀ x ∈ xs, size s.m (headerOf x) ≤ MAX_SMALL_ALLOCATION) ∧
+    ∀ b ∈ bs, used s.m b = false → used s.m (next s.m b) = false →
+      b ∈ hand ∨ next s.m b ∈ hand
+
+/-- `StoresCheck` is decidable, conjunct by conjunct. -/
+private instance (s : State Mem) (bs xs hand : List Addr) :
+    Decidable (StoresCheck s bs xs hand) := by
+  unfold StoresCheck
+  exact @instDecidableAnd _ _ inferInstance (@instDecidableAnd _ _ inferInstance
+    (@instDecidableAnd _ _ inferInstance (@instDecidableAnd _ _ inferInstance inferInstance)))
+
+/-- `Inv` when no block is indexed, in a form the kernel decides: it gives `Inv` (`Checks.inv`).
+Used by the `_needs_` theorems below. -/
+private def Checks (s : State Mem) (as : List Arena) (xs hand : List Addr) : Prop :=
+  (Layout s.m as ∧ Counted s as) ∧
+    (s.indexed = [] ∧ toAddr (rd s.m (childAddr treeHead .right)) = null) ∧ ListRing s.m xs ∧
+    StoresCheck s (as.flatMap Arena.blocks) xs hand
+
+/-- `Checks` is decidable. -/
+private instance (s : State Mem) (as : List Arena) (xs hand : List Addr) :
+    Decidable (Checks s as xs hand) := by unfold Checks; infer_instance
+
+/-- The real blocks, as one list. -/
+private theorem real_iff {as : List Arena} {b : Addr} :
+    Real as b ↔ b ∈ as.flatMap Arena.blocks := by
+  unfold Real; rw [List.mem_flatMap]
+
+/-- `Checks` gives the invariant. -/
+private theorem Checks.inv {s : State Mem} {as : List Arena} {xs hand : List Addr}
+    (h : Checks s as xs hand) : Inv s as xs hand := by
+  obtain ⟨⟨h1, h2⟩, ⟨h3, h4⟩, h5, h6, h7, h8, h9, h10⟩ := h
+  exact ⟨h1, h2, ⟨.nil, fun _ => [], .inl ⟨h4, rfl⟩,
+      fun x => by simp [Oris.RB.Heap.Stored, h3], by simp [h3], by simp [h3]⟩, h5,
+    fun b => ⟨fun hb => ⟨real_iff.2 (h6 b hb).1, (h6 b hb).2⟩,
+      fun hb => h7 b (real_iff.1 hb.1) hb.2⟩,
+    h8, by simp [h3], h9, fun b hb => h10 b (real_iff.1 hb)⟩
+
+/-- The tree after one `grow` from empty, of one page at 65536, whose block at 65552 is then cut
+into blocks of sizes `ns` and a rest; the blocks of `us` are set used, the others are free and in
+no store. For the memories below. -/
+private noncomputable def cexCut (ns : List Usize) (us : List Addr) : State Mem :=
+  match grow 0 (some 65536) 256 (State.empty : State Mem) with
+  | some (_, s) =>
+    let p := ns.foldl (fun (p : Mem × Addr) n =>
+      match splitBlock p.2 n { s with m := p.1 } with
+      | some (_, s') => (s'.m, next s'.m p.2)
+      | none => p) (s.m, 65552)
+    { s with m := us.foldl setUsed p.1 }
+  | none => State.empty
+
+/-- `s` with the block `b` pushed onto the list. For the memories below. -/
+private noncomputable def cexPush (s : State Mem) (b : Addr) : State Mem :=
+  { s with m := pushBack s.m (mem b) }
+
+/-- `attach_spec_needs_hand`'s state: 65552 (size 64) free and cached, 65632 used. -/
+private noncomputable def cexCached : State Mem :=
+  { cexCut [64] [65632] with mr := some 65552 }
+
+/-- **`attach_spec` needs the block in hand.** With 65552 already cached and nothing in hand, every
+other condition holds; `attach` of 65552 pushes it onto the list and caches it again, so it is in
+two stores, and no list `xs'` gives the invariant. -/
+theorem attach_spec_needs_hand :
+    Inv cexCached [⟨65536, 65536, [65552, 65632]⟩] [] [] ∧
+    Coalesced cexCached.m [⟨65536, 65536, [65552, 65632]⟩] [] ∧
+    cexCached.indexed.length + 1 ≤ 1 ∧
+    ∃ s', attach 1 (some 65552) cexCached = some ((), s') ∧
+      ¬ ∃ xs', Inv s' [⟨65536, 65536, [65552, 65632]⟩] xs' [] := by
+  have h : Inv cexCached [⟨65536, 65536, [65552, 65632]⟩] [] [] :=
+    Checks.inv (by decide +kernel)
+  refine ⟨h, h.coalesced, by decide +kernel, _, rfl, fun ⟨xs', hI⟩ => ?_⟩
+  have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
+  refine (hI.distinct.1 65552 (by decide +kernel)).2 (List.mem_map.2 ⟨_, hm, by decide +kernel⟩)
+
+/-- Five blocks: 65552 (size 64), free and listed; 65632, 65696 and 65760 (size 48 each); and
+65824. Those of `us` are used. For `detach_spec_needs_stored` and
+`coalesceBlock_spec_needs_stored`. -/
+private noncomputable def cexStale (us : List Addr) : State Mem :=
+  cexPush (cexCut [64, 48, 48, 48] us) 65552
+
+/-- **`detach_spec` needs the block in a store.** With 65696 in hand, every other condition holds;
+`detach` of 65696 unlinks a node whose two links are 0, which writes 0 to the list sentinel's
+`prev` (at `0 + 8`). The list is then empty, 65552 is free and in no store, and no list `xs'` gives
+the invariant, even with 65696 counted in hand once. -/
+theorem detach_spec_needs_stored :
+    Inv (cexStale [65632, 65760, 65824])
+      [⟨65536, 65536, [65552, 65632, 65696, 65760, 65824]⟩] [65568] [65696] ∧
+    65696 ∉ held (cexStale [65632, 65760, 65824]) [65568] [] ∧
+    (cexStale [65632, 65760, 65824]).indexed.length ≤ 0 ∧
+    ∃ s', detach 0 65696 (cexStale [65632, 65760, 65824]) = some ((), s') ∧
+      ¬ ∃ xs', Inv s' [⟨65536, 65536, [65552, 65632, 65696, 65760, 65824]⟩] xs' [65696] := by
+  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, by decide +kernel, _, rfl,
+    fun ⟨xs', hI⟩ => ?_⟩
+  have hn := hI.list.nil_of_fresh (by decide +kernel)
+  subst hn
+  have := (hI.stored 65552).2 ⟨real_iff.2 (by decide +kernel), by decide +kernel⟩
+  exact absurd this (by decide +kernel)
+
+/-- **`coalesceBlock_spec` needs a free neighbour to be in a store**, which `Inv` with `b` alone in
+hand says. With 65696 and its free next neighbour 65760 both in hand, `coalesce_block` of 65696
+returns it, grown over 65760, but has emptied the list as in `detach_spec_needs_stored`: 65552 is
+free and in no store. -/
+theorem coalesceBlock_spec_needs_stored :
+    Inv (cexStale [65632, 65824])
+      [⟨65536, 65536, [65552, 65632, 65696, 65760, 65824]⟩] [65568] [65696, 65760] ∧
+    (cexStale [65632, 65824]).indexed.length ≤ 0 ∧
+    ∃ s', coalesceBlock 0 65696 (cexStale [65632, 65824]) = some (65696, s') ∧
+      ¬ ∃ xs', Inv s' [⟨65536, 65536, [65552, 65632, 65696, 65824]⟩] xs' [65696] := by
+  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, _, rfl, fun ⟨xs', hI⟩ => ?_⟩
+  have hn := hI.list.nil_of_fresh (by decide +kernel)
+  subst hn
+  have := (hI.stored 65552).2 ⟨real_iff.2 (by decide +kernel), by decide +kernel⟩
+  exact absurd this (by decide +kernel)
+
+/-- `merge_inv_needs_prev`'s state: 65552 (size 240), free and listed; 65808 (size 48), free; the
+rest used. -/
+private noncomputable def cexGrows : State Mem := cexPush (cexCut [240, 48] [65872]) 65552
+
+/-- **`merge_inv` needs the absorbing block used or in hand.** Merging 65808 into 65552, which is
+in the list, makes its size 304: above `MAX_SMALL_ALLOCATION` and still in the list. -/
+theorem merge_inv_needs_prev :
+    Inv cexGrows [⟨65536, 65536, [65552, 65808, 65872]⟩] [65568] [65808] ∧
+    ¬ (used cexGrows.m (prev cexGrows.m 65808) = true ∨ prev cexGrows.m 65808 ∈ ([] : List Addr)) ∧
+    ∃ s', merge 65808 cexGrows = some ((), s') ∧
+      ¬ ∃ xs', Inv s' [⟨65536, 65536, [65552, 65872]⟩] xs' [] := by
+  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, _, rfl, fun ⟨xs', hI⟩ => ?_⟩
+  have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
+  exact absurd (hI.small _ hm) (by decide +kernel)
+
+/-- `merge_inv_needs_hand`'s state: 65552 used, 65808 (size 48) free and listed, the rest used. -/
+private noncomputable def cexListed : State Mem :=
+  cexPush (cexCut [240, 48] [65552, 65872]) 65808
+
+/-- **`merge_inv` needs the absorbed block in hand.** Merging 65808, which is in the list, into
+65552 leaves in the list a node that is no block's any more. -/
+theorem merge_inv_needs_hand :
+    Inv cexListed [⟨65536, 65536, [65552, 65808, 65872]⟩] [65824] [] ∧
+    used cexListed.m (prev cexListed.m 65808) = true ∧
+    ∃ s', merge 65808 cexListed = some ((), s') ∧
+      ¬ ∃ xs', Inv s' [⟨65536, 65536, [65552, 65872]⟩] xs' [] := by
+  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, _, rfl, fun ⟨xs', hI⟩ => ?_⟩
+  have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
+  have := (hI.free (hI.listed_block hm).2).1
+  exact absurd (real_iff.1 this) (by decide +kernel)
 
 end Oris.Mem

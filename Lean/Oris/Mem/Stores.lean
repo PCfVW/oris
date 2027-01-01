@@ -20,6 +20,8 @@ memory, and the invariant they keep together.
   (`inv_empty`), and moving blocks between the places keeps it (`Inv.move`).
 - **Theorem 4, `attach`** (`attach_spec`).
 - **Theorem 4, `detach`** (`detach_spec`).
+- **The specs need the block where they say it is**: `attach_spec_needs_hand` and
+  `detach_spec_needs_stored`, in `Mem/Coalesce.lean`, with the checker they share.
 -/
 
 namespace Oris.Mem
