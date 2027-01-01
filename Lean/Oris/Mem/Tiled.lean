@@ -37,6 +37,9 @@ files that follow.
   `split`, `shift` and `merge`, run to those memories (`splitBlock_run` and the others).
 - **Theorem 2, `add_block`** (step 3b-ii): `addBlock_spec`, a fresh arena laid out with one real
   block, over any prior contents.
+- **The primitives write only in their arena**: `setUsed_outside`, `setUnused_outside`,
+  `unlink_outside`, `linkAfter_outside`, `splitBlock_outside`, `shiftBlock_outside` and, for
+  `add_block`, `addBlock_spec`, so every other arena stays tiled (`Mem/Layout.lean`).
 - **Each condition is needed**: `splitBlock_tiled_needs_room`, `_needs_min`, `_needs_multiple`
   and `_needs_tiled`, `shiftBlock_tiled_needs_room` and `_needs_multiple`, and
   `unlink_tiled_needs_member` (a merge repeated on a stale header),
@@ -876,6 +879,125 @@ theorem shiftBlock_reads {m : σ} {base len b : Addr} {l r : List Addr} {offs : 
   rw [size_setUnused, size_setUnused, used_setUnused_ne (by dsimp only [Addr] at *; omega),
     used_setUnused_self, r6, up]
   refine ⟨by dsimp only [Addr] at *; omega, rfl, by dsimp only [Addr] at *; omega, rfl⟩
+
+/-! ## The primitives write only in their arena
+
+`Tiled.frame` carries a tiling to a memory that agrees on its bytes; these are that hypothesis
+for every other arena. Each holds under the conditions of its `_tiled` theorem (`split_block`'s
+without its minimum size), for every word outside `base` to `base + len`. -/
+
+/-- A real block's `prev`, a header of the arena, comes before it. -/
+theorem Tiled.prev_bound {σ : Type} [WordMem σ] {m : σ} {base len x : Addr} {xs : List Addr}
+    (h : Tiled m base len xs) (hx : x ∈ xs) : base ≤ prev m x ∧ prev m x + 16 ≤ x := by
+  obtain ⟨l, r, rfl⟩ := List.append_of_mem hx
+  obtain ⟨A, p, hA⟩ := exists_concat_of_ne_nil (List.cons_ne_nil base l)
+  obtain ⟨q, B, hB⟩ := exists_head_cons r (endFence base len)
+  have hc := chain_around (t := x) hA hB
+  have hch := h.chain
+  have hbd := h.bounds
+  have hso := h.sorted
+  rw [hc] at hch hbd hso
+  obtain ⟨-, pxp, -⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A p _).1 hch).2
+  rw [pxp]
+  exact ⟨(hbd p (by simp)).1, (pairwise_mid hso).2 x (by simp)⟩
+
+/-- `set_used` on a real block writes no word outside the arena. -/
+theorem setUsed_outside {m : σ} {base len x : Addr} {xs : List Addr} (h : Tiled m base len xs)
+    (hx : x ∈ xs) {a : Addr} (ha : a < base ∨ base + len ≤ a) :
+    rd (setUsed m x) a = rd m a := by
+  have hb := h.bounds x (by simp [hx])
+  unfold setUsed sfAddr
+  exact rd_wr_of_ne (by dsimp only [Addr] at *; omega)
+
+/-- `set_unused` on a real block writes no word outside the arena. -/
+theorem setUnused_outside {m : σ} {base len x : Addr} {xs : List Addr}
+    (h : Tiled m base len xs) (hx : x ∈ xs) {a : Addr} (ha : a < base ∨ base + len ≤ a) :
+    rd (setUnused m x) a = rd m a := by
+  have hb := h.bounds x (by simp [hx])
+  unfold setUnused sfAddr
+  exact rd_wr_of_ne (by dsimp only [Addr] at *; omega)
+
+/-- **`unlink` of a real block writes no word outside the arena** (`Tree::merge`). -/
+theorem unlink_outside {m : σ} {base len t : Addr} {xs : List Addr} (h : Tiled m base len xs)
+    (ht : t ∈ xs) {a : Addr} (ha : a < base ∨ base + len ≤ a) :
+    rd (unlink m t) a = rd m a := by
+  have hb := h.bounds t (by simp [ht])
+  have hn := h.next_bound ht
+  have hp := h.prev_bound ht
+  rw [next_eq] at hn
+  exact unlink_frame m t (by rw [next_eq]; dsimp only [Addr] at *; omega)
+    (by dsimp only [Addr] at *; omega)
+
+/-- `link_after`, after the last header of `base :: l`, writes no word outside the arena. -/
+theorem linkAfter_outside {m : σ} {base len nw link : Addr} {l r A : List Addr}
+    (h : Tiled m base len (l ++ r)) (hA : base :: l = A ++ [link])
+    (ht : nw % 16 = 0) (hl : link + 16 ≤ nw) (hn : nw + 16 ≤ next m link)
+    {a : Addr} (ha : a < base ∨ base + len ≤ a) :
+    rd (linkAfter m nw link) a = rd m a := by
+  obtain ⟨q, B, hB⟩ := exists_head_cons r (endFence base len)
+  have hc := chain_gap hA hB
+  have hch := h.chain
+  have hal := h.aligned
+  have hbd := h.bounds
+  have hext := h.extent
+  rw [hc] at hch hal hbd
+  obtain ⟨nlq, -, -⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A link _).1 hch).2
+  have hqa := hal q (by simp)
+  have hqb := hbd q (by simp)
+  have hlb := hbd link (by simp)
+  rw [nlq] at hn
+  exact linkAfter_frame m nw link hl (by rw [nlq]; exact hn)
+    (by rw [nlq]; dsimp only [Addr] at *; omega) (by rw [nlq]; dsimp only [Addr] at *; omega)
+    (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+    (by rw [nlq]; dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+
+/-- **`split_block` writes no word outside the arena**. -/
+theorem splitBlock_outside {m : σ} {base len b : Addr} {l r : List Addr} {n : Usize}
+    (h : Tiled m base len (l ++ b :: r)) (h16 : n.toNat % 16 = 0)
+    (hsz : n.toNat + 56 ≤ (size m b).toNat) {a : Addr} (ha : a < base ∨ base + len ≤ a) :
+    rd (setUnused (linkAfter m (b + (n + BLOCK_HEADER).toNat) b)
+      (b + (n + BLOCK_HEADER).toNat)) a = rd m a := by
+  have hba := h.aligned b (by simp)
+  have hbd := h.bounds b (by simp)
+  have hnb := h.next_bound (x := b) (by simp)
+  have hnw : b + (n + BLOCK_HEADER).toNat = b + 16 + n.toNat := by
+    rw [toNat_add_header (by have := (size m b).isLt; dsimp only [Addr] at *; omega)]
+    dsimp only [Addr]; omega
+  rw [hnw]
+  have h' : Tiled m base len ((l ++ [b]) ++ r) := by simpa using h
+  rw [next_eq] at hnb
+  have hl := linkAfter_outside (nw := b + 16 + n.toNat) (link := b) h' (A := base :: l)
+    (by simp) (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+    (by rw [next_eq]; dsimp only [Addr] at *; omega) ha
+  rw [← hl]
+  unfold setUnused sfAddr
+  exact rd_wr_of_ne (by dsimp only [Addr] at *; omega)
+
+/-- **`shift_block` writes no word outside the arena**. -/
+theorem shiftBlock_outside {m : σ} {base len b : Addr} {l r : List Addr} {offs : Usize}
+    (h : Tiled m base len (l ++ b :: r)) (h16 : offs.toNat % 16 = 0)
+    (ho : offs.toNat + 48 ≤ (size m b).toNat) {a : Addr} (ha : a < base ∨ base + len ≤ a) :
+    rd (setUnused (linkAfter (unlink m b) (b + offs.toNat) (prev m b)) (b + offs.toNat)) a =
+      rd m a := by
+  obtain ⟨A, p, hA⟩ := exists_concat_of_ne_nil (List.cons_ne_nil base l)
+  obtain ⟨q, B, hB⟩ := exists_head_cons r (endFence base len)
+  have hc := chain_around (t := b) hA hB
+  have hch := h.chain
+  rw [hc] at hch
+  obtain ⟨npb, pbp, -⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A p _).1 hch).2
+  have hba := h.aligned b (by simp)
+  have hbd := h.bounds b (by simp)
+  have hnb := h.next_bound (x := b) (by simp)
+  rw [next_eq] at npb hnb
+  have hn1 : next (unlink m b) p = b + 16 + (size m b).toNat := by
+    rw [next_eq, (unlink_pred h hA).1]; dsimp only [Addr] at *; omega
+  rw [pbp]
+  have hl := linkAfter_outside (nw := b + offs.toNat) (link := p) (unlink_tiled h) hA
+    (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+    (by rw [hn1]; dsimp only [Addr] at *; omega) ha
+  rw [← unlink_outside h (t := b) (by simp) ha, ← hl]
+  unfold setUnused sfAddr
+  exact rd_wr_of_ne (by dsimp only [Addr] at *; omega)
 
 end Theorem2
 
