@@ -12,14 +12,14 @@ with the two laws.
   `treeSucc_spec`, `treeNext_spec`): `RB/Heap/Search.lean`'s theorems, the keys being the blocks'
   sizes. A search changes memory only by the first touch of the sentinel, which keeps the
   invariant (`Inv.touch`).
-- **Theorem 6, `extract`** (`extract_spec`): it returns the cached block if it fits, otherwise a
-  block of the smallest fitting size in the tree, detached and in hand; or `None`, when no block of
-  the cache or the tree fits (`Searched`). It does not look at the list, whose blocks are at most
-  `MAX_SMALL_ALLOCATION` bytes: `None` says nothing of them.
+- **Theorem 6** (`extract_spec`, `extractAligned_spec`): each returns the cached block if it fits,
+  otherwise a block of the smallest fitting size in the tree, detached and in hand; or `None`, when
+  no block of the cache or the tree fits (`Searched`). Neither looks at the list, whose blocks are
+  at most `MAX_SMALL_ALLOCATION` bytes: `None` says nothing of them.
 -/
 
 namespace Oris.Mem
-open Oris.Arith (Usize)
+open Oris.Arith (Usize alignmentOffs alignmentOffs_lt alignedFit MAX_ALLOCATION)
 open RBTree (RBNode)
 open Oris.RB.Heap
 
@@ -282,5 +282,185 @@ theorem extract_spec {s : State σ} {as : List Arena} {xs hand : List Addr} {fue
           rw [hns]
           exact hF.first_le (p := fun x => sz ≤ size s.m (headerOf x)) e hA hc hfc
       exact ⟨_, s', by simp only [hd, Option.map_some], hS, hK⟩
+
+/-! ## `extract_aligned` -/
+
+/-- The walk's test reads the block's size in full: below the guard, `size + offset` does not
+wrap. -/
+private theorem fit_iff {sz align o s : Usize}
+    (hg : sz.toNat + align.toNat ≤ MAX_ALLOCATION.toNat) (ho : o.toNat < align.toNat) :
+    sz + o ≤ s ↔ sz.toNat + o.toNat ≤ s.toNat := by
+  rw [BitVec.le_def, (alignedFit sz align o hg ho).1]
+
+/-- **The walk** from a node stops at the first one that is `last` or fits, and changes nothing. -/
+theorem extractAlignedLoop_spec {s : State σ} {t : RBNode Addr} {g : Addr → List Addr}
+    {fuel : Nat} (hF : FreeTree s.m t g s.indexed) (h0 : treeHeadPtr s.m = s.m)
+    (sz align : Usize) (last : Option Addr) (hf : s.indexed.length ≤ fuel) :
+    ∀ {rest A : List Addr} {n : Nat}, inOrder t g = A ++ rest → rest.length + 1 ≤ n →
+      ∃ r, extractAlignedLoop fuel sz align last n rest.head? s = some (r, s) ∧
+        FirstIn (fun x => some x = last ∨
+          sz + alignmentOffs (ofAddr x) align ≤ size s.m (headerOf x)) rest r := by
+  intro rest
+  induction rest with
+  | nil =>
+    intro A n _ hn
+    obtain ⟨n, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+    exact ⟨none, rfl, .none (by simp)⟩
+  | cons x rest ih =>
+    intro A n e hn
+    obtain ⟨n, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+    simp only [List.length_cons] at hn
+    by_cases hx : some x = last ∨ sz + alignmentOffs (ofAddr x) align ≤ size s.m (headerOf x)
+    · refine ⟨some x, ?_, .found (A := []) rfl hx (by simp)⟩
+      by_cases h1 : some x = last
+      · subst h1
+        simp [extractAlignedLoop, pure, StateT.pure]
+      · simp [extractAlignedLoop, h1, hx.resolve_left h1, bind, StateT.bind, get, getThe,
+          MonadStateOf.get, StateT.get, pure, StateT.pure, getMem]
+    · obtain ⟨h1, h2⟩ := not_or.1 hx
+      obtain ⟨r, hr, hfi⟩ := ih (A := A ++ [x]) (n := n) (by rw [e]; simp) (by omega)
+      have hs := treeSucc_spec hF e hf
+      rw [h0] at hs
+      refine ⟨r, ?_, ?_⟩
+      · rw [← hr]
+        simp [extractAlignedLoop, h1, h2, hs, bind, StateT.bind, get, getThe, MonadStateOf.get,
+          StateT.get, pure, StateT.pure, getMem, setMem, liftOpt, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet]
+      · cases hfi with
+        | found e ha hA =>
+          refine .found (A := x :: _) (by rw [e]; rfl) ha fun y hy => ?_
+          rcases List.mem_cons.1 hy with rfl | hy
+          · exact hx
+          · exact hA y hy
+        | none hno =>
+          refine .none fun y hy => ?_
+          rcases List.mem_cons.1 hy with rfl | hy
+          · exact hx
+          · exact hno y hy
+
+omit [LawfulWordMem σ] in
+/-- `extract_aligned` returning the cached block. -/
+theorem extractAligned_cached {s s' : State σ} {fuel : Nat} {sz align : Usize} {b : Addr}
+    (hmr : s.mr = some b) (hfit : sz + alignmentOffs (ofAddr (mem b)) align ≤ size s.m b)
+    (hd : detach fuel b s = some ((), s')) :
+    extractAligned fuel sz align s = some (some b, s') := by
+  unfold extractAligned
+  simp [hmr, hfit, hd, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    StateT.pure, getMem]
+
+omit [LawfulWordMem σ] in
+/-- `extract_aligned` past the cached block. -/
+theorem extractAligned_tree {s : State σ} {fuel : Nat} {sz align : Usize} {m m' : σ}
+    {cur last r : Option Addr}
+    (hmr : ∀ c, s.mr = some c → ¬ sz + alignmentOffs (ofAddr (mem c)) align ≤ size s.m c)
+    (hl : treeLowerBound fuel s.m sz = some (m, cur))
+    (hu : treeUpperBound fuel m (sz + align) = some (m', last))
+    (hw : extractAlignedLoop fuel sz align last fuel cur { s with m := m' } =
+      some (r, { s with m := m' })) :
+    extractAligned fuel sz align s = match r with
+      | none => some (none, { s with m := m' })
+      | some node =>
+        let best := headerOf (if some node = last then treeNext m' node else node)
+        (detach fuel best { s with m := m' }).map fun p => (some best, p.2) := by
+  unfold extractAligned
+  obtain ⟨m₀, mr, allocated, indexed, log⟩ := s
+  dsimp only at hmr hl hw ⊢
+  cases mr <;> cases r <;>
+    simp [hl, hu, hw, hmr, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+      StateT.pure, getMem, setMem, liftOpt, modify, modifyGet, MonadStateOf.modifyGet,
+      StateT.modifyGet, Option.map_eq_bind, Function.comp_def]
+
+/-- **Theorem 6, `extract_aligned`.** As `extract_spec`, where a block fits if it has `size` bytes
+left after the offset that aligns its own payload. The block is the smallest that fits, in the
+whole tree: the walk goes up in size from `lower_bound(size)`, and when it reaches
+`upper_bound(size + alignment)`, every block of that size fits (`alignedFit`). Below
+`alloc_aligned`'s guard no sum wraps. That the alignment is a
+power of two is not: it is what makes the offset land on a multiple of it (`alignmentOffs_spec`). -/
+theorem extractAligned_spec {s : State σ} {as : List Arena} {xs hand : List Addr} {fuel : Nat}
+    (h : Inv s as xs hand) {sz align : Usize} (h0 : align ≠ 0)
+    (hg : sz.toNat + align.toNat ≤ MAX_ALLOCATION.toNat) (hf : s.indexed.length + 1 ≤ fuel) :
+    ∃ r s', extractAligned fuel sz align s = some (r, s') ∧
+      Searched (fun b => sz.toNat + (alignmentOffs (ofAddr (mem b)) align).toNat ≤
+        (size s.m b).toNat) s s' as xs hand r ∧ SearchKeeps s s' as xs := by
+  have ho := fun a : Addr => alignmentOffs_lt (ofAddr a) align h0
+  by_cases hc : ∃ b, s.mr = some b ∧ sz + alignmentOffs (ofAddr (mem b)) align ≤ size s.m b
+  · obtain ⟨b, hmr, hfit⟩ := hc
+    obtain ⟨s', hd, hS, hK⟩ := searched_cached (fits := fun b => sz.toNat +
+      (alignmentOffs (ofAddr (mem b)) align).toNat ≤ (size s.m b).toNat) h
+      (Nat.le_of_succ_le hf) hmr ((fit_iff hg (ho _)).1 hfit)
+    exact ⟨_, s', extractAligned_cached hmr hfit hd, hS, hK⟩
+  · have hmr : ∀ c, s.mr = some c → ¬ sz + alignmentOffs (ofAddr (mem c)) align ≤ size s.m c :=
+      fun c h1 h2 => hc ⟨c, h1, h2⟩
+    have hmr' : ∀ c, s.mr = some c → ¬ sz.toNat + (alignmentOffs (ofAddr (mem c)) align).toNat ≤
+        (size s.m c).toNat := fun c h1 h2 => hmr c h1 ((fit_iff hg (ho _)).2 h2)
+    obtain ⟨t, g, hF⟩ := h.tree
+    have hF' := hF.touched
+    have htt : treeHeadPtr (treeHeadPtr s.m) = treeHeadPtr s.m := treeHeadPtr_of_multi hF.touch.1
+    have hsz := fun {x} (hx : x ∈ s.indexed) => hF.touch_size hx
+    obtain ⟨cur, hl, hcur⟩ := treeLowerBound_spec hF sz hf
+    obtain ⟨last, hu, hlast⟩ := treeUpperBound_spec hF' (sz + align) hf
+    rw [htt] at hu
+    obtain ⟨A, rest, e, rfl, hA⟩ := hcur.split
+    have hlen : (inOrder t g).length ≤ s.indexed.length :=
+      hF.inOrder_nodup.length_le_of_subset fun x hx => hF.mem_inOrder.1 hx
+    obtain ⟨r, hw, hr⟩ := extractAlignedLoop_spec (s := { s with m := treeHeadPtr s.m }) hF' htt
+      sz align last (Nat.le_of_succ_le hf) e (n := fuel) (by
+        rw [e, List.length_append] at hlen; omega)
+    rw [extractAligned_tree hmr hl hu hw]
+    -- No node before `cur` fits, and the nodes in `rest` that fit are those the walk tests.
+    have hA' : ∀ x ∈ A, ¬ sz.toNat + (alignmentOffs (ofAddr x) align).toNat ≤
+        (size s.m (headerOf x)).toNat := fun x hx hfx => hA x hx (BitVec.le_def.2 (by omega))
+    have hmem : ∀ x ∈ s.indexed, mem (headerOf x) = x := fun x hx => (h.indexed_block hx).1
+    cases hr with
+    | none hno =>
+      refine ⟨_, _, rfl, searched_none h hmr' fun c hc => ?_⟩
+      rw [hmem c hc]
+      have hco := hF.mem_inOrder.2 hc
+      rw [e] at hco
+      rcases List.mem_append.1 hco with hco | hco
+      · exact hA' c hco
+      · intro hfc
+        refine hno c hco (.inr ?_)
+        show _ ≤ size (treeHeadPtr s.m) (headerOf c)
+        rw [hsz hc]; exact (fit_iff hg (ho _)).2 hfc
+    | @found R₁ R₂ x e' hx hR =>
+      have hxL : x ∈ s.indexed := hF.mem_inOrder.1 (by rw [e, e']; simp)
+      have hbest : ∃ n ∈ s.indexed, (if some x = last then treeNext (treeHeadPtr s.m) x else x) =
+          n ∧ size s.m (headerOf n) = size s.m (headerOf x) ∧
+          sz.toNat + (alignmentOffs (ofAddr n) align).toNat ≤ (size s.m (headerOf n)).toNat := by
+        by_cases hxl : some x = last
+        · obtain ⟨hn, hns⟩ := treeNext_spec hF' hxL
+          rw [hsz hn, hsz hxL] at hns
+          refine ⟨_, hn, ite_eq_left hxl, hns, ?_⟩
+          subst hxl
+          cases hlast with
+          | found _ hlt _ =>
+            rw [hsz hxL, ← hns, BitVec.lt_def] at hlt
+            have := ho (treeNext (treeHeadPtr s.m) x)
+            have hgs : (sz + align).toNat = sz.toNat + align.toNat := by
+              rw [BitVec.toNat_add]; rw [Oris.Arith.MAX_ALLOCATION_toNat] at hg
+              exact Nat.mod_eq_of_lt (by omega)
+            omega
+        · have hx := hx.resolve_left hxl
+          change _ ≤ size (treeHeadPtr s.m) (headerOf x) at hx
+          rw [hsz hxL] at hx
+          exact ⟨x, hxL, ite_eq_right hxl, rfl, (fit_iff hg (ho _)).1 hx⟩
+      obtain ⟨n, hn, hif, hns, hfit⟩ := hbest
+      obtain ⟨s', hd, hS, hK⟩ := searched_tree (fits := fun b => sz.toNat +
+        (alignmentOffs (ofAddr (mem b)) align).toNat ≤ (size s.m b).toNat) h
+        (Nat.le_of_succ_le hf) hmr' hn (by rw [hmem n hn]; exact hfit) fun c hc hfc => by
+          rw [hns]
+          rw [hmem c hc] at hfc
+          refine hF.first_le (A := A ++ R₁) (B := R₂) (p := fun x => sz.toNat +
+            (alignmentOffs (ofAddr x) align).toNat ≤ (size s.m (headerOf x)).toNat)
+            (by rw [e, e', List.append_assoc]) (fun y hy => ?_) hc hfc
+          rcases List.mem_append.1 hy with hy | hy
+          · exact hA' y hy
+          · intro hfy
+            have hyL : y ∈ s.indexed := hF.mem_inOrder.1 (by rw [e, e']; simp [hy])
+            refine hR y hy (.inr ?_)
+            show _ ≤ size (treeHeadPtr s.m) (headerOf y)
+            rw [hsz hyL]; exact (fit_iff hg (ho _)).2 hfy
+      exact ⟨_, s', by simp only [hif, hd, Option.map_some], hS, hK⟩
 
 end Oris.Mem

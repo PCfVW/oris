@@ -39,8 +39,8 @@ which skips the round-up and which the ports followed up to v0.3.2, is in
 The tree path's block surgery (the memory layer's step 1, `docs/memory-layer.md`) is in the last
 section: the header word (`hdr_fields`), `split_block` (`split_spec`), `unlink` (`merge_spec`),
 `shift_block` (`shift_spec`, `alignedShift_spec`), `add_block` (`addBlock_spec`), the alignment
-offsets (`alignmentOffs_spec`, `alignUp_spec`, `alignmentOffs_mod16`, `alignedFit`,
-`alignedSplit_spec`), the neighbour sums (`reallocSums_spec`, `resizeSum_toNat`,
+offsets (`alignmentOffs_spec`, `alignmentOffs_lt`, `alignUp_spec`, `alignmentOffs_mod16`,
+`alignedFit`, `alignedSplit_spec`), the neighbour sums (`reallocSums_spec`, `resizeSum_toNat`,
 `prevMove_below`), `purge` (`wholeArena_spec`, `minPurgeable_toNat`, `threadSlot_spec`) and the
 `allocated_bytes` counters (`allocated_map`, `allocated_unmap`). Addresses are words like
 sizes: a pointer offset (`byte_add`, `byte_sub`) is modelled as an addition or subtraction on
@@ -791,6 +791,34 @@ theorem alignmentOffs_spec (mem : Usize) (k : Nat) (hk : k < 64) :
     refine ⟨by omega, ?_⟩
     rw [hoe, show mem.toNat + (2^64 - mem.toNat) = 2^64 by omega]
     exact Nat.mod_eq_zero_of_dvd (Nat.pow_dvd_pow 2 (by omega))
+
+/-- **The offset is less than the alignment**, for any alignment but 0: a power of two or not. What
+`extract_aligned`'s walk needs; that the offset lands on a multiple takes a power of two
+(`alignmentOffs_spec`). -/
+theorem alignmentOffs_lt (mem align : Usize) (h : align ≠ 0) :
+    (alignmentOffs mem align).toNat < align.toNat := by
+  have hsplit : ∀ w m : Usize, w = (w &&& m) + (w &&& ~~~m) := fun w m => by
+    rw [BitVec.add_eq_or_of_and_eq_zero]
+    · ext i hi; simp only [BitVec.getElem_or, BitVec.getElem_and, BitVec.getElem_not]
+      cases w[i] <;> cases m[i] <;> rfl
+    · ext i hi; simp only [BitVec.getElem_and, BitVec.getElem_not, BitVec.getElem_zero]
+      cases w[i] <;> cases m[i] <;> rfl
+  have h0 : align.toNat ≠ 0 := fun e => h (BitVec.eq_of_toNat_eq e)
+  have hm : (align - 1).toNat = align.toNat - 1 := by
+    rw [BitVec.toNat_sub_of_le (BitVec.le_def.2 (by show 1 ≤ _; omega))]; rfl
+  have hle : ((mem + (align - 1)) &&& (align - 1)).toNat ≤ (align - 1).toNat := by
+    rw [BitVec.toNat_and]; exact Nat.and_le_right
+  have e : alignmentOffs mem align = (align - 1) - ((mem + (align - 1)) &&& (align - 1)) := by
+    have := hsplit (mem + (align - 1)) (align - 1)
+    unfold alignmentOffs alignUp roundUp
+    generalize (mem + (align - 1)) &&& ~~~(align - 1) = x at this ⊢
+    generalize (mem + (align - 1)) &&& (align - 1) = y at this ⊢
+    generalize align - 1 = z at this ⊢
+    apply BitVec.eq_of_toNat_eq
+    have := congrArg BitVec.toNat this
+    simp only [BitVec.toNat_add, BitVec.toNat_sub] at this ⊢
+    omega
+  rw [e, BitVec.toNat_sub_of_le (BitVec.le_def.2 hle)]; omega
 
 /-- **`align_up`'s address, from the address bound.** For an address below `2^63` and an
 alignment `2^k` with `k < 64`: `round_up`'s addition does not overflow (no debug panic), and
