@@ -566,20 +566,22 @@ pub fn Tree(comptime config: Config) type {
                 // payload size, a multiple of `@sizeOf(BlockHeader)` (see
                 // `splitBlock`'s contract doc: every block's `mem()`, hence every
                 // alignment offset between two such positions, is a
-                // `@sizeOf(BlockHeader)` multiple), and this branch's own
-                // `>= SPLIT_REMAINDER_MIN` check is exactly `splitBlock`'s size
-                // precondition applied to that padding block.
+                // `@sizeOf(BlockHeader)` multiple). `splitBlock`'s size precondition
+                // follows from `new_bl_size >= sz + alignment_offs` (asserted above)
+                // and `sz >= MIN_BLOCK_SIZE` (`normalizeSize`). This branch's own test
+                // ensures something else: that the padding block can hold a `FreeNode`.
                 self.split(new_bl, alignment_offs - @sizeOf(BlockHeader));
                 // `new_bl` is live and unused (still its pre-extraction state;
                 // `extractAligned` never marks it used).
                 self.attach(new_bl);
                 new_bl = new_bl.next();
             } else if (alignment_offs > 0) {
-                // `new_bl` is live and attached to a live physical chain (from
-                // `extractAligned`/`grow`, both return blocks freshly spliced into a
-                // real chain); `alignment_offs` is a `@sizeOf(BlockHeader)` multiple
-                // (same reasoning as above) and within `new_bl`'s own span (the
-                // `>= size + alignment_offs` check above).
+                // `new_bl` is live and attached to a live physical chain
+                // (`extractAligned` takes it out of its free store, not out of its
+                // arena's chain; `grow` links it between two fences); `alignment_offs` is a
+                // `@sizeOf(BlockHeader)` multiple (same reasoning as above) and within
+                // `new_bl`'s own span (`new_bl_size >= sz + alignment_offs`, asserted
+                // above).
                 new_bl = self.shift(new_bl, alignment_offs);
             }
             if (new_bl.size() >= sz + SPLIT_REMAINDER_MIN) {
@@ -738,13 +740,11 @@ pub fn Tree(comptime config: Config) type {
                     self.attach(shifted_prev);
                     shifted_prev = shifted_prev.next();
                 } else if (alignment_offs > 0) {
-                    // `shifted_prev` is live, attached to a live chain (it was just
-                    // unlinked and is about to be relinked by the surrounding logic —
-                    // more precisely, at this point it is temporarily detached from
-                    // the physical chain along with `bl`/`next`; `shiftBlock` itself
-                    // only needs its *own* prev/next fields to still be live, which
-                    // they are, since only it itself was unlinked, not its
-                    // neighbours).
+                    // `shifted_prev` is live and attached to a live physical chain
+                    // (`detach` took it out of its free store, not out of the chain,
+                    // and `merge` relinked it to the block after the ones it
+                    // absorbed); `alignment_offs` is a `@sizeOf(BlockHeader)` multiple
+                    // within its own span (same reasoning as above).
                     shifted_prev = self.shift(shifted_prev, alignment_offs);
                 }
                 // Named `merged`, not `bl` (which `orisnik`'s counterpart reassigns

@@ -726,9 +726,10 @@ impl Tree {
             // is the padding block's payload size, a multiple of
             // `size_of::<BlockHeader>()` (see `split_block`'s contract doc: every
             // block's `mem()`, hence every alignment offset between two such
-            // positions, is a `size_of::<BlockHeader>()` multiple), and this branch's
-            // own `>= SPLIT_REMAINDER_MIN` check is exactly `split_block`'s size
-            // precondition applied to that padding block.
+            // positions, is a `size_of::<BlockHeader>()` multiple). `split_block`'s size
+            // precondition follows from `new_bl_size >= size + alignment_offs` (asserted
+            // above) and `size >= MIN_BLOCK_SIZE` (`normalize_size`). This branch's own
+            // test ensures something else: that the padding block can hold a `FreeNode`.
             unsafe { self.split(new_bl, alignment_offs - size_of::<BlockHeader>()) };
             // SAFETY: `new_bl` is live and unused (still its pre-extraction state;
             // `extract_aligned` never marks it used).
@@ -738,11 +739,12 @@ impl Tree {
             // SAFETY: `new_bl` is live.
             new_bl = unsafe { BlockHeader::next(new_bl) };
         } else if alignment_offs > 0 {
-            // SAFETY: `new_bl` is live and attached to a live physical chain (from
-            // `extract_aligned`/`grow`, both return blocks freshly spliced into a
-            // real chain); `alignment_offs` is a `size_of::<BlockHeader>()` multiple
-            // (same reasoning as above) and within `new_bl`'s own span (the
-            // `>= size + alignment_offs` check above).
+            // SAFETY: `new_bl` is live and attached to a live physical chain
+            // (`extract_aligned` takes it out of its free store, not out of its
+            // arena's chain; `grow` links it between two fences); `alignment_offs` is a
+            // `size_of::<BlockHeader>()` multiple (same reasoning as above) and within
+            // `new_bl`'s own span (`new_bl_size >= size + alignment_offs`, asserted
+            // above).
             new_bl = unsafe { self.shift(new_bl, alignment_offs) };
         }
         // SAFETY: `new_bl` is live.
@@ -1007,9 +1009,10 @@ impl Tree {
             let mut prev = prev;
             if alignment_offs >= SPLIT_REMAINDER_MIN {
                 // SAFETY: `prev` is live; `alignment_offs - size_of::<BlockHeader>()`
-                // is a `size_of::<BlockHeader>()` multiple (same reasoning as
-                // `alloc_aligned`), and this branch's own check establishes
-                // `split_block`'s size precondition.
+                // is a `size_of::<BlockHeader>()` multiple, and `split_block`'s size
+                // precondition follows from the enclosing `>= size + alignment_offs`
+                // test and `size >= MIN_BLOCK_SIZE` (same reasoning as `alloc_aligned`
+                // for both).
                 unsafe { self.split(prev, alignment_offs - size_of::<BlockHeader>()) };
                 // SAFETY: `prev` is live and unused (unlinked from its index above,
                 // not yet re-attached).
@@ -1019,12 +1022,11 @@ impl Tree {
                 // SAFETY: `prev` is live.
                 prev = unsafe { BlockHeader::next(prev) };
             } else if alignment_offs > 0 {
-                // SAFETY: `prev` is live, attached to a live chain (it was just
-                // unlinked and is about to be relinked by the surrounding logic —
-                // more precisely, at this point `prev` is temporarily detached from
-                // the physical chain along with `bl`/`next`; `shift_block` itself
-                // only needs `prev`'s *own* prev/next fields to still be live, which
-                // they are, since only `prev` itself was unlinked, not its neighbours).
+                // SAFETY: `prev` is live and attached to a live physical chain
+                // (`detach` took it out of its free store, not out of the chain, and
+                // `merge` relinked it to the block after the ones it absorbed);
+                // `alignment_offs` is a `size_of::<BlockHeader>()` multiple within
+                // `prev`'s own span (same reasoning as above).
                 prev = unsafe { self.shift(prev, alignment_offs) };
             }
             let bl = prev;
