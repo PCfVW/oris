@@ -983,6 +983,9 @@ def Counted (s : State σ) (as : List Arena) : Prop := s.allocated.toNat = total
 **Risks, measured first.** Reading back `add_block`'s 11 nested writes (commit 2); `decide
 +kernel` on a whole `grow` run and on the layout of several arenas (commit 4).
 
+- *`add_block`'s writes* (commit 2): low. One `simp` call over `Mem/Rd.lean`'s header lemmas
+  reads back all nine words; `Tiled.lean` with `addBlock_spec` in it compiles in 4.5 s.
+
 **Commits.**
 1. `docs(lean): plan memory layer step 3b-ii` (this section).
 2. `lean: add_block lays out an arena`, with the first measurement.

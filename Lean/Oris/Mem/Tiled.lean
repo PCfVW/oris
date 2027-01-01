@@ -35,6 +35,8 @@ files that follow.
   `shift_block` moves one up (`shiftBlock_tiled`), with what they leave in the blocks they
   touch (`splitBlock_reads`, `shiftBlock_reads`); the model's functions, and the event wrappers
   `split`, `shift` and `merge`, run to those memories (`splitBlock_run` and the others).
+- **Theorem 2, `add_block`** (step 3b-ii): `addBlock_spec`, a fresh arena laid out with one real
+  block, over any prior contents.
 - **Each condition is needed**: `splitBlock_tiled_needs_room`, `_needs_min`, `_needs_multiple`
   and `_needs_tiled`, `shiftBlock_tiled_needs_room` and `_needs_multiple`, and
   `unlink_tiled_needs_member` (a merge repeated on a stale header),
@@ -914,6 +916,138 @@ theorem shift_run (s : State σ) (bl : Addr) (offs : Usize) :
       m := setUnused (linkAfter (unlink s.m bl) (bl + offs.toNat) (prev s.m bl))
         (bl + offs.toNat),
       log := s.log ++ [.shift bl offs] }) := rfl
+
+/-! ## Theorem 2: `add_block`
+
+`add_block` writes eleven header words, from the front fence to the back fence's `prev`, then
+calls `coalesce_block`, which finds a fence on each side and does nothing. It assumes nothing of
+the memory before: every header it lays out ends with a size and a flag it wrote. -/
+
+/-- The memory after `add_block`'s header writes, before its `coalesce_block`: `addBlock`'s own
+writes, in its order (`addBlock_eq`). -/
+def addBlockMem (m : σ) (base : Addr) (sz : Usize) : σ :=
+  let realFront := mem base
+  let endFence := base + (sz - BLOCK_HEADER).toNat
+  let m := setUsed (setSize (setPrev m base null) base 0) base
+  let m := setUsed (setSize (setPrev m realFront base) realFront 0) realFront
+  let m := setUsed (setSize m endFence 0) endFence
+  setPrev (setNext (setUnused m realFront) realFront endFence) endFence realFront
+
+/-- `addBlock` is its header writes, then `coalesce_block` on the real block. -/
+theorem addBlock_eq (s : State σ) (fuel : Nat) (base : Addr) (sz : Usize) :
+    addBlock fuel base sz s =
+      coalesceBlock fuel (mem base) { s with m := addBlockMem s.m base sz } := rfl
+
+/-- **`coalesce_block` between two used neighbours does nothing**: it returns its block, the
+state unchanged, with any fuel. -/
+theorem coalesceBlock_of_used (s : State σ) (fuel : Nat) {bl : Addr}
+    (hn : used s.m (next s.m bl) = true) (hp : used s.m (prev s.m bl) = true) :
+    coalesceBlock fuel bl s = some (bl, s) := by
+  have e : coalesceBlock fuel bl s =
+      (do
+        if !used s.m (next s.m bl) then
+          detach fuel (next s.m bl)
+          merge (next s.m bl)
+        let pv := prev (← getMem) bl
+        if !used (← getMem) pv then
+          detach fuel pv
+          merge bl
+          return pv
+        else return bl : M σ Addr) s := rfl
+  rw [e, hn]
+  have e' : ((do
+        let pv := prev (← getMem) bl
+        if !used (← getMem) pv then
+          detach fuel pv
+          merge bl
+          return pv
+        else return bl : M σ Addr) s) =
+      (if !used s.m (prev s.m bl) then
+          (do detach fuel (prev s.m bl); merge bl; return prev s.m bl : M σ Addr)
+        else return bl) s := rfl
+  exact e'.trans (by rw [hp]; rfl)
+
+/-- `add_block`'s offset of the back fence does not wrap. -/
+theorem toNat_sub_header {sz : Usize} (h : 16 ≤ sz.toNat) :
+    (sz - BLOCK_HEADER).toNat = sz.toNat - 16 := by
+  have h16 : BLOCK_HEADER.toNat = 16 := rfl
+  rw [BitVec.toNat_sub, h16]; have := sz.isLt; omega
+
+section AddBlock
+
+variable [LawfulWordMem σ]
+
+/-- **`add_block`'s writes stay in the arena**: every word outside it reads as before. -/
+theorem addBlockMem_frame (m : σ) {base : Addr} {sz : Usize} (h96 : 96 ≤ sz.toNat)
+    {a : Addr} (ha : a < base ∨ base + sz.toNat ≤ a) :
+    rd (addBlockMem m base sz) a = rd m a := by
+  have he := toNat_sub_header (sz := sz) (by omega)
+  unfold addBlockMem setNext setUsed setUnused setSize setPrev sfAddr
+  simp only [he, mem_eq]
+  repeat rw [rd_wr_of_ne]
+  all_goals (dsimp only [Addr] at *; omega)
+
+/-- **`add_block`'s writes tile the arena** with one real block, unused, which takes all but the
+three headers. -/
+theorem addBlockMem_tiled (m : σ) {base : Addr} {sz : Usize} (hb : base % 16 = 0)
+    (h16 : sz.toNat % 16 = 0) (h96 : 96 ≤ sz.toNat) (hlt : base + sz.toNat < 2^63) :
+    Tiled (addBlockMem m base sz) base sz.toNat [base + 16] ∧
+    (size (addBlockMem m base sz) (base + 16)).toNat = sz.toNat - 48 ∧
+    used (addBlockMem m base sz) (base + 16) = false := by
+  have he : base + (sz - BLOCK_HEADER).toNat = endFence base sz.toNat := by
+    rw [toNat_sub_header (by omega)]; unfold endFence; dsimp only [Addr] at *; omega
+  have hef : endFence base sz.toNat + 16 = base + sz.toNat := by
+    unfold endFence; dsimp only [Addr] at *; omega
+  generalize hM : addBlockMem m base sz = M
+  unfold addBlockMem at hM
+  simp only [he, mem_eq] at hM
+  generalize hE : endFence base sz.toNat = e at hef hM
+  have z4 : (0 : Word).toNat % 4 = 0 := rfl
+  have hnull : null < 2^64 := by decide
+  obtain ⟨pb, sb, ub, pf, nf, uf, pe, se, ue⟩ : prev M base = null ∧ size M base = 0 ∧
+      used M base = true ∧ prev M (base + 16) = base ∧ next M (base + 16) = e ∧
+      used M (base + 16) = false ∧ prev M e = base + 16 ∧ size M e = 0 ∧ used M e = true := by
+    subst hM
+    simp (disch := first | assumption | (dsimp only [Addr] at *; omega)) only [
+      prev_setPrev_self, prev_setPrev_ne, prev_setNext, prev_setSize, prev_setUsed,
+      prev_setUnused, size_setPrev, size_setNext_ne, size_setSize_self, size_setSize_ne,
+      size_setUsed, size_setUnused, used_setPrev, used_setNext_self, used_setNext_ne,
+      used_setUsed_self, used_setUsed_ne, used_setUnused_self, used_setUnused_ne,
+      used_setSize_ne, next_setPrev, next_setNext_self, and_self]
+  have nb : next M base = base + 16 := by rw [next_eq, sb]; rfl
+  have sf : (size M (base + 16)).toNat = sz.toNat - 48 := by
+    rw [next_eq] at nf; dsimp only [Addr] at *; omega
+  refine ⟨⟨?_, ⟨hb, hlt⟩, ⟨pb, ub, by rw [sb]; rfl⟩, ?_, ?_⟩, sf, uf⟩
+  · rw [hE]; exact ⟨nb, pf, nf, pe, trivial⟩
+  · rw [hE]; exact ⟨ue, se⟩
+  · intro x hx
+    rw [List.mem_singleton.1 hx, sf]; omega
+
+/-- **`add_block` lays out an arena**, over whatever its memory held, and with any fuel: it
+returns the real block's header, `base + 16`, and changes only the memory, and no word of it
+outside the arena; the arena is then tiled, with that one real block, unused, `sz - 48` bytes
+long. For a base and a size that are multiples of 16, the arena ending below `2^63`, and at
+least 96 bytes: three headers and the 48 bytes `Tiled` asks of a real block. The Rust's contract
+allows 48, which leaves a real block of 0 bytes; `grow`, its only caller outside the tests,
+passes whole pages. -/
+theorem addBlock_spec (s : State σ) (fuel : Nat) {base : Addr} {sz : Usize}
+    (hb : base % 16 = 0) (h16 : sz.toNat % 16 = 0) (h96 : 96 ≤ sz.toNat)
+    (hlt : base + sz.toNat < 2^63) :
+    ∃ m', addBlock fuel base sz s = some (base + 16, { s with m := m' }) ∧
+      Tiled m' base sz.toNat [base + 16] ∧
+      (size m' (base + 16)).toNat = sz.toNat - 48 ∧ used m' (base + 16) = false ∧
+      ∀ a, a < base ∨ base + sz.toNat ≤ a → rd m' a = rd s.m a := by
+  obtain ⟨ht, hs, hu⟩ := addBlockMem_tiled s.m hb h16 h96 hlt
+  refine ⟨addBlockMem s.m base sz, ?_, ht, hs, hu, fun a ha => addBlockMem_frame s.m h96 ha⟩
+  obtain ⟨-, pf, nf, -, -⟩ := ht.chain
+  rw [addBlock_eq, mem_eq]
+  exact coalesceBlock_of_used _ fuel
+    (show used (addBlockMem s.m base sz) (next (addBlockMem s.m base sz) (base + 16)) = true by
+      rw [nf]; exact ht.back.1)
+    (show used (addBlockMem s.m base sz) (prev (addBlockMem s.m base sz) (base + 16)) = true by
+      rw [pf]; exact ht.front.2.1)
+
+end AddBlock
 
 /-! ## Each condition is needed
 
