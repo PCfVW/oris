@@ -7,13 +7,13 @@ import Oris.Mem.Tree
 # The tiling of an arena
 
 Step 3b of the memory layer, for one arena (`Lean/docs/memory-layer.md`, §4 theorem 2, §12 and
-§13; `Mem/Layout.lean` is about every arena at once). An arena,
-`base` to `base + len`, is tiled by block headers: `add_block` (`Rust/src/tree.rs`) lays out a
-front fence at `base`, a back fence 16 bytes before the end, and real blocks between them, and
-every block primitive keeps the headers linked, each block running from its header to the next
-one (`BlockHeader::next`), whose `prev` points back. This file states that layout as a relation
-on the memory and the list of the arena's real blocks; the primitives keep it (theorem 2) in the
-files that follow.
+§13). An arena, `base` to `base + len`, is tiled by block headers: `add_block`
+(`Rust/src/tree.rs`) lays out a front fence at `base`, a back fence 16 bytes before the end, and
+one real block between them, and every block primitive keeps the headers linked, each block
+running from its header to the next one (`BlockHeader::next`), whose `prev` points back. This
+file states that layout as a relation on the memory and the list of the arena's real blocks, and
+proves that the primitives keep it (theorem 2); `Mem/Layout.lean` lifts that to every arena at
+once.
 
 - **The relation.** `HdrLinked m l`: along `l`, each header's `next` is the one after it, whose
   `prev` points back. `Tiled m base len xs`: the headers `base :: xs ++ [endFence base len]`
@@ -24,7 +24,7 @@ files that follow.
 - **What a tiling gives**: every header a multiple of 16 (`Tiled.aligned`), the headers in
   increasing order, at least 16 bytes apart (`Tiled.sorted`), inside the arena
   (`Tiled.bounds`); a memory that agrees on the arena's bytes tiles it the same way
-  (`Tiled.frame`).
+  (`Tiled.frame`); arenas at different bases share no header (`Tiled.base_eq_of_header`).
 - **The list is determined by the memory.** `walk` follows `next` from the front fence to the
   back one (a proof device, not a transcription); a tiling's list is that walk
   (`Tiled.walk_eq`), so it is unique (`Tiled.unique`) and "some list tiles the arena" is
@@ -41,13 +41,12 @@ files that follow.
 - **The primitives write only in their arena**: `setUsed_outside`, `setUnused_outside`,
   `unlink_outside`, `linkAfter_outside`, `splitBlock_outside`, `shiftBlock_outside` and, for
   `add_block`, `addBlock_spec`, so every other arena stays tiled (`Mem/Layout.lean`).
-- **Each condition is needed**: `splitBlock_tiled_needs_room`, `_needs_min`, `_needs_multiple`
-  and `_needs_tiled`, `shiftBlock_tiled_needs_room` and `_needs_multiple`, and
-  `unlink_tiled_needs_member` (a merge repeated on a stale header),
-  `linkAfter_tiled_needs_multiple`, `_needs_room`, `_needs_real` and `_needs_link`, and
-  `setUsed_tiled_needs_member` and `setUnused_tiled_needs_member`, and
-  `addBlock_spec_needs_min` and `_needs_multiple`, each on a concrete arena that no list tiles
-  afterwards.
+- **Each condition is needed**, shown on a concrete arena that no list tiles afterwards:
+  `splitBlock_tiled_needs_room`, `_needs_min`, `_needs_multiple`, `_needs_tiled`;
+  `shiftBlock_tiled_needs_room`, `_needs_multiple`; `unlink_tiled_needs_member` (a merge
+  repeated on a stale header); `linkAfter_tiled_needs_multiple`, `_needs_room`, `_needs_real`,
+  `_needs_link`; `setUsed_tiled_needs_member`, `setUnused_tiled_needs_member`;
+  `addBlock_spec_needs_min`, `_needs_multiple`.
 -/
 
 namespace Oris.Mem
@@ -342,6 +341,50 @@ theorem Tiled.next_bound {σ : Type} [WordMem σ] {m : σ} {base len x : Addr} {
   obtain ⟨-, -, hch3⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A p _).1 hch).2
   rw [(hdrLinked_cons_cons.1 hch3).1]
   exact (hbd q (by simp)).2
+
+/-- Every header of a tiled arena but the front fence has its `prev` at a header before it. -/
+theorem Tiled.prev_header {σ : Type} [WordMem σ] {m : σ} {base len x : Addr} {xs : List Addr}
+    (h : Tiled m base len xs) (hx : x ∈ base :: xs ++ [endFence base len]) (hne : x ≠ base) :
+    prev m x ∈ base :: xs ++ [endFence base len] ∧ prev m x < x := by
+  obtain ⟨l, r, e⟩ := List.append_of_mem hx
+  cases l with
+  | nil =>
+    rw [List.cons_append, List.nil_append, List.cons.injEq] at e
+    exact absurd e.1.symm hne
+  | cons c l =>
+    obtain ⟨A, p, hA⟩ := exists_concat_of_ne_nil (List.cons_ne_nil c l)
+    have hc := h.chain
+    have hs := h.sorted
+    rw [e, hA, List.append_assoc, List.singleton_append] at hc hs ⊢
+    obtain ⟨-, pp, -⟩ := hdrLinked_cons_cons.1 ((hdrLinked_append_iff A p _).1 hc).2
+    have := (pairwise_mid hs).2 x List.mem_cons_self
+    rw [pp]
+    exact ⟨by simp, by dsimp only [Addr] at *; omega⟩
+
+/-- **Two tiled arenas that share a header have the same base**, for bases other than null:
+`prev` leads back from the shared header to both front fences, and a front fence's `prev` is
+null. So an operation that writes only words of its arena's own headers, such as `merge`, writes
+no header of an arena at another base, even one that overlapped it. -/
+theorem Tiled.base_eq_of_header {σ : Type} [WordMem σ] {m : σ} {base base' len len' : Addr}
+    {xs ys : List Addr} (h : Tiled m base len xs) (h' : Tiled m base' len' ys)
+    (hb : base ≠ null) (hb' : base' ≠ null) (x : Addr)
+    (hx : x ∈ base :: xs ++ [endFence base len])
+    (hx' : x ∈ base' :: ys ++ [endFence base' len']) : base = base' := by
+  have fence : ∀ {b l : Addr} {zs : List Addr}, Tiled m b l zs → b ≠ null →
+      x ∈ b :: zs ++ [endFence b l] → prev m x = null → x = b := by
+    intro b l zs ht hn hz hp
+    refine Classical.byContradiction fun hne => ?_
+    have := (ht.bounds _ (ht.prev_header hz hne).1).1
+    rw [hp] at this
+    unfold null at *; dsimp only [Addr] at *; omega
+  by_cases e : x = base
+  · rw [← e]; exact fence h' hb' hx' (by rw [e]; exact h.front.1)
+  · by_cases e' : x = base'
+    · exact absurd (fence h hb hx (by rw [e']; exact h'.front.1)) e
+    · have p := h.prev_header hx e
+      exact h.base_eq_of_header h' hb hb' _ p.1 (h'.prev_header hx' e').1
+termination_by x
+decreasing_by exact p.2
 
 /-! ## The list is determined by the memory -/
 
@@ -746,9 +789,9 @@ theorem toNat_add_header {n : Usize} (h : n.toNat + 16 < 2^64) :
 
 /-- **`split_block(b, n)` cuts a block of a tiled arena in two**: `b` keeps `n` bytes, and a
 block at `b + 16 + n` (the Rust's `split_point`) takes the rest, after `b` in the list. For `n`
-a multiple of 16, at least 48 bytes, and 56 bytes or more below `b`'s size: `split_block`'s
-contract (`SPLIT_REMAINDER_MIN`), which every call site establishes, with a normalized size or
-a padding block's `alignment_offs - 16`, both at least 48. -/
+a multiple of 16 and 56 bytes or more below `b`'s size, which is `split_block`'s contract
+(`SPLIT_REMAINDER_MIN`), and at least 48 bytes, which the contract does not ask but every call
+site passes: a normalized size or a padding block's `alignment_offs - 16`. -/
 theorem splitBlock_tiled {m : σ} {base len b : Addr} {l r : List Addr} {n : Usize}
     (h : Tiled m base len (l ++ b :: r)) (h16 : n.toNat % 16 = 0) (h48 : 48 ≤ n.toNat)
     (hsz : n.toNat + 56 ≤ (size m b).toNat) :
@@ -1043,7 +1086,7 @@ theorem shift_run (s : State σ) (bl : Addr) (offs : Usize) :
 
 /-! ## Theorem 2: `add_block`
 
-`add_block` writes eleven header words, from the front fence to the back fence's `prev`, then
+`add_block` makes eleven header writes, from the front fence to the back fence's `prev`, then
 calls `coalesce_block`, which finds a fence on each side and does nothing. It assumes nothing of
 the memory before: every header it lays out ends with a size and a flag it wrote. -/
 
@@ -1102,8 +1145,9 @@ section AddBlock
 
 variable [LawfulWordMem σ]
 
-/-- **`add_block`'s writes stay in the arena**: every word outside it reads as before. -/
-theorem addBlockMem_frame (m : σ) {base : Addr} {sz : Usize} (h96 : 96 ≤ sz.toNat)
+/-- **`add_block`'s writes stay in the arena**: every word outside it reads as before,
+for any size the Rust's contract allows. -/
+theorem addBlockMem_frame (m : σ) {base : Addr} {sz : Usize} (h48 : 48 ≤ sz.toNat)
     {a : Addr} (ha : a < base ∨ base + sz.toNat ≤ a) :
     rd (addBlockMem m base sz) a = rd m a := by
   have he := toNat_sub_header (sz := sz) (by omega)
@@ -1163,7 +1207,7 @@ theorem addBlock_spec (s : State σ) (fuel : Nat) {base : Addr} {sz : Usize}
       (size m' (base + 16)).toNat = sz.toNat - 48 ∧ used m' (base + 16) = false ∧
       ∀ a, a < base ∨ base + sz.toNat ≤ a → rd m' a = rd s.m a := by
   obtain ⟨ht, hs, hu⟩ := addBlockMem_tiled s.m hb h16 h96 hlt
-  refine ⟨addBlockMem s.m base sz, ?_, ht, hs, hu, fun a ha => addBlockMem_frame s.m h96 ha⟩
+  refine ⟨addBlockMem s.m base sz, ?_, ht, hs, hu, fun a ha => addBlockMem_frame s.m (by omega) ha⟩
   obtain ⟨-, pf, nf, -, -⟩ := ht.chain
   rw [addBlock_eq, mem_eq]
   exact coalesceBlock_of_used _ fuel
@@ -1177,12 +1221,12 @@ end AddBlock
 /-! ## Each condition is needed
 
 Each theorem below drops one condition of `splitBlock_tiled`, `shiftBlock_tiled`,
-`unlink_tiled`, `linkAfter_tiled`, `setUsed_tiled` or `setUnused_tiled`, keeps the others, and
-shows that no list at all tiles the arena afterwards (`exists_tiled_iff`: the walk decides it),
-on a concrete memory, by `decide +kernel`. The arena is `cexArena`, 256 bytes at `65536`,
-`cexFront` or `cexStale`. That the arena must be
-tiled to begin with is needed trivially (a break the operation does not touch stays); one
-witness, `splitBlock_tiled_needs_tiled`, shows it. -/
+`unlink_tiled`, `linkAfter_tiled`, `setUsed_tiled`, `setUnused_tiled` or `addBlock_spec`, keeps
+the others, and shows that no list at all tiles the arena afterwards (`exists_tiled_iff`: the
+walk decides it), on a concrete memory, by `decide +kernel`. The arena is `cexArena`, 256 bytes
+at `65536`, `cexFront` or `cexStale`; `addBlock_spec`'s two lay out 80 and 104 bytes of the empty
+memory. That the arena must be tiled to begin with is needed trivially (a break the operation
+does not touch stays); one witness, `splitBlock_tiled_needs_tiled`, shows it. -/
 
 /-- The counterexamples' arena: 256 bytes at `65536`, the front fence at `65536`, real blocks
 at `65552` (64 bytes) and `65632` (128 bytes), unused, and the back fence at `65776`. Used by
@@ -1353,19 +1397,22 @@ theorem setUnused_tiled_needs_member :
   decide +kernel
 
 /-- **`addBlock_spec` needs 96 bytes.** With 80, a multiple of 16 that the Rust's contract
-allows, the real block has 32 bytes, too few for an index entry, and no list tiles the arena. -/
+allows, the real block has 32 bytes, below the 48 of every normalized size, which `Tiled` asks
+of a real block, and no list tiles the arena. -/
 theorem addBlock_spec_needs_min :
-    (80 : Usize).toNat % 16 = 0 ∧
+    (65536 : Addr) % 16 = 0 ∧ (80 : Usize).toNat % 16 = 0 ∧ ¬ 96 ≤ (80 : Usize).toNat ∧
+    65536 + (80 : Usize).toNat < 2^63 ∧
     ∃ s', addBlock 0 65536 80 (State.empty : State Mem) = some (65552, s') ∧
       (size s'.m 65552).toNat = 32 ∧ ¬ ∃ xs, Tiled s'.m 65536 80 xs :=
-  ⟨by decide, _, rfl, by decide +kernel, by decide +kernel⟩
+  ⟨by decide, by decide, by decide, by decide, _, rfl, by decide +kernel, by decide +kernel⟩
 
 /-- **`addBlock_spec` needs a multiple of 16.** With 104 bytes, the back fence, and the real
 block's size, are 8 bytes off, and no list tiles the arena. -/
 theorem addBlock_spec_needs_multiple :
-    96 ≤ (104 : Usize).toNat ∧
+    (65536 : Addr) % 16 = 0 ∧ ¬ (104 : Usize).toNat % 16 = 0 ∧ 96 ≤ (104 : Usize).toNat ∧
+    65536 + (104 : Usize).toNat < 2^63 ∧
     ∃ s', addBlock 0 65536 104 (State.empty : State Mem) = some (65552, s') ∧
       (size s'.m 65552).toNat = 56 ∧ ¬ ∃ xs, Tiled s'.m 65536 104 xs :=
-  ⟨by decide, _, rfl, by decide +kernel, by decide +kernel⟩
+  ⟨by decide, by decide, by decide, by decide, _, rfl, by decide +kernel, by decide +kernel⟩
 
 end Oris.Mem

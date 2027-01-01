@@ -88,14 +88,14 @@ CI runs all five (`../.github/workflows/lean-ci.yml`).
   apart (`hdr_fields`); `split_block`, `unlink` and `shift_block` compute the block sizes and
   positions they should, with no overflow, for blocks that end below `2^64` (`split_spec`,
   `merge_spec`, `shift_spec`), and so do `add_block`, `thread_slot` and the header back from a
-  payload (`addBlock_spec`, `threadSlot_spec`, `headerOf_blockMem`); the alignment offset is
-  below the alignment and lands on a multiple of it (`alignmentOffs_spec`), and a multiple of 16
-  for a `mem` that is one (`alignmentOffs_mod16`); for an address below `2^63`, `align_up`'s
-  address does not wrap (`alignUp_spec`, `alignUp_needs_addrBound`); and the aligned path's fit
-  test, padding split and shift gap (16, 32 or 48) hold (`alignedFit`, `alignedSplit_spec`,
-  `alignedShift_spec`); `realloc`'s, `realloc_aligned`'s and `resize`'s neighbour sums do not
-  overflow (`reallocSums_spec`, `resizeSum_toNat`), and growing into the previous block moves
-  the payload down (`prevMove_below`); `whole_arena`'s span is `48 + f + bs`
+  payload (`Oris.Arith.addBlock_spec`, `threadSlot_spec`, `headerOf_blockMem`); the alignment
+  offset is below the alignment and lands on a multiple of it (`alignmentOffs_spec`), and a
+  multiple of 16 for a `mem` that is one (`alignmentOffs_mod16`); for an address below `2^63`,
+  `align_up`'s address does not wrap (`alignUp_spec`, `alignUp_needs_addrBound`); and the aligned
+  path's fit test, padding split and shift gap (16, 32 or 48) hold (`alignedFit`,
+  `alignedSplit_spec`, `alignedShift_spec`); `realloc`'s, `realloc_aligned`'s and `resize`'s
+  neighbour sums do not overflow (`reallocSums_spec`, `resizeSum_toNat`), and growing into the
+  previous block moves the payload down (`prevMove_below`); `whole_arena`'s span is `48 + f + bs`
   (`wholeArena_spec`); the `allocated_bytes` counters never wrap while the mapped regions are
   disjoint and below `2^63` (`allocated_map`, `allocated_unmap`). Each hypothesis that is not
   obviously needed has a `_needs_` theorem.
@@ -228,22 +228,22 @@ memory with the laws:
   hypothesis about the starting state has a `_needs_` theorem.
 
 **The memory layer's arenas** (`Oris/Mem/Tiled.lean`, `Oris/Mem/Layout.lean`; step 3b of
-`docs/memory-layer.md`), over any memory with the laws.
-`Tiled m base len xs`: the arena from `base` to `base + len` is a front
-fence, the real blocks `xs` end to end, and a back fence, each header's `next` the following one
-and its `prev` the one before, as `add_block` lays an arena out; the list is determined by the
-memory (`Tiled.unique`).
+`docs/memory-layer.md`), over any memory with the laws. `Tiled m base len xs`: the arena from
+`base` to `base + len` is a front fence, the real blocks `xs` end to end, and a back fence, each
+header's `next` the following one and its `prev` the one before, as `add_block` lays an arena
+out; the list is determined by the memory (`Tiled.unique`).
 
 - `splitBlock_tiled`: `split_block` cuts a block in two, `l ++ b :: r` becoming `l ++ b :: (b +
-  16 + n) :: r`, for a size its contract allows.
+  16 + n) :: r`, for a size of at least 48 bytes that its contract allows.
 - `shiftBlock_tiled`: `shift_block` moves a block's header up, its first bytes joining the block
   before; `unlink_tiled`: `BlockHeader::unlink` (`merge`) removes a block, with no other
   condition.
 - Beneath them `linkAfter_tiled`, `setUsed_tiled` and `setUnused_tiled`, the blocks' sizes and
   flags afterwards, and the model's functions running to those memories. Each condition has a
   `_needs_` theorem: without it, no list tiles the arena afterwards.
-- `addBlock_spec`: `add_block` lays out an arena over whatever its memory held, with one real
-  block, unused, for a size of at least 96 bytes, a multiple of 16 (`grow` passes whole pages).
+- `Oris.Mem.addBlock_spec`: `add_block` lays out an arena over whatever its memory held, with
+  one real block, unused, for a size of at least 96 bytes, a multiple of 16 (`grow` passes whole
+  pages).
 - Over every arena at once. `Layout m as`: each arena of the list `as` is tiled, on whole pages,
   and no two overlap. `split_layout`, `shift_layout` and `merge_layout`, on the model's
   functions: the run succeeds, edits one arena's block list, logs its event and changes no word
@@ -303,16 +303,16 @@ wrong way in `link_into_chain`. (A wrong side bit in `rotateAt` no longer builds
 - **Memory management** (`tree.rs`'s invariants): planned in `docs/memory-layer.md` (agreed
   2026-12-22). Step 1, the size arithmetic, is done (above). Step 2a, the model, is written
   (`Oris/Mem/`): `tree.rs`, `block.rs` and `list.rs` on one word memory, with the tree as a view
-  run through the heap layer's operations. Nothing is proven about it yet beyond five
-  kernel-checked theorems about three runs, which match the events and results of
-  `tree-coalesce.record` and of two records of `alloc-aligned.record` (`Mem/Smoke.lean`).
-  Step 2b cross-checks it, in CI: every record of the trace corpus, which the HPHA oracle wrote,
-  replays through `orisnik.rs`'s routing and the model (`lake exe memreplay`), and its tree lines
-  and the results of the operations that reach the tree come out identical (22,110 operations,
-  7,489 of them with tree lines). That is a test, not a theorem. Step 3a proves theorem 3, the
-  list ring (above), and step 3b theorem 2, the block primitives and `grow` on the layout of every
-  arena (above); beyond that, the memories' laws and `Mem/Smoke.lean`'s runs, nothing is proven
-  about the model yet. Next: step 4, the three stores of free blocks and `coalesce_block`.
+  run through the heap layer's operations. Five kernel-checked theorems about three runs match the
+  events and results of `tree-coalesce.record` and of two records of `alloc-aligned.record`
+  (`Mem/Smoke.lean`). Step 2b cross-checks it, in CI: every record of the trace corpus, which the
+  HPHA oracle wrote, replays through `orisnik.rs`'s routing and the model (`lake exe memreplay`),
+  and its tree lines and the results of the operations that reach the tree come out identical
+  (22,110 operations, 7,489 of them with tree lines). That is a test, not a theorem. Step 3a
+  proves theorem 3, the list ring (above), and step 3b theorem 2, the block primitives and `grow`
+  on the layout of every arena (above); beyond that, the memories' laws and `Mem/Smoke.lean`'s
+  runs, nothing is proven about the model yet. Next: step 4, the three stores of free blocks and
+  `coalesce_block`.
 - **What Lean does not cover at all:** undefined behaviour, provenance and aliasing (Tree
   Borrows), the lazy sentinel's no-move contract, `Drop`. Miri remains the gate for those.
 - **`orisnitsa`.** The theorems are about `orisnik`; they carry over to `orisnitsa` to the extent

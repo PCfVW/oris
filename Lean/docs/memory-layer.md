@@ -219,9 +219,9 @@ Each theorem uses the ones before it; the steps of §5 that prove them are in br
    arena of one free block.
 
    As built, step 3b-i (`Mem/Tiled.lean`, over any memory with the laws):
-   `Tiled m base len xs`, the arena from `base` to `base + len`
-   laid out as `add_block` leaves it, its real blocks `xs` (§12). `splitBlock_tiled`: from `l ++
-   b :: r`, for a size `n` that `split_block`'s contract allows, `l ++ b :: (b + 16 + n) :: r`.
+   `Tiled m base len xs`, the arena from `base` to `base + len` tiled as the primitives keep it,
+   its real blocks `xs` (§12). `splitBlock_tiled`: from `l ++ b :: r`, for a size `n` of at least
+   48 bytes that `split_block`'s contract allows, `l ++ b :: (b + 16 + n) :: r`.
    `shiftBlock_tiled`: from `l ++ b :: r`, for an offset both call sites allow, `l ++ (b + offs)
    :: r`. `unlink_tiled`: from `l ++ t :: r`, `l ++ r`, with no other condition. Beneath them,
    `linkAfter_tiled`, `setUsed_tiled` and `setUnused_tiled`; what each leaves in the blocks it
@@ -993,7 +993,7 @@ def Counted (s : State σ) (as : List Arena) : Prop := s.allocated.toNat = total
 +kernel` on a whole `grow` run and on the layout of several arenas (commit 4).
 
 - *`add_block`'s writes* (commit 2): low. One `simp` call over `Mem/Rd.lean`'s header lemmas
-  reads back all nine words; `Tiled.lean` with `addBlock_spec` in it compiles in 4.5 s.
+  reads back all nine header fields; `Tiled.lean` with `addBlock_spec` in it compiles in 4.5 s.
 - *`decide +kernel` on a `grow` run and on overlapping arenas* (commit 4, on a draft of commit
   7's theorems): low. `Layout.lean` with all of them in it compiles in 2.2 s.
 
@@ -1039,6 +1039,18 @@ the model or to the Rust.
   `split_layout_needs_disjoint`. Beyond the plan: `shift_layout_needs_disjoint`.
 - **Conditions without one**, because the conclusion states them again: the alignment of
   `add_block`'s base and the address bound; the placement of `grow`'s answer, its starting
-  layout and its starting counter; the disjointness in `merge_layout`, where `merge` writes only
-  words of headers its arena already has.
+  layout and its starting counter; the `placed` part of every starting layout; the disjointness
+  in `merge_layout`, `setUsed_layout` and `setUnused_layout`, which write only words of their
+  arena's own headers, and no arena at another base shares one (`Tiled.base_eq_of_header`).
 - **Departures**: none added.
+
+**Review** (a fresh reviewer, given `block.rs`, `tree.rs`, the model files and
+`CONVENTIONS.md`): no false theorem; six must-fixes, all in docs. `split_block`'s contract was
+said to ask for 48 bytes, which only its call sites give (since step 3b-i); a 32-byte block was
+said to be too small for an index entry, which the list's 16-byte one is not; the reason why
+`merge_layout` gets no disjointness witness rested on a fact no theorem stated, now
+`Tiled.base_eq_of_header`, and its list was incomplete; two rows of `CONVENTIONS.md`, a section
+doc and a sentence of `README.md` were stale. Applied nits: the `_needs_` theorems state every
+other condition and the failed one; `addBlockMem_frame` asks for 48 bytes, not 96; the two
+theorems named `addBlock_spec` are qualified in `README.md`; `CONVENTIONS.md`'s ghost state names
+the arenas. No finding was declined.

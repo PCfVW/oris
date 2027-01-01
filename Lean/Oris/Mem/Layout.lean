@@ -187,8 +187,8 @@ section Lifted
 variable [LawfulWordMem σ]
 
 /-- **`split` keeps the layout**: the block `b` keeps `n` bytes and its flag, and a new block,
-unused, takes the rest, right after it. Under `splitBlock_tiled`'s conditions, which are
-`split_block`'s contract. -/
+unused, takes the rest, right after it. Under `splitBlock_tiled`'s conditions: `split_block`'s
+contract, and `n` at least 48, which every call site passes. -/
 theorem split_layout {s : State σ} {L R : List Arena} {base len b : Addr} {l r : List Addr}
     {n : Usize} (h : Layout s.m (L ++ ⟨base, len, l ++ b :: r⟩ :: R))
     (h16 : n.toNat % 16 = 0) (h48 : 48 ≤ n.toNat) (hsz : n.toNat + 56 ≤ (size s.m b).toNat) :
@@ -340,10 +340,12 @@ On concrete memories, computed by the kernel (`decide +kernel`). The conditions 
 `split_layout` and `shift_layout` on the sizes are those of `splitBlock_tiled` and
 `shiftBlock_tiled`, whose `_needs_` theorems are in `Mem/Tiled.lean`. The conditions below are
 the ones about several arenas and about `grow`. Some get no theorem, because the conclusion
-states them again, so that dropping one refutes the theorem for no interesting reason: the
-alignment and bounds of `grow`'s answer and of `addBlock_spec`'s base (`placed`, `extent`), the
-starting layout and counter of `grow_spec`, and the disjointness in `merge_layout`, `merge`
-writing only to headers its arena already has. -/
+states them again, so that dropping one refutes the theorem for no interesting reason:
+- the alignment and bounds of `grow`'s answer and of `addBlock_spec`'s base (`placed`, `extent`);
+- the starting layout and counter of `grow_spec`, and the `placed` part of every starting layout;
+- the disjointness in `merge_layout`, `setUsed_layout` and `setUnused_layout`. These write only
+  words of their arena's own headers, which no arena at another base shares
+  (`Tiled.base_eq_of_header`). -/
 
 /-- A one-block arena of three pages at 65536, with another, of one page at 131072, laid out
 inside that block's payload: each is tiled, and they overlap. For
@@ -351,41 +353,49 @@ inside that block's payload: each is tiled, and they overlap. For
 private noncomputable def cexOverlap : Mem :=
   addBlockMem (addBlockMem WordMem.empty 65536 196608) 131072 65536
 
-/-- **`split_layout` needs the arenas disjoint.** Two overlapping arenas, each tiled and well
-placed; splitting the first one's block puts a header on one of the second's, which no list
+/-- **`split_layout` needs the arenas disjoint.** Two overlapping arenas, each tiled, on whole
+pages; splitting the first one's block puts a header on one of the second's, which no list
 tiles any more. -/
 theorem split_layout_needs_disjoint :
     Tiled cexOverlap 65536 196608 [65552] ∧ Tiled cexOverlap 131072 65536 [131088] ∧
+    ¬ ArenaDisjoint (65536, 196608) (131072, 65536) ∧
     (65520 : Usize).toNat % 16 = 0 ∧ 48 ≤ (65520 : Usize).toNat ∧
     (65520 : Usize).toNat + 56 ≤ (size cexOverlap 65552).toNat ∧
     ∃ m', split 65552 65520 ⟨cexOverlap, none, 0, [], []⟩ =
         some ((), ⟨m', none, 0, [], [.split 65552 65520]⟩) ∧
       ¬ ∃ xs, Tiled m' 131072 65536 xs :=
-  ⟨by decide +kernel, by decide +kernel, by decide, by decide, by decide +kernel,
+  ⟨by decide +kernel, by decide +kernel, by decide, by decide, by decide, by decide +kernel,
     _, rfl, by decide +kernel⟩
 
 /-- **`shift_layout` needs the arenas disjoint.** As `split_layout_needs_disjoint`: the moved
-header lands on one of the second arena's. -/
+header lands on one of the second arena's. The offset, 65536, meets the theorem's conditions; the
+Rust's call sites shift by 16, 32 or 48 (`Arith.lean`'s `alignedShift_spec`). -/
 theorem shift_layout_needs_disjoint :
     Tiled cexOverlap 65536 196608 [65552] ∧ Tiled cexOverlap 131072 65536 [131088] ∧
+    ¬ ArenaDisjoint (65536, 196608) (131072, 65536) ∧
     (65536 : Usize).toNat % 16 = 0 ∧
     (65536 : Usize).toNat + 48 ≤ (size cexOverlap 65552).toNat ∧
     ∃ m', shift 65552 65536 ⟨cexOverlap, none, 0, [], []⟩ =
         some (131088, ⟨m', none, 0, [], [.shift 65552 65536]⟩) ∧
       ¬ ∃ xs, Tiled m' 131072 65536 xs :=
-  ⟨by decide +kernel, by decide +kernel, by decide, by decide +kernel,
+  ⟨by decide +kernel, by decide +kernel, by decide, by decide, by decide +kernel,
     _, rfl, by decide +kernel⟩
 
 /-- **`grow_spec` needs the bound on the size.** For `2^64 - 48` bytes, the size and its three
 headers wrap to 0: from the empty tree, `grow` maps no byte, returns a block all the same, and
-has written a header where nothing is mapped. -/
+has written a header where nothing is mapped. The starting layout and counter are
+`layout_empty`'s, with no arena to be disjoint from. -/
 theorem grow_spec_needs_size :
+    ¬ (BitVec.ofNat 64 (2^64 - 48)).toNat ≤ MAX_ALLOCATION.toNat + 16 ∧
+    (65536 : Addr) % 65536 = 0 ∧
+    65536 + (growSize (BitVec.ofNat 64 (2^64 - 48))).toNat < 2^63 ∧
     growSize (BitVec.ofNat 64 (2^64 - 48)) = 0 ∧
     ∃ s', grow 0 (some 65536) (BitVec.ofNat 64 (2^64 - 48)) (State.empty : State Mem) =
         some (some 65552, s') ∧
       rd s'.m 65552 ≠ rd (State.empty : State Mem).m 65552 ∧
       ¬ ∃ xs, Tiled s'.m 65536 0 xs :=
-  ⟨by decide +kernel, _, rfl, by decide +kernel, by decide +kernel⟩
+  ⟨by decide +kernel, by decide, by decide +kernel, by decide +kernel, _, rfl,
+    by decide +kernel, by decide +kernel⟩
 
 /-- The tree after one `grow` from empty, of 65536 bytes: one arena of two pages at 65536. For
 `grow_spec_needs_disjoint`. -/
@@ -400,11 +410,13 @@ the first one's back fence, and no list tiles the first arena any more. -/
 theorem grow_spec_needs_disjoint :
     Layout cexGrown.m [⟨65536, 131072, [65552]⟩] ∧
     Counted cexGrown [⟨65536, 131072, [65552]⟩] ∧
-    (256 : Usize).toNat ≤ MAX_ALLOCATION.toNat + 16 ∧ (131072 : Nat) % 65536 = 0 ∧
+    (256 : Usize).toNat ≤ MAX_ALLOCATION.toNat + 16 ∧
+    (65536 : Addr) ≤ 131072 ∧ (131072 : Addr) % 65536 = 0 ∧
     131072 + (growSize 256).toNat < 2^63 ∧
+    ¬ ArenaDisjoint (131072, (growSize 256).toNat) (65536, 131072) ∧
     ∃ s', grow 0 (some 131072) 256 cexGrown = some (some 131088, s') ∧
       ¬ ∃ xs, Tiled s'.m 65536 131072 xs :=
-  ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide, by decide +kernel,
-    _, rfl, by decide +kernel⟩
+  ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide, by decide,
+    by decide +kernel, by decide +kernel, _, rfl, by decide +kernel⟩
 
 end Oris.Mem
