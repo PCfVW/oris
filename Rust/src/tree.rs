@@ -1242,10 +1242,12 @@ impl Tree {
         // SAFETY: `None` unconditionally satisfies `attach`'s contract (this is
         // exactly the "flush without installing a new block" case its doc describes).
         unsafe { self.attach(None) };
-        // Only an arena whose sole content is one free block spanning (almost) the
-        // whole thing is purgeable — `add_block` reserves two fences plus one fake
-        // block of overhead, so the smallest possible whole-arena free block is
-        // PAGE_SIZE minus that overhead.
+        // Only an arena whose sole content is one free block is purgeable. `add_block`
+        // leaves that block PAGE_SIZE minus three headers (its own and the two
+        // fences'), and `shift_block` can move it once, by 32 bytes: the smallest
+        // has PAGE_SIZE - 48 - 32 = 65,456 bytes. `size_of::<FreeNode>()` (40) is the
+        // margin that covers the 32, so this lower bound skips no idle arena
+        // (`Lean/Oris/Mem/Purge.lean`, `large_of_alone`).
         let min_purgeable = os::PAGE_SIZE - 3 * size_of::<BlockHeader>() - size_of::<FreeNode>();
         // EXPLICIT: walks every free-tree node at or above `min_purgeable`, advancing
         // to each one's successor *before* possibly purging it out from under the

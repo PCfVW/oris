@@ -888,10 +888,12 @@ pub fn Tree(comptime config: Config) type {
             // only the MR cache references can't be identified as purgeable by
             // walking the tree alone).
             self.attach(null);
-            // Only an arena whose sole content is one free block spanning (almost)
-            // the whole thing is purgeable — `addBlock` reserves two fences plus one
-            // fake block of overhead, so the smallest possible whole-arena free block
-            // is PAGE_SIZE minus that overhead.
+            // Only an arena whose sole content is one free block is purgeable.
+            // `addBlock` leaves that block PAGE_SIZE minus three headers (its own and
+            // the two fences'), and `shiftBlock` can move it once, by 32 bytes: the
+            // smallest has PAGE_SIZE - 48 - 32 = 65,456 bytes. `@sizeOf(FreeNode)`
+            // (40) is the margin that covers the 32, so this lower bound skips no
+            // idle arena (`Lean/Oris/Mem/Purge.lean`, `large_of_alone`).
             const min_purgeable = os.PAGE_SIZE - 3 * @sizeOf(BlockHeader) - @sizeOf(FreeNode);
             // EXPLICIT: walks every free-tree node at or above `min_purgeable`,
             // advancing to each one's successor *before* possibly purging it out from
