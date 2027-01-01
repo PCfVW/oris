@@ -139,10 +139,9 @@ theorem Layout.real_apart {m : σ} {as : List Arena} (h : Layout m as) {b c : Ad
 def KeepsHeaders (m m' : σ) (as : List Arena) : Prop :=
   ∀ c, Header as c → rd m' c = rd m c ∧ rd m' (sfAddr c) = rd m (sfAddr c)
 
-/-- `m'` has every word of the payloads that are used in `m`. -/
-def KeepsUsed (m m' : σ) (as : List Arena) : Prop :=
-  ∀ b, Real as b → used m b = true → ∀ w, b + 16 ≤ w → w < b + 16 + (size m b).toNat →
-    rd m' w = rd m w
+/-- `m'` has every word of the payloads of the real blocks that are not in `ps`. -/
+def KeepsPayloads (m m' : σ) (as : List Arena) (ps : List Addr) : Prop :=
+  ∀ b, Real as b → b ∉ ps → ∀ w, b + 16 ≤ w → w < b + 16 + (size m b).toNat → rd m' w = rd m w
 
 /-- **A tiling depends on its header words only**: a memory that agrees on the two words of every
 header is tiled by the same list (`Tiled.frame` asks for the whole arena). -/
@@ -320,19 +319,40 @@ theorem Inv.free {s : State σ} {as : List Arena} {xs hand : List Addr}
     (h : Inv s as xs hand) {b : Addr} (hb : b ∈ held s xs hand) :
     Real as b ∧ used s.m b = false := (h.stored b).1 hb
 
-/-- A node of the tree is the payload of a held block. -/
+omit [WordMem σ] in
+/-- The blocks in the stores, `held s xs []`, are held, whatever is in hand. -/
+theorem held_of_stored {s : State σ} {xs hand : List Addr} {b : Addr}
+    (hb : b ∈ held s xs []) : b ∈ held s xs hand := by
+  unfold held at hb ⊢
+  rw [List.append_nil] at hb
+  exact List.mem_append_left _ hb
+
+omit [WordMem σ] in
+/-- How often an address is held: in each of the four places. It proves that two states hold the
+same blocks (`List.perm_iff_count`). -/
+theorem count_held (s : State σ) (xs hand : List Addr) (a : Addr) :
+    (held s xs hand).count a = s.mr.toList.count a + (s.indexed.map headerOf).count a +
+      (xs.map headerOf).count a + hand.count a := by
+  unfold held; simp only [List.count_append]
+
+/-- A block in a store is a real block, unused. -/
+theorem Inv.free_stored {s : State σ} {as : List Arena} {xs hand : List Addr}
+    (h : Inv s as xs hand) {b : Addr} (hb : b ∈ held s xs []) :
+    Real as b ∧ used s.m b = false := h.free (held_of_stored hb)
+
+/-- A node of the tree is the payload of a stored block. -/
 theorem Inv.indexed_block {s : State σ} {as : List Arena} {xs hand : List Addr}
     (h : Inv s as xs hand) {n : Addr} (hn : n ∈ s.indexed) :
-    mem (headerOf n) = n ∧ headerOf n ∈ held s xs hand := by
+    mem (headerOf n) = n ∧ headerOf n ∈ held s xs [] := by
   obtain ⟨t, g, hF⟩ := h.tree
   refine ⟨mem_headerOf (hF.arena n hn).page, ?_⟩
   unfold held; simp only [List.mem_append]
   exact .inl (.inl (.inr (List.mem_map_of_mem hn)))
 
-/-- An element of the list is the payload of a held block. -/
+/-- An element of the list is the payload of a stored block. -/
 theorem Inv.listed_block {s : State σ} {as : List Arena} {xs hand : List Addr}
     (h : Inv s as xs hand) {x : Addr} (hx : x ∈ xs) :
-    mem (headerOf x) = x ∧ headerOf x ∈ held s xs hand := by
+    mem (headerOf x) = x ∧ headerOf x ∈ held s xs [] := by
   refine ⟨mem_headerOf (h.list.arena x hx).1, ?_⟩
   unfold held; simp only [List.mem_append]
   exact .inl (.inr (List.mem_map_of_mem hx))
@@ -372,11 +392,22 @@ theorem Inv.node {s : State σ} {as : List Arena} {xs hand : List Addr}
 
 /-! ## Its frame -/
 
+/-- The header `c` reads the same in `m'` as in `m`. -/
+structure SameHeader (m m' : σ) (c : Addr) : Prop where
+  /-- Its predecessor. -/
+  prev : prev m' c = prev m c
+  /-- Its size. -/
+  size : size m' c = size m c
+  /-- Its flag. -/
+  used : used m' c = used m c
+  /-- Its successor. -/
+  next : next m' c = next m c
+
 /-- Where the header words are kept, so is every field read from them. -/
 theorem KeepsHeaders.fields {m m' : σ} {as : List Arena} (h : KeepsHeaders m m' as) {c : Addr}
-    (hc : Header as c) : prev m' c = prev m c ∧ size m' c = size m c ∧ used m' c = used m c ∧
-      next m' c = next m c :=
-  ⟨hdr_of_rd.1 (h c hc).1, hdr_of_rd.2 (h c hc).2⟩
+    (hc : Header as c) : SameHeader m m' c :=
+  have ⟨h1, h2, h3⟩ := hdr_of_rd.2 (h c hc).2
+  ⟨hdr_of_rd.1 (h c hc).1, h1, h2, h3⟩
 
 /-- Past the two sentinels (which end at 64), `m'` differs from `m` only in the payloads of `ps`.
 -/
@@ -396,15 +427,14 @@ theorem PayloadsOnly.headers {m m' : σ} {as : List Arena} {ps : List Addr}
       dsimp only [Addr] at *; omega
   exact ⟨key 0 (.inl rfl), key 8 (.inr rfl)⟩
 
-/-- Writing in the payloads of free blocks changes no used payload. -/
-theorem PayloadsOnly.used {m m' : σ} {as : List Arena} {ps : List Addr}
-    (hw : PayloadsOnly m m' ps) (h : Layout m as)
-    (hp : ∀ b ∈ ps, Real as b ∧ used m b = false) : KeepsUsed m m' as := by
-  intro b hb hu w h1 h2
+/-- Writing in the payloads of some real blocks changes no other real block's payload. -/
+theorem PayloadsOnly.payloads {m m' : σ} {as : List Arena} {ps : List Addr}
+    (hw : PayloadsOnly m m' ps) (h : Layout m as) (hp : ∀ b ∈ ps, Real as b) :
+    KeepsPayloads m m' as ps := by
+  intro b hb hn w h1 h2
   have h3 := h.header_bounds hb.header
   refine hw w (by dsimp only [Addr] at *; omega) fun c hc => ?_
-  have hne : b ≠ c := fun e => by rw [e, (hp c hc).2] at hu; cases hu
-  have h4 := h.real_apart hb (hp c hc).1 hne
+  have h4 := h.real_apart hb (hp c hc) fun e => hn (e ▸ hc)
   dsimp only [Addr] at *; omega
 
 /-- `Coalesced` depends on the header words only. -/
@@ -413,22 +443,24 @@ theorem Coalesced.congr {m m' : σ} {as : List Arena} {hand : List Addr}
     Coalesced m' as hand := by
   intro b hb h1 h2
   have e := hk.fields hb.header
-  rw [e.2.2.2] at h2 ⊢
-  rw [(hk.fields (h.next_header hb)).2.2.1] at h2
-  exact hc b hb (e.2.2.1 ▸ h1) h2
+  rw [e.next] at h2 ⊢
+  rw [(hk.fields (h.next_header hb)).used] at h2
+  exact hc b hb (e.used ▸ h1) h2
 
-/-- **Writing in the nodes of free blocks changes no header and no used payload.** -/
+/-- **Writing in the nodes of stored blocks changes no header and no other payload**: not a used
+block's, and not that of a block in hand. -/
 theorem Inv.keeps {s : State σ} {m' : σ} {as : List Arena} {xs hand ns : List Addr}
-    (h : Inv s as xs hand) (hn : ∀ n ∈ ns, ∃ b ∈ held s xs hand, n = mem b)
+    (h : Inv s as xs hand) (hn : ∀ n ∈ ns, ∃ b ∈ held s xs [], n = mem b)
     (hw : ∀ w : Addr, 64 ≤ w → (∀ n ∈ ns, w < n ∨ n + 40 ≤ w) → rd m' w = rd s.m w) :
-    KeepsHeaders s.m m' as ∧ KeepsUsed s.m m' as := by
-  have hp : PayloadsOnly s.m m' (held s xs hand) := fun w h64 hb => by
+    KeepsHeaders s.m m' as ∧ KeepsPayloads s.m m' as (held s xs []) := by
+  have hp : PayloadsOnly s.m m' (held s xs []) := fun w h64 hb => by
     refine hw w h64 fun n hn' => ?_
     obtain ⟨b, hbp, rfl⟩ := hn n hn'
     have h1 := hb b hbp
-    have h2 := h.layout.real_size (h.free hbp).1
+    have h2 := h.layout.real_size (h.free_stored hbp).1
     rw [mem_eq]; dsimp only [Addr] at *; omega
-  exact ⟨hp.headers h.layout fun b hb => (h.free hb).1, hp.used h.layout fun b hb => h.free hb⟩
+  exact ⟨hp.headers h.layout fun b hb => (h.free_stored hb).1,
+    hp.payloads h.layout fun b hb => (h.free_stored hb).1⟩
 
 /-- **Writing in the tree's nodes keeps the list**: the tree's sentinel and the records of blocks
 that are not in the list share no word with it. -/
@@ -450,7 +482,7 @@ theorem Inv.list_kept {s : State σ} {m' : σ} {as : List Arena} {xs hand ns : L
       · unfold treeHead; dsimp only [Addr] at *; omega
       · obtain ⟨b, hb, hbx, rfl⟩ := hn a ha
         have h2 := h.listed_block hx
-        have h3 := (h.node hb).2 _ (h.free h2.2).1
+        have h3 := (h.node hb).2 _ (h.free_stored h2.2).1
           fun e => hbx (e ▸ List.mem_map_of_mem hx)
         rw [h2.1] at h3
         unfold NodesApart at h3; dsimp only [Addr] at *; omega
@@ -478,7 +510,7 @@ theorem Inv.tree_kept {s : State σ} {m' : σ} {as : List Arena} {xs hand ns : L
       · unfold listHead; dsimp only [Addr] at *; omega
       · obtain ⟨b, hb, hbx, rfl⟩ := hn n hn'
         have h4 := h.indexed_block ha
-        have h5 := (h.node hb).2 _ (h.free h4.2).1
+        have h5 := (h.node hb).2 _ (h.free_stored h4.2).1
           fun e => hbx (e ▸ List.mem_map_of_mem ha)
         rw [h4.1] at h5
         unfold NodesApart at h5; dsimp only [Addr] at *; omega
@@ -487,7 +519,7 @@ theorem Inv.tree_kept {s : State σ} {m' : σ} {as : List Arena} {xs hand ns : L
     · unfold listHead; dsimp only [Addr] at *; omega
     · obtain ⟨b, hb, hbx, rfl⟩ := hn n hn'
       have h4 := h.indexed_block ha
-      have h5 := (h.node hb).2 _ (h.free h4.2).1
+      have h5 := (h.node hb).2 _ (h.free_stored h4.2).1
         fun e => hbx (e ▸ List.mem_map_of_mem ha)
       rw [h4.1] at h5
       unfold NodesApart at h5; dsimp only [Addr] at *; omega
@@ -508,18 +540,18 @@ theorem Inv.move {s s' : State σ} {as : List Arena} {xs xs' hand hand' : List A
   list := hl
   stored := fun b => by
     rw [hp.mem_iff, h.stored]
-    exact and_congr_right fun hb => by rw [(hk.fields hb.header).2.2.1]
+    exact and_congr_right fun hb => by rw [(hk.fields hb.header).used]
   once := hp.nodup_iff.2 h.once
   large := fun n hn => by
     have : headerOf n ∈ held s' xs' hand' := by
       unfold held; simp only [List.mem_append]
       exact .inl (.inl (.inr (List.mem_map_of_mem hn)))
-    rw [(hk.fields (h.free (hp.mem_iff.1 this)).1.header).2.1]; exact hlg n hn
+    rw [(hk.fields (h.free (hp.mem_iff.1 this)).1.header).size]; exact hlg n hn
   small := fun x hx => by
     have : headerOf x ∈ held s' xs' hand' := by
       unfold held; simp only [List.mem_append]
       exact .inl (.inr (List.mem_map_of_mem hx))
-    rw [(hk.fields (h.free (hp.mem_iff.1 this)).1.header).2.1]; exact hsm x hx
+    rw [(hk.fields (h.free (hp.mem_iff.1 this)).1.header).size]; exact hsm x hx
   coalesced := hc.congr h.layout hk
 
 /-- **`Tree::new()` satisfies the invariant**, with no arena and nothing in hand. -/
@@ -582,17 +614,17 @@ theorem attach_list {s : State σ} {fuel : Nat} {last : Addr} (bl : Option Addr)
 
 /-- **Theorem 4, `attach`.** With `bl` in hand (or `None`), and no two free neighbours outside what
 stays in hand, `attach(bl)` succeeds, moves the block cached so far to the tree or to the list, and
-caches `bl`, which is no longer in hand. No header changes and no word of a used payload changes.
-The fuel is one more than the number of indexed nodes. That `bl` is in hand is needed
-(`attach_spec_needs_hand`); `Coalesced` for what stays in hand is part of the conclusion, where no
-header has changed, so it cannot be dropped. -/
+caches `bl`, which is no longer in hand. No header changes, and no word of the payload of a block
+that was in no store, used or in hand. The fuel is one more than the number of indexed nodes. That
+`bl` is in hand is needed (`attach_spec_needs_hand`); `Coalesced` for what stays in hand is part of
+the conclusion, where no header has changed, so it cannot be dropped. -/
 theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand : List Addr}
     {bl : Option Addr}
     {fuel : Nat} (h : Inv s as xs (bl.toList ++ hand)) (hc : Coalesced s.m as hand)
     (hf : s.indexed.length + 1 ≤ fuel) :
     ∃ s' xs', attach fuel bl s = some ((), s') ∧ Inv s' as xs' hand ∧ s'.mr = bl ∧
       s'.indexed.length ≤ s.indexed.length + 1 ∧
-      KeepsHeaders s.m s'.m as ∧ KeepsUsed s.m s'.m as ∧
+      KeepsHeaders s.m s'.m as ∧ KeepsPayloads s.m s'.m as (held s xs []) ∧
       ∃ es, Attached s es ∧ s'.log = s.log ++ es ++ [.mr bl] := by
   cases hmr : s.mr with
   | none =>
@@ -600,10 +632,10 @@ theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
       fun _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ => rfl, [], .empty hmr, by simp⟩
     refine h.move (fun _ _ => ⟨rfl, rfl⟩) rfl h.tree h.list ?_ h.large h.small hc
     refine List.perm_iff_count.2 fun a => ?_
-    simp [held, hmr, List.count_append]; omega
+    simp only [count_held, hmr, Option.toList_none, List.count_nil, List.count_append]; omega
   | some last =>
-    have hlast : last ∈ held s xs (bl.toList ++ hand) := by simp [held, hmr]
-    obtain ⟨hr, hu⟩ := h.free hlast
+    have hlast : last ∈ held s xs [] := by simp [held, hmr]
+    obtain ⟨hr, hu⟩ := h.free_stored hlast
     obtain ⟨hnode, hap⟩ := h.node hr
     obtain ⟨hni, hnl⟩ := h.distinct.1 last hmr
     by_cases hsz : MAX_SMALL_ALLOCATION < size s.m last
@@ -611,7 +643,7 @@ theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
       obtain ⟨m', kind, rot, t', g', hi, hF', hrot, hch, hw⟩ :=
         treeInsert_spec (fuel := fuel) hF hnode (fun n hn => by
           have h1 := h.indexed_block hn
-          have := hap _ (h.free h1.2).1 fun e => hni (e ▸ List.mem_map_of_mem hn)
+          have := hap _ (h.free_stored h1.2).1 fun e => hni (e ▸ List.mem_map_of_mem hn)
           rwa [h1.1] at this) hf
       have hk := h.keeps (ns := mem last :: s.indexed) (fun n hn => by
           rcases List.mem_cons.1 hn with rfl | hn
@@ -625,12 +657,14 @@ theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
           rcases List.mem_cons.1 hn with rfl | hn
           · exact ⟨last, hr, hnl, rfl⟩
           · have h1 := h.indexed_block hn
-            exact ⟨_, (h.free h1.2).1, h.distinct.2.1 _ (List.mem_map_of_mem hn), h1.1.symm⟩) hw
+            exact ⟨_, (h.free_stored h1.2).1, h.distinct.2.1 _ (List.mem_map_of_mem hn),
+              h1.1.symm⟩) hw
       refine ⟨_, xs, attach_tree bl hmr hsz hi, ?_, rfl, Nat.le_refl _, hk.1, hk.2, _,
         .tree hmr hsz hrot hch, rfl⟩
       refine h.move hk.1 rfl ⟨t', g', hF'⟩ hl ?_ (fun n hn => ?_) h.small hc
       · refine List.perm_iff_count.2 fun a => ?_
-        simp [held, hmr, List.count_append, List.count_cons, headerOf_mem]; omega
+        simp only [count_held, hmr, Option.toList_some, List.count_append, List.count_cons,
+          List.count_nil, List.map_cons, headerOf_mem]; omega
       · rcases List.mem_cons.1 hn with rfl | hn
         · rw [headerOf_mem]; exact hsz
         · exact h.large n hn
@@ -638,7 +672,7 @@ theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
         refine pushBack_spec h.list ⟨hnode.page, ?_⟩ fun x hx => ?_
         · have := hnode.fits; dsimp only [Addr] at *; omega
         · have h1 := h.listed_block hx
-          have := hap _ (h.free h1.2).1 fun e => hnl (e ▸ List.mem_map_of_mem hx)
+          have := hap _ (h.free_stored h1.2).1 fun e => hnl (e ▸ List.mem_map_of_mem hx)
           rw [h1.1] at this
           unfold NodesApart at this; unfold LinkApart; dsimp only [Addr] at *; omega
       have hw := fun w => pushBack_outside (node := mem last) h.list (w := w)
@@ -654,13 +688,14 @@ theorem attach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
           rcases List.mem_cons.1 hn with rfl | hn
           · exact ⟨last, hr, hni, rfl⟩
           · have h1 := h.listed_block hn
-            exact ⟨_, (h.free h1.2).1, fun e => h.distinct.2.1 _ e (List.mem_map_of_mem hn),
+            exact ⟨_, (h.free_stored h1.2).1, fun e => h.distinct.2.1 _ e (List.mem_map_of_mem hn),
               h1.1.symm⟩) hw
       refine ⟨_, xs ++ [mem last], attach_list bl hmr hsz, ?_, rfl, Nat.le_succ _, hk.1, hk.2, _,
         .list hmr (BitVec.not_lt.1 hsz), rfl⟩
       refine h.move hk.1 rfl ht hl ?_ h.large (fun x hx => ?_) hc
       · refine List.perm_iff_count.2 fun a => ?_
-        simp [held, hmr, List.count_append, List.count_cons, headerOf_mem]; omega
+        simp only [count_held, hmr, Option.toList_some, List.count_append, List.count_cons,
+          List.count_nil, List.map_append, List.map_cons, List.map_nil, headerOf_mem]; omega
       · rcases List.mem_append.1 hx with hx | hx
         · exact h.small x hx
         · rw [List.mem_singleton.1 hx, headerOf_mem]; exact BitVec.not_lt.1 hsz
@@ -705,15 +740,16 @@ theorem detach_list {s : State σ} {b : Addr} (fuel : Nat) (h : s.mr ≠ some b)
     modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, emit, withMem, getMem]
 
 /-- **Theorem 4, `detach`.** A block in one of the three stores leaves it, and is in hand
-afterwards. No header changes and no word of a used payload changes. The fuel is the number of
-indexed nodes. That the block is in a store is needed (`detach_spec_needs_stored`). -/
+afterwards. No header changes, and no word of the payload of a block that was in no store, used or
+in hand. The fuel is the number of indexed nodes. That the block is in a store is needed
+(`detach_spec_needs_stored`). -/
 theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand : List Addr}
     {b : Addr}
     {fuel : Nat} (h : Inv s as xs hand) (hb : b ∈ held s xs []) (hf : s.indexed.length ≤ fuel) :
     ∃ s' xs' e, detach fuel b s = some ((), s') ∧ Inv s' as xs' (b :: hand) ∧
       (∀ c, s'.mr = some c ↔ s.mr = some c ∧ c ≠ b) ∧
       s'.indexed.length ≤ s.indexed.length ∧
-      KeepsHeaders s.m s'.m as ∧ KeepsUsed s.m s'.m as ∧
+      KeepsHeaders s.m s'.m as ∧ KeepsPayloads s.m s'.m as (held s xs []) ∧
       Detached s b e ∧ s'.log = s.log ++ [e] := by
   have hc : Coalesced s.m as (b :: hand) := fun c h1 h2 h3 =>
     (h.coalesced c h1 h2 h3).imp (List.mem_cons_of_mem _) (List.mem_cons_of_mem _)
@@ -722,8 +758,10 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
       fun _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ => rfl, .cached hmr, rfl⟩
     · refine h.move (fun _ _ => ⟨rfl, rfl⟩) rfl h.tree h.list ?_ h.large h.small hc
       refine List.perm_iff_count.2 fun a => ?_
-      simp [held, hmr, List.count_append, List.count_cons]; omega
-    · rw [hmr]; simp; exact fun h => h.symm
+      simp only [count_held, hmr, Option.toList_some, Option.toList_none, List.count_cons,
+        List.count_nil]; omega
+    · simp only [hmr, Option.some.injEq]
+      exact ⟨fun e => (by cases e), fun ⟨e, h⟩ => absurd e.symm h⟩
   · have hmr' : ∀ c, s.mr = some c ↔ s.mr = some c ∧ c ≠ b :=
       fun c => ⟨fun e => ⟨e, fun e' => hmr (e' ▸ e)⟩, And.left⟩
     have hin : b ∈ s.indexed.map headerOf ∨ b ∈ xs.map headerOf := by
@@ -750,7 +788,8 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
           · exact hn a ha
       have hl := h.list_kept (ns := s.indexed) (fun n hn => by
           have h1 := h.indexed_block hn
-          exact ⟨_, (h.free h1.2).1, h.distinct.2.1 _ (List.mem_map_of_mem hn), h1.1.symm⟩) hw
+          exact ⟨_, (h.free_stored h1.2).1, h.distinct.2.1 _ (List.mem_map_of_mem hn),
+            h1.1.symm⟩) hw
       refine ⟨_, xs, _, detach_tree hmr hsz hi, ?_, hmr',
         List.erase_sublist.length_le, hk.1, hk.2, .tree hmr hsz hrot hch, rfl⟩
       refine h.move hk.1 rfl ⟨t', g', hF'⟩ hl ?_ (fun n hn => h.large n (List.mem_of_mem_erase hn))
@@ -758,7 +797,7 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
       have hp := (List.perm_cons_erase hn).map headerOf
       refine List.perm_iff_count.2 fun a => ?_
       have := hp.count_eq a
-      simp [held, List.count_append, List.count_cons, headerOf_mem] at this ⊢; omega
+      simp only [count_held, List.map_cons, List.count_cons, headerOf_mem] at this ⊢; omega
     · have hn : mem b ∈ xs := by
         rcases hin with hb | hb
         · obtain ⟨n, hn, rfl⟩ := List.mem_map.1 hb
@@ -775,13 +814,14 @@ theorem detach_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {xs hand
           · have := hn a ha; dsimp only [Addr] at *; omega
       have ht := h.tree_kept (ns := l₁ ++ mem b :: l₂) (fun n hn => by
           have h1 := h.listed_block hn
-          exact ⟨_, (h.free h1.2).1, fun e => h.distinct.2.1 _ e (List.mem_map_of_mem hn),
+          exact ⟨_, (h.free_stored h1.2).1, fun e => h.distinct.2.1 _ e (List.mem_map_of_mem hn),
               h1.1.symm⟩) hw
       refine ⟨_, l₁ ++ l₂, _, detach_list fuel hmr hsz, ?_, hmr', Nat.le_refl _, hk.1, hk.2,
         .list hmr (BitVec.not_lt.1 hsz), rfl⟩
       refine h.move hk.1 rfl ht (unlinkNode_spec h.list) ?_ h.large (fun x hx => h.small x ?_) hc
       · refine List.perm_iff_count.2 fun a => ?_
-        simp [held, List.count_append, List.count_cons, headerOf_mem]; omega
+        simp only [count_held, List.map_append, List.map_cons, List.count_append, List.count_cons,
+          headerOf_mem]; omega
       · rcases List.mem_append.1 hx with hx | hx <;> simp [hx]
 
 end Oris.Mem

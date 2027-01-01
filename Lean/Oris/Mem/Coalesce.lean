@@ -7,14 +7,14 @@ import Oris.Mem.Stores
 Step 4b of the memory layer (`Lean/docs/memory-layer.md`, theorem 5 of §4, and §15), over any memory
 with the two laws.
 
-- **`merge` keeps the invariant** (`merge_inv`), when the absorbed block is in hand and the
-  absorbing one is used or in hand.
+- **`merge` keeps the invariant** (`merge_inv`), when neither the absorbed block nor the
+  absorbing one is in a store.
 - **Theorem 5** (`coalesceBlock_spec`): `coalesce_block` replaces a block in hand and its free
   neighbours by one free block whose neighbours are used. Every used block survives with its
   payload (`UsedKept`).
 - **Each theorem needs the blocks where it says they are**: `attach_spec_needs_hand`,
   `detach_spec_needs_stored`, `coalesceBlock_spec_needs_stored`, `merge_inv_needs_prev` and
-  `merge_inv_needs_hand`, on runs of the model.
+  `merge_inv_needs_unstored`, on runs of the model.
 -/
 
 namespace Oris.Mem
@@ -111,7 +111,7 @@ theorem Coalesced.of_used {m : σ} {as : List Arena} {c : Addr} (h : Layout m as
     obtain ⟨l, r, e'⟩ := List.append_of_mem hb
     have ht := h.tiled a ha
     rw [e'] at ht
-    have := ht.around.2.2.1
+    obtain ⟨-, -, this, -⟩ := ht.around
     rw [List.mem_singleton.1 e] at this
     rw [this, h1] at hp; cases hp
 
@@ -124,9 +124,11 @@ def UsedKept (m : σ) (as : List Arena) (m' : σ) (as' : List Arena) : Prop :=
     ∀ w, b + 16 ≤ w → w < b + 16 + (size m b).toNat → rd m' w = rd m w
 
 /-- What `attach` and `detach` keep is enough for `UsedKept`. -/
-theorem UsedKept.of_keeps {m m' : σ} {as : List Arena} (hh : KeepsHeaders m m' as)
-    (hu : KeepsUsed m m' as) : UsedKept m as m' as := fun b hb h1 =>
-  ⟨hb, by rw [(hh.fields hb.header).2.2.1]; exact h1, (hh.fields hb.header).2.1, hu b hb h1⟩
+theorem UsedKept.of_keeps {m m' : σ} {as : List Arena} {ps : List Addr}
+    (hh : KeepsHeaders m m' as) (hu : KeepsPayloads m m' as ps)
+    (hf : ∀ b ∈ ps, used m b = false) : UsedKept m as m' as := fun b hb h1 =>
+  have hs := hh.fields hb.header
+  ⟨hb, hs.used.trans h1, hs.size, hu b hb fun hm => by rw [hf b hm] at h1; cases h1⟩
 
 /-- Nothing changed. -/
 theorem UsedKept.refl (m : σ) (as : List Arena) : UsedKept m as m as :=
@@ -142,21 +144,34 @@ theorem UsedKept.trans {m₁ m₂ m₃ : σ} {as₁ as₂ as₃ : List Arena}
 
 /-! ## `merge` -/
 
-/-- **`merge` keeps the invariant**: a free block `t` in hand is absorbed by the block before it,
-`p`, which must be used or in hand (`merge_inv_needs_prev`): a stored `p` would stay where its old
-size put it. `t` must be in hand (`merge_inv_needs_hand`). `p` then reaches `t`'s old `next` and
-keeps its flag. Of the headers, only `p`'s size and the `prev` of `t`'s `next` change, and no word
-of a real block's payload does. -/
+/-- What `merge` of `t` leaves of the header `c`: all but the `prev` of `t`'s `next`, and the size
+(so the `next`) of `t`'s `prev`. -/
+structure MergeKeeps (m m' : σ) (t c : Addr) : Prop where
+  /-- Its predecessor, unless it follows `t`. -/
+  prev : c ≠ next m t → prev m' c = prev m c
+  /-- Its flag. -/
+  used : used m' c = used m c
+  /-- Its size, unless it precedes `t`. -/
+  size : c ≠ Mem.prev m t → size m' c = size m c
+  /-- Its successor, unless it precedes `t`. -/
+  next : c ≠ Mem.prev m t → next m' c = next m c
+
+/-- **`merge` keeps the invariant**: a block `t` that is in no store (used, or in hand) is absorbed
+by the block before it, `p`, which must be used or in hand (`merge_inv_needs_prev`): a stored `p`
+would stay where its old size put it. That `t` is in no store is needed
+(`merge_inv_needs_unstored`). `t` is in hand no more; `p` reaches `t`'s old `next` and keeps its
+flag. The other headers are as `MergeKeeps` says, and no word of a real block's payload changes,
+`t`'s included. -/
 theorem merge_inv [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base len t : Addr}
     {l r xs hand : List Addr}
-    (h : Inv s (L ++ ⟨base, len, l ++ t :: r⟩ :: R) xs (t :: hand))
+    (h : Inv s (L ++ ⟨base, len, l ++ t :: r⟩ :: R) xs hand)
+    (htu : used s.m t = true ∨ t ∈ hand)
     (hp : used s.m (prev s.m t) = true ∨ prev s.m t ∈ hand) :
     ∃ m', merge t s = some ((), { s with m := m', log := s.log ++ [.merge t] }) ∧
-      Inv { s with m := m', log := s.log ++ [.merge t] } (L ++ ⟨base, len, l ++ r⟩ :: R) xs hand ∧
+      Inv { s with m := m', log := s.log ++ [.merge t] } (L ++ ⟨base, len, l ++ r⟩ :: R) xs
+        (hand.erase t) ∧
       (next m' (prev s.m t) = next s.m t ∧ used m' (prev s.m t) = used s.m (prev s.m t)) ∧
-      (∀ c, Header (L ++ ⟨base, len, l ++ t :: r⟩ :: R) c →
-        (c ≠ next s.m t → prev m' c = prev s.m c) ∧ used m' c = used s.m c ∧
-        (c ≠ prev s.m t → size m' c = size s.m c ∧ next m' c = next s.m c)) ∧
+      (∀ c, Header (L ++ ⟨base, len, l ++ t :: r⟩ :: R) c → MergeKeeps s.m m' t c) ∧
       ∀ b, Real (L ++ ⟨base, len, l ++ t :: r⟩ :: R) b → ∀ w, b + 16 ≤ w →
         w < b + 16 + (size s.m b).toNat → rd m' w = rd s.m w := by
   have hL := h.layout
@@ -177,16 +192,14 @@ theorem merge_inv [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base len
     have e := hnp
     rw [next_eq] at e ⊢
     rw [hsp, next_eq]; dsimp only [Addr] at *; omega
-  have hfld : ∀ c, Header (L ++ ⟨base, len, l ++ t :: r⟩ :: R) c →
-        (c ≠ next s.m t → prev m' c = prev s.m c) ∧ used m' c = used s.m c ∧
-        (c ≠ prev s.m t → size m' c = size s.m c ∧ next m' c = next s.m c) := by
+  have hfld : ∀ c, Header (L ++ ⟨base, len, l ++ t :: r⟩ :: R) c → MergeKeeps s.m m' t c := by
     intro c hc
     have aC := hL.header_bounds hc
     have h8 : c ≠ prev s.m t → size m' c = size s.m c ∧ used m' c = used s.m c ∧
         next m' c = next s.m c := fun hne => hdr_of_rd.2 (fr _
       (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega))
     refine ⟨fun hne => hdr_of_rd.1 (fr c hne (by dsimp only [Addr] at *; omega)), ?_,
-      fun hne => ⟨(h8 hne).1, (h8 hne).2.2⟩⟩
+      fun hne => (h8 hne).1, fun hne => (h8 hne).2.2⟩
     by_cases e : c = prev s.m t
     · rw [e]; exact hup
     · exact (h8 e).2.1
@@ -200,28 +213,34 @@ theorem merge_inv [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base len
   have hdis := h.distinct
   have hnst : ∀ b, b ∈ s.indexed.map headerOf ∨ b ∈ xs.map headerOf → b ≠ prev s.m t := by
     rintro b hb rfl
-    have hbf : prev s.m t ∈ held s xs (t :: hand) := by
+    have hbf : prev s.m t ∈ held s xs hand := by
       unfold held; simp only [List.mem_append]
       rcases hb with hb | hb
       · exact .inl (.inl (.inr hb))
       · exact .inl (.inr hb)
     rcases hp with hp | hp
     · rw [(h.free hbf).2] at hp; cases hp
-    · have := hdis.2.2 _ (List.mem_cons_of_mem _ hp)
+    · have := hdis.2.2 _ hp
       exact hb.elim this.2.1 this.2.2
   refine ⟨m', hrun, ?_, ⟨hnext, hup⟩, hfld, hpay⟩
-  have hheld : ∀ b, b ∈ held s xs hand ↔ b ∈ held s xs (t :: hand) ∧ b ≠ t := by
+  have hheld : ∀ b, b ∈ held s xs (hand.erase t) ↔ b ∈ held s xs hand ∧ b ≠ t := by
     intro b
-    have hnd := h.once
-    have hpm : (held s xs (t :: hand)).Perm (t :: held s xs hand) :=
-      List.perm_iff_count.2 fun a => by
-        simp [held, List.count_append, List.count_cons]; omega
-    rw [hpm.mem_iff]
-    have hnt := (List.nodup_cons.1 (hpm.nodup_iff.1 hnd)).1
-    constructor
-    · exact fun hb => ⟨List.mem_cons_of_mem _ hb, fun e => hnt (e ▸ hb)⟩
-    · rintro ⟨hb, hne⟩
-      exact (List.mem_cons.1 hb).resolve_left hne
+    by_cases hth : t ∈ hand
+    · have hpm : (held s xs hand).Perm (t :: held s xs (hand.erase t)) :=
+        List.perm_iff_count.2 fun a => by
+          have := (List.perm_cons_erase hth).count_eq a
+          simp only [count_held, List.count_cons] at this ⊢; omega
+      have hnt := (List.nodup_cons.1 (hpm.nodup_iff.1 h.once)).1
+      rw [hpm.mem_iff]
+      constructor
+      · exact fun hb => ⟨List.mem_cons_of_mem _ hb, fun e => hnt (e ▸ hb)⟩
+      · rintro ⟨hb, hne⟩
+        exact (List.mem_cons.1 hb).resolve_left hne
+    · rw [List.erase_of_not_mem hth]
+      refine ⟨fun hb => ⟨hb, fun e => ?_⟩, And.left⟩
+      have hut := htu.resolve_right hth
+      rw [e] at hb
+      rw [(h.free hb).2] at hut; cases hut
   constructor
   · exact hL'
   · exact h.counted.edit rfl
@@ -229,10 +248,10 @@ theorem merge_inv [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base len
     have key : ∀ a ∈ s.indexed, ∀ w, a ≤ w → w < a + 40 → rd m' w = rd s.m w := by
       intro a ha w h1 h2
       have h3 := h.indexed_block ha
-      have h4 := hL.real_size (h.free h3.2).1
+      have h4 := hL.real_size (h.free_stored h3.2).1
       have h5 := h3.1
       rw [mem_eq] at h5
-      exact hpay _ (h.free h3.2).1 w (by dsimp only [Addr] at *; omega)
+      exact hpay _ (h.free_stored h3.2).1 w (by dsimp only [Addr] at *; omega)
         (by dsimp only [Addr] at *; omega)
     refine ⟨tr, g, hF.frame (fun a ha w h1 h2 => ?_) fun a ha => ?_⟩
     · rcases List.mem_cons.1 ha with rfl | ha
@@ -240,7 +259,7 @@ theorem merge_inv [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base len
         exact fr w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
       · exact key a ha w h1 h2
     · have h3 := h.indexed_block ha
-      have h4 := hL.header_bounds (h.free h3.2).1.header
+      have h4 := hL.header_bounds (h.free_stored h3.2).1.header
       have h5 := h3.1
       have h6 := hnst _ (.inl (List.mem_map_of_mem ha))
       rw [mem_eq] at h5
@@ -251,52 +270,49 @@ theorem merge_inv [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base len
       exact ⟨fr _ (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega),
         fr _ (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)⟩
     · have h3 := h.listed_block hx
-      have h4 := hL.real_size (h.free h3.2).1
+      have h4 := hL.real_size (h.free_stored h3.2).1
       have h5 := h3.1
       rw [mem_eq] at h5
-      exact ⟨hpay _ (h.free h3.2).1 _ (by dsimp only [Addr] at *; omega)
-        (by dsimp only [Addr] at *; omega), hpay _ (h.free h3.2).1 _
+      exact ⟨hpay _ (h.free_stored h3.2).1 _ (by dsimp only [Addr] at *; omega)
+        (by dsimp only [Addr] at *; omega), hpay _ (h.free_stored h3.2).1 _
         (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)⟩
   · intro b
-    show b ∈ held s xs hand ↔ _
+    show b ∈ held s xs (hand.erase t) ↔ _
     rw [hheld, h.stored, hL.real_erase, and_right_comm]
-    exact and_congr_right fun hb => by rw [(hfld b hb.1.header).2.1]
-  · have hpm : (held s xs (t :: hand)).Perm (t :: held s xs hand) :=
-      List.perm_iff_count.2 fun a => by
-        simp [held, List.count_append, List.count_cons]; omega
-    exact (List.nodup_cons.1 (hpm.nodup_iff.1 h.once)).2
+    exact and_congr_right fun hb => by rw [(hfld b hb.1.header).used]
+  · exact h.once.sublist (List.erase_sublist.append_left _)
   · intro n hn
     have h3 := h.indexed_block hn
     show _ < size m' _
-    rw [((hfld _ (h.free h3.2).1.header).2.2 (hnst _ (.inl (List.mem_map_of_mem hn)))).1]
+    rw [(hfld _ (h.free_stored h3.2).1.header).size (hnst _ (.inl (List.mem_map_of_mem hn)))]
     exact h.large n hn
   · intro n hn
     have h3 := h.listed_block hn
     show size m' _ ≤ _
-    rw [((hfld _ (h.free h3.2).1.header).2.2 (hnst _ (.inr (List.mem_map_of_mem hn)))).1]
+    rw [(hfld _ (h.free_stored h3.2).1.header).size (hnst _ (.inr (List.mem_map_of_mem hn)))]
     exact h.small n hn
   · intro b hb h1 h2
     obtain ⟨hb, hne⟩ := (hL.real_erase b).1 hb
     have f := hfld b hb.header
     change used m' b = false at h1
     change used m' (next m' b) = false at h2
-    show b ∈ hand ∨ next m' b ∈ hand
+    show b ∈ hand.erase t ∨ next m' b ∈ hand.erase t
     by_cases e : b = prev s.m t
     · refine .inl ?_
       rcases hp with hp | hp
-      · rw [f.2.1, e, hp] at h1; cases h1
-      · exact e ▸ hp
-    · rw [(f.2.2 e).2] at h2 ⊢
-      rw [(hfld _ (hL.next_header hb)).2.1] at h2
+      · rw [f.used, e, hp] at h1; cases h1
+      · exact (List.mem_erase_of_ne hne).2 (e ▸ hp)
+    · rw [f.next e] at h2 ⊢
+      rw [(hfld _ (hL.next_header hb)).used] at h2
       have hnt : next s.m b ≠ t := fun e' => e (by
         obtain ⟨a, ha, hba⟩ := hb
         obtain ⟨l', r', e''⟩ := List.append_of_mem hba
         have hta := hL.tiled a ha
         rw [e''] at hta
-        have := hta.around.2.2.1
+        obtain ⟨-, -, this, -⟩ := hta.around
         rw [e'] at this; exact this.symm)
-      have hc := h.coalesced b hb (f.2.1 ▸ h1) h2
-      simpa [hne, hnt] using hc
+      exact (h.coalesced b hb (f.used ▸ h1) h2).imp (List.mem_erase_of_ne hne).2
+        (List.mem_erase_of_ne hnt).2
 
 /-! ## `coalesce_block` -/
 
@@ -369,7 +385,9 @@ theorem absorb_next [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base l
       have := next_eq s.m b
       rw [hn] at this; dsimp only [Addr] at *; omega
     have hnn : n < next s.m n := by rw [next_eq]; dsimp only [Addr] at *; omega
-    have hpn : prev s.m n = b := hn ▸ ht.around.2.2.1
+    have hpn : prev s.m n = b := by
+      obtain ⟨-, -, e, -⟩ := ht.around
+      rwa [hn] at e
     have hst : n ∈ held s xs [] := by
       have := (h.stored n).2 ⟨hnr, hu⟩
       simp only [held, List.mem_append, List.mem_singleton, List.append_nil] at this ⊢
@@ -385,31 +403,35 @@ theorem absorb_next [LawfulWordMem σ] {s : State σ} {L R : List Arena} {base l
     have fn := hkh.fields hnr.header
     have hI' : Inv d (L ++ ⟨base, len, (l ++ [b]) ++ n :: r⟩ :: R) xs₁ (n :: [b]) := by
       simpa using hI
-    obtain ⟨m', hm, hIm, hnx, hfl, hpay⟩ := merge_inv hI' (.inr (by rw [fn.1, hpn]; simp))
+    obtain ⟨m', hm, hIm, hnx, hfl, hpay⟩ := merge_inv hI' (.inr List.mem_cons_self)
+      (.inr (by rw [fn.prev, hpn]; simp))
     simp only [List.append_assoc, List.singleton_append] at hIm hfl hpay
-    rw [fn.1, hpn, fn.2.2.2] at hnx
-    rw [fn.1, hpn, fn.2.2.2] at hfl
+    rw [List.erase_cons_head] at hIm
+    rw [fn.prev, hpn, fn.next] at hnx
+    have hpd : prev d.m n = b := fn.prev.trans hpn
+    have hnd : next d.m n = next s.m n := fn.next
     refine ⟨_, xs₁, .inr ⟨rfl, d, hd, hm⟩, hIm, ?_, ?_, ?_, fun c hc => ?_, fun c hc => ?_, hlen,
-      (UsedKept.of_keeps hkh hku).trans fun c hc huc => ?_, [e, .merge n], ?_,
+      (UsedKept.of_keeps hkh hku fun b hb => (h.free_stored hb).2).trans fun c hc huc => ?_,
+      [e, .merge n], ?_,
       .inr ⟨rfl, e, hDe, rfl⟩⟩
     · show used m' (next m' b) = true
-      rw [hnx.1, (hfl _ (hL.next_header hnr)).2.1, (hkh.fields (hL.next_header hnr)).2.2.1, hunn]
+      rw [hnx.1, (hfl _ (hL.next_header hnr)).used, (hkh.fields (hL.next_header hnr)).used, hunn]
     · simpa using hnx.1
     · show prev m' b = _
-      rw [(hfl b hbr.header).1 (by dsimp only [Addr] at *; omega), fb.1]
+      rw [(hfl b hbr.header).prev (by rw [hnd]; dsimp only [Addr] at *; omega), fb.prev]
     · have f1 := hfl c hc
       have f2 := hkh.fields hc
-      refine ⟨f1.2.1.trans f2.2.2.1, fun hlt => ⟨?_, ?_⟩⟩
-      · exact (f1.2.2 (by dsimp only [Addr] at *; omega)).1.trans f2.2.1
-      · exact (f1.1 (by dsimp only [Addr] at *; omega)).trans f2.1
+      refine ⟨f1.used.trans f2.used, fun hlt => ⟨?_, ?_⟩⟩
+      · exact (f1.size (by rw [hpd]; dsimp only [Addr] at *; omega)).trans f2.size
+      · exact (f1.prev (by rw [hnd]; dsimp only [Addr] at *; omega)).trans f2.prev
     · show d.mr = _ ↔ _
       rw [hmr]
       exact and_iff_left (by dsimp only [Addr] at *; omega)
     · have hne : c ≠ n := fun e => by
-        rw [e, fn.2.2.1, hu] at huc; cases huc
+        rw [e, fn.used, hu] at huc; cases huc
       have hne' : c ≠ b := fun e => by
         rw [e, (hI.free (b := b) (by simp [held])).2] at huc; cases huc
-      refine ⟨?_, (hfl c hc.header).2.1.trans huc, ((hfl c hc.header).2.2 hne').1, hpay c hc⟩
+      refine ⟨?_, (hfl c hc.header).used.trans huc, (hfl c hc.header).size (hpd ▸ hne'), hpay c hc⟩
       have := (hI'.layout.real_erase c).2 ⟨by simpa using hc, hne⟩
       simpa using this
     · show d.log ++ _ = _
@@ -459,7 +481,7 @@ theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {
     have := ht.prev_bound (x := b) (by simp); dsimp only [Addr] at *; omega
   obtain ⟨s₁, xs₁, run1, hI, hun, hnx, hpv, hhd, hmr, hlen, huk, es, hlog, hes⟩ :=
     absorb_next h hf
-  have hup := (hhd _ hPh).1
+  obtain ⟨hup, hkp⟩ := hhd _ hPh
   obtain ⟨e₁, he₁, hes'⟩ : ∃ e₁, (used s.m (next s.m b) = false → Detached s (next s.m b) e₁) ∧
       es = if used s.m (next s.m b) then [] else [e₁, .merge (next s.m b)] := by
     rcases hes with ⟨hu, rfl⟩ | ⟨hu, e, hD, rfl⟩
@@ -481,11 +503,10 @@ theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {
     have hbr' : Real (L ++ ⟨base, len, (l' ++ [p]) ++ b :: r⟩ :: R) b :=
       real_mid.2 (.inl (by simp))
     have hpr0 := h.layout.real_of_unused hPh hu
-    have hnb : next s.m p = b := hp ▸ ht.around.2.1
     have ht0 : Tiled s.m base len (l' ++ p :: (b :: (nextFree s.m b ++ r))) := by simpa using ht
     have hpplt : prev s.m p < p := by
       have := ht0.prev_bound (x := p) (by simp); dsimp only [Addr] at *; omega
-    have hppb : next s.m (prev s.m p) = p := ht0.around.2.1
+    obtain ⟨-, hppb, -⟩ := ht0.around
     have hPP := h.layout.prev_header hpr0
     have hupp : used s.m (prev s.m p) = true := by
       cases hu2 : used s.m (prev s.m p) with
@@ -501,45 +522,41 @@ theorem coalesceBlock_spec [LawfulWordMem σ] {s : State σ} {as : List Arena} {
       detach_spec hI hst (Nat.le_trans hlen hf)
     have fb := hkh.fields hbr'.header
     have fp := hkh.fields hpr.header
-    have hI3 : Inv d (L ++ ⟨base, len, (l' ++ [p]) ++ b :: r⟩ :: R) xs₂ (b :: [p]) := by
-      refine hI2.move (fun _ _ => ⟨rfl, rfl⟩) rfl hI2.tree hI2.list ?_ hI2.large hI2.small
-        fun c h1 h2 h3 => ?_
-      · exact List.perm_iff_count.2 fun a => by
-          simp [held, List.count_append, List.count_cons]; omega
-      · have := hI2.coalesced c h1 h2 h3
-        simpa [or_comm] using this
-    have hpd : prev d.m b = p := fb.1.trans hpv
-    obtain ⟨m', hm, hIm, hnx2, hfl, hpay⟩ := merge_inv hI3 (.inr (by rw [hpd]; simp))
+    have hpd : prev d.m b = p := fb.prev.trans hpv
+    obtain ⟨m', hm, hIm, hnx2, hfl, hpay⟩ := merge_inv hI2 (.inr (by simp))
+      (.inr (by rw [hpd]; simp))
+    have her : [p, b].erase b = [p] := by simp [Nat.ne_of_lt hPlt]
     simp only [List.append_assoc, List.singleton_append] at hIm
-    rw [hpd] at hnx2 hfl
+    rw [her] at hIm
+    rw [hpd] at hnx2
     have hbp : p < next d.m b := by
       rw [next_eq]; dsimp only [Addr] at *; omega
     have hDe' : Detached s p e := by
-      have hsz := ((hhd p hPh).2 hPlt).1
+      have hsz := (hkp hPlt).1
       cases hDe with
       | cached h => exact .cached ((hmr p hPlt).1 h)
       | tree h1 h2 h3 h4 => exact hsz ▸ .tree (fun e => h1 ((hmr p hPlt).2 e)) (hsz ▸ h2) h3 h4
       | list h1 h2 => exact hsz ▸ .list (fun e => h1 ((hmr p hPlt).2 e)) (hsz ▸ h2)
     have hNh := hL.next_header hbr'
-    have hPPs : prev s₁.m p = prev s.m p := ((hhd p hPh).2 hPlt).2
+    have hPPs : prev s₁.m p = prev s.m p := (hkp hPlt).2
     have hPP1 := hL.prev_header hpr
     have hpu : used m' (prev m' p) = true := by
-      rw [(hfl p hpr.header).1 (by dsimp only [Addr] at *; omega), fp.1, (hfl _ hPP1).2.1,
-        (hkh.fields hPP1).2.2.1, hPPs, (hhd _ hPP).1, hupp]
+      rw [(hfl p hpr.header).prev (by dsimp only [Addr] at *; omega), fp.prev, (hfl _ hPP1).used,
+        (hkh.fields hPP1).used, hPPs, (hhd _ hPP).1, hupp]
     have hnu : used m' (next m' p) = true := by
-      rw [hnx2.1, fb.2.2.2, (hfl _ hNh).2.1, (hkh.fields hNh).2.2.1, hun]
+      rw [hnx2.1, fb.next, (hfl _ hNh).used, (hkh.fields hNh).used, hun]
     refine ⟨_, xs₂, p, L, R, base, len, l', r,
       coalesceBlock_run run1 (.inr ⟨by rw [hpv, hup, hu], hpv.symm, d, hpv ▸ hd, hm⟩),
-      by simp [prevFree, hu, hp], by simp, (hnx2.1.trans fb.2.2.2).trans hnx, hIm, hpu, hnu,
+      by simp [prevFree, hu, hp], by simp, (hnx2.1.trans fb.next).trans hnx, hIm, hpu, hnu,
       hIm.coalesced.of_used hIm.layout hnu hpu, Nat.le_trans hlen2 hlen,
-      huk.trans ((UsedKept.of_keeps hkh hku).trans fun c hc huc => ?_), e₁, e, he₁, fun _ => hDe',
-      ?_⟩
+      huk.trans ((UsedKept.of_keeps hkh hku fun b hb => (hI.free_stored hb).2).trans
+        fun c hc huc => ?_), e₁, e, he₁, fun _ => hDe', ?_⟩
     · have hne : c ≠ b := fun e => by
-        rw [e, (hI3.free (b := b) (by simp [held])).2] at huc; cases huc
+        rw [e, (hI2.free (b := b) (by simp [held])).2] at huc; cases huc
       have hne' : c ≠ p := fun e => by
-        rw [e, (hI3.free (b := p) (by simp [held])).2] at huc; cases huc
-      refine ⟨?_, (hfl c hc.header).2.1.trans huc, ((hfl c hc.header).2.2 hne').1, hpay c hc⟩
-      have := (hI3.layout.real_erase c).2 ⟨hc, hne⟩
+        rw [e, (hI2.free (b := p) (by simp [held])).2] at huc; cases huc
+      refine ⟨?_, (hfl c hc.header).used.trans huc, (hfl c hc.header).size (hpd ▸ hne'), hpay c hc⟩
+      have := (hI2.layout.real_erase c).2 ⟨hc, hne⟩
       simpa using this
     · show d.log ++ _ = _
       rw [hlog2, hlog, hes']; simp
@@ -632,13 +649,15 @@ other condition holds; `attach` of 65552 pushes it onto the list and caches it a
 two stores, and no list `xs'` gives the invariant. -/
 theorem attach_spec_needs_hand :
     Inv cexCached [⟨65536, 65536, [65552, 65632]⟩] [] [] ∧
+    (¬ ∃ xs, Inv cexCached [⟨65536, 65536, [65552, 65632]⟩] xs [65552]) ∧
     Coalesced cexCached.m [⟨65536, 65536, [65552, 65632]⟩] [] ∧
     cexCached.indexed.length + 1 ≤ 1 ∧
     ∃ s', attach 1 (some 65552) cexCached = some ((), s') ∧
       ¬ ∃ xs', Inv s' [⟨65536, 65536, [65552, 65632]⟩] xs' [] := by
   have h : Inv cexCached [⟨65536, 65536, [65552, 65632]⟩] [] [] :=
     Checks.inv (by decide +kernel)
-  refine ⟨h, h.coalesced, by decide +kernel, _, rfl, fun ⟨xs', hI⟩ => ?_⟩
+  refine ⟨h, fun ⟨_, hI⟩ => (hI.distinct.2.2 65552 (by simp)).1 (by decide +kernel),
+    h.coalesced, by decide +kernel, _, rfl, fun ⟨xs', hI⟩ => ?_⟩
   have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
   refine (hI.distinct.1 65552 (by decide +kernel)).2 (List.mem_map.2 ⟨_, hm, by decide +kernel⟩)
 
@@ -673,10 +692,13 @@ free and in no store. -/
 theorem coalesceBlock_spec_needs_stored :
     Inv (cexStale [65632, 65824])
       [⟨65536, 65536, [65552, 65632, 65696, 65760, 65824]⟩] [65568] [65696, 65760] ∧
+    (used (cexStale [65632, 65824]).m 65760 = false ∧
+      65760 ∉ held (cexStale [65632, 65824]) [65568] []) ∧
     (cexStale [65632, 65824]).indexed.length ≤ 0 ∧
     ∃ s', coalesceBlock 0 65696 (cexStale [65632, 65824]) = some (65696, s') ∧
       ¬ ∃ xs', Inv s' [⟨65536, 65536, [65552, 65632, 65696, 65824]⟩] xs' [65696] := by
-  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, _, rfl, fun ⟨xs', hI⟩ => ?_⟩
+  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, by decide +kernel, _, rfl,
+    fun ⟨xs', hI⟩ => ?_⟩
   have hn := hI.list.nil_of_fresh (by decide +kernel)
   subst hn
   have := (hI.stored 65552).2 ⟨real_iff.2 (by decide +kernel), by decide +kernel⟩
@@ -690,27 +712,31 @@ private noncomputable def cexGrows : State Mem := cexPush (cexCut [240, 48] [658
 in the list, makes its size 304: above `MAX_SMALL_ALLOCATION` and still in the list. -/
 theorem merge_inv_needs_prev :
     Inv cexGrows [⟨65536, 65536, [65552, 65808, 65872]⟩] [65568] [65808] ∧
+    65808 ∈ [65808] ∧
     ¬ (used cexGrows.m (prev cexGrows.m 65808) = true ∨ prev cexGrows.m 65808 ∈ ([] : List Addr)) ∧
     ∃ s', merge 65808 cexGrows = some ((), s') ∧
       ¬ ∃ xs', Inv s' [⟨65536, 65536, [65552, 65872]⟩] xs' [] := by
-  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, _, rfl, fun ⟨xs', hI⟩ => ?_⟩
+  refine ⟨Checks.inv (by decide +kernel), by simp, by decide +kernel, _, rfl, fun ⟨xs', hI⟩ => ?_⟩
   have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
   exact absurd (hI.small _ hm) (by decide +kernel)
 
-/-- `merge_inv_needs_hand`'s state: 65552 used, 65808 (size 48) free and listed, the rest used. -/
+/-- `merge_inv_needs_unstored`'s state: 65552 used, 65808 (size 48) free and listed, the rest used.
+-/
 private noncomputable def cexListed : State Mem :=
   cexPush (cexCut [240, 48] [65552, 65872]) 65808
 
-/-- **`merge_inv` needs the absorbed block in hand.** Merging 65808, which is in the list, into
+/-- **`merge_inv` needs the absorbed block in no store.** Merging 65808, which is in the list, into
 65552 leaves in the list a node that is no block's any more. -/
-theorem merge_inv_needs_hand :
+theorem merge_inv_needs_unstored :
     Inv cexListed [⟨65536, 65536, [65552, 65808, 65872]⟩] [65824] [] ∧
+    ¬ (used cexListed.m 65808 = true ∨ 65808 ∈ ([] : List Addr)) ∧
     used cexListed.m (prev cexListed.m 65808) = true ∧
     ∃ s', merge 65808 cexListed = some ((), s') ∧
       ¬ ∃ xs', Inv s' [⟨65536, 65536, [65552, 65872]⟩] xs' [] := by
-  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, _, rfl, fun ⟨xs', hI⟩ => ?_⟩
+  refine ⟨Checks.inv (by decide +kernel), by decide +kernel, by decide +kernel, _, rfl,
+    fun ⟨xs', hI⟩ => ?_⟩
   have hm := hI.list.last_mem (by decide +kernel) (by decide +kernel)
-  have := (hI.free (hI.listed_block hm).2).1
+  have := (hI.free_stored (hI.listed_block hm).2).1
   exact absurd (real_iff.1 this) (by decide +kernel)
 
 end Oris.Mem
