@@ -663,8 +663,8 @@ theorem shift_inv {s : State σ} {L R : List Arena} {base len b : Addr} {l r xs 
 
 /-- **`merge` joins two consecutive blocks**: `merge_inv`, read on the list `p`, `t`, with what it
 does to the used blocks. `t` is in no store (used, or in hand), and so is `p`. Afterwards `p` covers
-both, keeps its flag, and no word of either payload has changed. A used `t` is used no more, which
-`out` must say. -/
+both, keeps its flag, and no word of either payload nor any other size has changed. A used `t` is
+used no more, which `out` must say. -/
 theorem join_inv {s : State σ} {L R : List Arena} {base len p t : Addr} {l r xs hand : List Addr}
     {out : Option Addr} (h : Inv s (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) xs hand)
     (ht : used s.m t = true ∨ t ∈ hand) (hp : used s.m p = true ∨ p ∈ hand)
@@ -677,6 +677,8 @@ theorem join_inv {s : State σ} {L R : List Arena} {base len p t : Addr} {l r xs
         used s'.m (next s.m t) = used s.m (next s.m t)) ∧
       (∀ b, Real (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) b → ∀ w, b + 16 ≤ w →
         w < b + 16 + (size s.m b).toNat → rd s'.m w = rd s.m w) ∧
+      (∀ c, Header (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) c → c ≠ p →
+        size s'.m c = size s.m c) ∧
       s'.indexed = s.indexed ∧ s'.mr = s.mr ∧
       Evolves s (L ++ ⟨base, len, l ++ p :: t :: r⟩ :: R) s'
         (L ++ ⟨base, len, l ++ p :: r⟩ :: R) out none := by
@@ -702,7 +704,8 @@ theorem join_inv {s : State σ} {L R : List Arena} {base len p t : Addr} {l r xs
   have hz : (size m' p).toNat = (size s.m p).toNat + 16 + (size s.m t).toNat := by
     rw [hn, n2] at n3; rw [hnp] at n1; dsimp only [Addr] at *; omega
   refine ⟨_, run, hI, ⟨hn, hu, hz, (hk p hpr.header).prev ?_, (hk _ (hL.prev_header hpr)).used,
-    (hk _ (hL.next_header htr)).used⟩, hw, rfl, rfl, ?_, ?_, fun hm => ?_, blocks_edit (by simp)⟩
+    (hk _ (hL.next_header htr)).used⟩, hw, fun c hc hcp => (hk c hc).size (by rw [hpp]; exact hcp),
+    rfl, rfl, ?_, ?_, fun hm => ?_, blocks_edit (by simp)⟩
   · rw [n2]; rw [hnp] at n1; dsimp only [Addr] at *; omega
   · intro d hd hdu hdo
     have hne : d ≠ t := fun e => hdo (by rw [e]; exact ho (e ▸ hdu))

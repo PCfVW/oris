@@ -2,25 +2,28 @@
 import Oris.Mem.Ops
 
 /-!
-# The memory layer: `resize`
+# The memory layer: `resize` and `realloc`
 
 Step 6b of the memory layer (`Lean/docs/memory-layer.md`, theorem 7 of §4, and §18), over any
 memory with the two laws.
 
 - **`resize`** (`resize_spec`) never moves the payload, returns its block's size, and changes no
   word of the payload that is still in the block.
-- It keeps the invariant and the data of every other live allocation (`Evolves`), as the
+- **`realloc`** (`realloc_spec`) returns a payload, the old one or a new one, that holds the old
+  data as far as the old block and the request go, or `None` for one of the two reasons `tree.rs`
+  can have, with the old allocation as it was (`Moved`).
+- Both keep the invariant and the data of every other live allocation (`Evolves`), as the
   operations of `Mem/Ops.lean` do.
 
-`absorb`, `trim`, `shrinkTo` and `growNext` are proof devices: lines that `tree.rs` writes out in
-`realloc`, `realloc_aligned` and `resize` alike, cut out as functions. The model's `resize` is shown
-equal to them (`resize_shrink`, `resize_grow`).
+`absorb`, `trim`, `shrinkTo`, `growNext`, `gather`, `moveTo` and `moveOut` are proof devices:
+lines that `tree.rs` writes out in these operations, cut out as functions. The model's functions are
+shown equal to them (`resize_shrink`, `resize_grow`, `realloc_shrink`, `realloc_grow`).
 -/
 
 namespace Oris.Mem
 
 open Oris.Arith (Usize BLOCK_HEADER MAX_ALLOCATION MAX_ALLOCATION_toNat SPLIT_REMAINDER_MIN growSize
-  normalizeSize normalizeSize_spec alignmentOffs neighbourSize reallocSums_spec resizeSum_toNat)
+  normalizeSize normalizeSize_spec neighbourSize)
 open Oris.RB.Heap (Addr null)
 
 variable {σ : Type} [WordMem σ]
@@ -198,7 +201,7 @@ theorem absorb_spec {s : State σ} {L R : List Arena} {base len p t : Addr} {l r
   have fp := hkh.fields hpr.header
   have ft := hkh.fields htr.header
   have hut : used d.m t = false := ft.used.trans ht
-  obtain ⟨s', run2, hI2, ⟨n2, u2, z2, p2, up2, un2⟩, w2, i2, -, E2⟩ :=
+  obtain ⟨s', run2, hI2, ⟨n2, u2, z2, p2, up2, un2⟩, w2, -, i2, -, E2⟩ :=
     join_inv (out := none) hI1 (.inr List.mem_cons_self)
       (hp.imp (fun hp => fp.used.trans hp) (List.mem_cons_of_mem _))
       (fun hu => by rw [hut] at hu; cases hu)
@@ -359,5 +362,508 @@ theorem resize_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : 
             have : ¬ _ ≤ _ := fun e => h2 (BitVec.le_def.2 e)
             rw [hsum] at this
             unfold withNext; rw [hn]; simp only [Bool.false_eq_true, ite_false]; omega
+
+/-! ## `realloc` -/
+
+/-- The bytes `b` can have if it may also move down: as `withNext`, and the previous block's with
+its header if that one is free. -/
+def withBoth (m : σ) (b : Addr) : Nat :=
+  withNext m b + if used m (prev m b) then 0 else (size m (prev m b)).toNat + 16
+
+/-- The merges of a growth into the previous block `pv` of `b`, and into the next one, `nx`, if it
+is free: `pv` comes out in hand and covers them all. -/
+def gather (fuel : Nat) (pv b nx : Addr) (nextUsed : Bool) : M σ Unit := do
+  detach fuel pv
+  merge b
+  if !nextUsed then absorb fuel nx
+
+/-- The end of a growth into the previous block: the block `c` is marked used, `n` words are copied
+from `p` to its payload, and what is left is split off. -/
+def moveTo (fuel : Nat) (c p : Addr) (n : Nat) (sz : Usize) : M σ (Option Addr) := do
+  withMem fun m => setUsed m c
+  withMem fun m => copyWords m (mem c) p n
+  trim fuel c sz
+  return some (mem c)
+
+/-- The end of a reallocation through a new allocation `q`: copy, then free. -/
+def moveOut (fuel : Nat) (q p : Addr) (n : Nat) : M σ (Option Addr) := do
+  withMem fun m => copyWords m q p n
+  free fuel p
+  return some q
+
+omit [WordMem σ] [LawfulWordMem σ] in
+/-- `withMem` changes the memory and nothing else. -/
+theorem withMem_run (f : σ → σ) (s : State σ) :
+    withMem f s = some ((), { s with m := f s.m }) := rfl
+
+omit [LawfulWordMem σ] in
+/-- `realloc` of a request above `MAX_ALLOCATION`. -/
+theorem realloc_large {fuel : Nat} {os : Option Addr} {p : Addr} {size0 : Usize}
+    (h : normalizeSize size0 = none) (s : State σ) :
+    realloc fuel os p size0 s = some (none, s) := by
+  unfold realloc; rw [h]; rfl
+
+omit [LawfulWordMem σ] in
+/-- `realloc` of a block large enough. -/
+theorem realloc_shrink {s : State σ} {fuel : Nat} {os : Option Addr} {p : Addr} {size0 sz : Usize}
+    (h : normalizeSize size0 = some sz) (h1 : sz ≤ size s.m (headerOf p)) :
+    realloc fuel os p size0 s = (shrinkTo fuel (headerOf p) sz >>= fun _ => pure (some p)) s := by
+  unfold realloc shrinkTo
+  rw [h]
+  dsimp only
+  rw [bind_run (getMem_run s), ite_eq_left h1, bind_assoc, bind_run (getMem_run s)]
+  by_cases h2 : sz + SPLIT_REMAINDER_MIN ≤ size s.m (headerOf p)
+  · simp only [ge_iff_le, h2, ite_true, bind_assoc]
+  · simp only [ge_iff_le, h2, ite_false, pure_bind]
+
+omit [LawfulWordMem σ] in
+/-- The test of a neighbour `c`, then the rest: what the rest is given is 0 if `c` is used, else its
+size with its header. -/
+theorem neighbour_run {α : Type} (s : State σ) (c : Addr) (k : Usize → M σ α) :
+    (if used s.m c = true then pure 0 >>= k else getMem >>= fun m =>
+      pure (neighbourSize false (size m c)) >>= k) s =
+      k (neighbourSize (used s.m c) (size s.m c)) s := by
+  cases used s.m c <;> rfl
+
+omit [LawfulWordMem σ] in
+/-- `realloc` past its first test, in terms of the pieces. -/
+theorem realloc_grow {s : State σ} {fuel : Nat} {os : Option Addr} {p : Addr} {size0 sz : Usize}
+    (h : normalizeSize size0 = some sz) (h1 : ¬ sz ≤ size s.m (headerOf p)) :
+    let b := headerOf p
+    let nx := next s.m b
+    let pv := prev s.m b
+    realloc fuel os p size0 s =
+      (if sz ≤ size s.m b + neighbourSize (used s.m nx) (size s.m nx) then
+        growNext fuel b sz >>= fun _ => pure (some p)
+      else if sz ≤ size s.m b + neighbourSize (used s.m pv) (size s.m pv) +
+          neighbourSize (used s.m nx) (size s.m nx) then
+        gather fuel pv b nx (used s.m nx) >>= fun _ => moveTo fuel pv p ((size s.m b).toNat / 8) sz
+      else alloc fuel os sz >>= fun r => match r with
+        | none => pure none
+        | some q => moveOut fuel q p ((size s.m b).toNat / 8)) s := by
+  intro b nx pv
+  unfold realloc growNext gather moveTo moveOut absorb trim
+  rw [h]
+  dsimp only
+  rw [bind_run (getMem_run s), ite_eq_right h1, bind_run (getMem_run s), bind_run (getMem_run s),
+    neighbour_run s]
+  by_cases h2 : sz ≤ size s.m b + neighbourSize (used s.m nx) (size s.m nx)
+  · rw [ite_eq_left h2, ite_eq_left h2, bind_assoc, bind_run (getMem_run s)]
+    simp only [bind_assoc]
+    refine congrFun ?_ s
+    congr 1; funext _; congr 1; funext _; congr 1; funext m
+    by_cases h3 : sz + SPLIT_REMAINDER_MIN ≤ size m b
+    · simp only [ge_iff_le, b, h3, ite_true, bind_assoc]
+    · simp only [ge_iff_le, b, h3, ite_false, pure_bind]
+  · rw [ite_eq_right h2, ite_eq_right h2, bind_run (getMem_run s), bind_run (getMem_run s),
+      neighbour_run s]
+    by_cases h3 : sz ≤ size s.m b + neighbourSize (used s.m pv) (size s.m pv) +
+        neighbourSize (used s.m nx) (size s.m nx)
+    · rw [ite_eq_left h3, ite_eq_left h3]
+      refine congrFun ?_ s
+      simp only [bind_assoc]
+      congr 1; funext _; congr 1; funext _
+      have tail : ∀ c : Addr, (do
+          withMem fun m => setUsed m c
+          withMem fun m => copyWords m (mem c) p ((size s.m b).toNat / 8)
+          if size (← getMem) c ≥ sz + SPLIT_REMAINDER_MIN then
+            split c sz
+            let rem := next (← getMem) c
+            attach fuel (some rem)
+          return some (mem c) : M σ (Option Addr)) = (do
+          withMem fun m => setUsed m c
+          withMem fun m => copyWords m (mem c) p ((size s.m b).toNat / 8)
+          let m ← getMem
+          (if size m c ≥ sz + SPLIT_REMAINDER_MIN then do
+            split c sz
+            let rem := next (← getMem) c
+            attach fuel (some rem)
+           else pure ()) >>= fun _ => pure (some (mem c))) := by
+        intro c
+        congr 1; funext _; congr 1; funext _; congr 1; funext m
+        by_cases h3 : sz + SPLIT_REMAINDER_MIN ≤ size m c
+        · simp only [ge_iff_le, h3, ite_true, bind_assoc]
+        · simp only [ge_iff_le, h3, ite_false, pure_bind]
+      cases hu : used s.m nx
+      · simp only [nx, b] at hu
+        simp only [Bool.not_false, ite_true, bind_assoc]
+        congr 1; funext _; congr 1; funext _
+        exact tail pv
+      · simp only [nx, b] at hu
+        simp only [Bool.not_true, Bool.false_eq_true, ite_false, pure_bind]
+        exact tail pv
+    · rw [ite_eq_right h3, ite_eq_right h3]
+      refine congrFun ?_ s
+      congr 1; funext r
+      cases r <;> rfl
+
+omit [LawfulWordMem σ] in
+/-- The neighbour sums of `realloc` and `realloc_aligned` are `withNext` and `withBoth`: nothing
+overflows. -/
+theorem sums_toNat {m : σ} {as : List Arena} {b : Addr} (hL : Layout m as) (hr : Real as b) :
+    (size m b + neighbourSize (used m (next m b)) (size m (next m b))).toNat = withNext m b ∧
+      (size m b + neighbourSize (used m (prev m b)) (size m (prev m b)) +
+        neighbourSize (used m (next m b)) (size m (next m b))).toNat = withBoth m b := by
+  have hz := hL.real_size hr
+  have hnz := fun hn => hL.real_size (hL.real_of_unused (hL.next_header hr) hn)
+  have hpz := fun hp => hL.real_size (hL.real_of_unused (hL.prev_header hr) hp)
+  have hnb := next_eq m b
+  have h16 : BLOCK_HEADER.toNat = 16 := rfl
+  have h0 : (0 : Usize).toNat = 0 := rfl
+  unfold withBoth withNext neighbourSize
+  cases hn : used m (next m b) <;> cases hp : used m (prev m b) <;>
+    simp only [Bool.false_eq_true, ite_false, ite_true, BitVec.toNat_add, h16, h0] <;>
+    (try have h1 := hnz hn) <;> (try have h2 := hpz hp) <;>
+    constructor <;> (dsimp only [Addr] at *; omega)
+
+/-- **`gather`**, on a used block `b` whose previous block `pv` is free: `pv` comes out in hand,
+between two used headers, over the payload of `b`, which has not changed. `b` is a block no more,
+and every other used block keeps its data. -/
+theorem gather_spec {s : State σ} {as : List Arena} {xs : List Addr} {b : Addr} {fuel : Nat}
+    (h : Inv s as xs []) (hr : Real as b) (hu : used s.m b = true)
+    (hp : used s.m (prev s.m b) = false) (hf : s.indexed.length ≤ fuel) :
+    ∃ s' as' xs', gather fuel (prev s.m b) b (next s.m b) (used s.m (next s.m b)) s =
+        some ((), s') ∧ Inv s' as' xs' [prev s.m b] ∧
+      (used s'.m (next s'.m (prev s.m b)) = true ∧ used s'.m (prev s'.m (prev s.m b)) = true ∧
+        (size s'.m (prev s.m b)).toNat = withBoth s.m b ∧
+        next s'.m (prev s.m b) = b + 16 + withNext s.m b) ∧
+      b = prev s.m b + 16 + (size s.m (prev s.m b)).toNat ∧ ¬ Real as' b ∧
+      (∀ w, b + 16 ≤ w → w < b + 16 + (size s.m b).toNat → rd s'.m w = rd s.m w) ∧
+      s'.indexed.length ≤ s.indexed.length ∧ Evolves s as s' as' (some b) none := by
+  have hL := h.layout
+  have hpr := hL.real_of_unused (hL.prev_header hr) hp
+  obtain ⟨-, hpp⟩ := h.coalesced.neighbours hL hpr hp
+  obtain ⟨⟨base, len, zs⟩, ha, hb⟩ := id hr
+  obtain ⟨L, R, rfl⟩ := List.append_of_mem ha
+  obtain ⟨l, r, rfl⟩ := List.append_of_mem (show b ∈ zs from hb)
+  have hT := hL.tiled ⟨base, len, l ++ b :: r⟩ (by simp)
+  have hnpv : next s.m (prev s.m b) = b := hT.around.2.1
+  have hbe := next_eq s.m (prev s.m b)
+  rw [hnpv] at hbe
+  have hz := hL.real_size hr
+  have hzp := hL.real_size hpr
+  have hnb := next_eq s.m b
+  obtain ⟨d, xs₁, e, run1, hI1, -, hi1, hkh, hkp, hD, hlog⟩ :=
+    detach_spec h ((h.stored _).2 ⟨hpr, hp⟩) hf
+  have E1 : Evolves s _ d _ none none := .of_keeps hkh hkp (fun c hc => (h.free_stored hc).2)
+    (by rw [hlog, mapped_snoc, hD.quiet])
+  have fb := hkh.fields hr.header
+  have fp := hkh.fields hpr.header
+  have hbp : b ≠ prev s.m b := by dsimp only [Addr] at *; omega
+  have hbh : b ∉ held s xs [] := fun hm => by rw [(h.free_stored hm).2] at hu; cases hu
+  have w1 := hkp b hr hbh
+  -- what `b` being covered means for a later layout
+  have hcov : ∀ {t : State σ} {cs : List Arena} {ys : List Addr}, Inv t cs ys [prev s.m b] →
+      b < next t.m (prev s.m b) → ¬ Real cs b := fun hI hlt hbr => by
+    have hpr' := ((hI.hand_iff (prev s.m b)).1 (by simp)).1
+    have h1 := hI.layout.real_apart hpr' hbr (Ne.symm hbp)
+    rw [next_eq] at hlt
+    dsimp only [Addr] at *; omega
+  generalize hpv : prev s.m b = pv at *
+  obtain ⟨l, rfl⟩ := hT.prev_free (by rw [hpv]; exact hp)
+  rw [hpv] at hI1 hkh hr hpr E1 hT hL ⊢
+  simp only [List.append_assoc, List.cons_append, List.nil_append] at hI1 hkh hr hpr E1 hT hL ⊢
+  obtain ⟨s₂, run2, hI2, ⟨n2, u2, z2, p2, up2, un2⟩, w2, sz2, i2, -, E2⟩ :=
+    join_inv (out := some b) hI1 (.inl (fb.used.trans hu)) (.inr List.mem_cons_self) (fun _ => rfl)
+  rw [List.erase_of_not_mem (by simpa using hbp)] at hI2
+  rw [fb.next] at n2 un2
+  rw [fp.size, fb.size] at z2
+  rw [fp.prev, (hkh.fields (hL.prev_header hpr)).used] at up2
+  rw [fp.prev] at p2
+  rw [(hkh.fields (hL.next_header hr)).used] at un2
+  have w12 : ∀ w, b + 16 ≤ w → w < b + 16 + (size s.m b).toNat → rd s₂.m w = rd s.m w :=
+    fun w h1 h2 => (w2 b hr w h1 (by rw [fb.size]; exact h2)).trans (w1 w h1 h2)
+  have hpu2 : used s₂.m (prev s₂.m pv) = true := by rw [p2, up2, hpp]
+  have hi2 : s₂.indexed.length ≤ s.indexed.length := by rw [i2]; exact hi1
+  cases hn : used s.m (next s.m b) with
+  | true =>
+    have hwn : withNext s.m b = (size s.m b).toNat := by unfold withNext; rw [hn]; rfl
+    have hwb : withBoth s.m b = (size s.m b).toNat + ((size s.m pv).toNat + 16) := by
+      unfold withBoth; rw [hpv, hp, hwn]; rfl
+    refine ⟨s₂, _, xs₁, ?_, hI2, ⟨by rw [n2, un2, hn], hpu2, by rw [z2, hwb]; omega,
+      by rw [n2, hwn, hnb]⟩, hbe, hcov hI2 (by rw [n2]; dsimp only [Addr] at *; omega), w12, hi2,
+      E1.after E2⟩
+    unfold gather
+    rw [bind_run run1, bind_run run2]; rfl
+  | false =>
+    have hnr := hL.real_of_unused (hL.next_header hr) hn
+    have hnz := hL.real_size hnr
+    have hnn := next_eq s.m (next s.m b)
+    have hwn : withNext s.m b = (size s.m b).toNat + ((size s.m (next s.m b)).toNat + 16) := by
+      unfold withNext; rw [hn]; rfl
+    have hwb : withBoth s.m b = (size s.m b).toNat + ((size s.m (next s.m b)).toNat + 16) +
+        ((size s.m pv).toNat + 16) := by
+      unfold withBoth; rw [hpv, hp, hwn]; rfl
+    obtain ⟨r, rfl⟩ := Tiled.next_free (l := l ++ [pv]) (by simpa using hT) hn
+    have hnr2 : Real (L ++ ⟨base, len, l ++ pv :: next s.m b :: r⟩ :: R) (next s.m b) :=
+      real_mid.2 (.inl (by simp))
+    have hun2 : used s₂.m (next s.m b) = false := by rw [un2, hn]
+    have hsn : size s₂.m (next s.m b) = size s.m (next s.m b) := by
+      rw [sz2 _ hnr.header (by dsimp only [Addr] at *; omega), (hkh.fields hnr.header).size]
+    have hnn2 : next s₂.m (next s.m b) = next s.m (next s.m b) := by
+      rw [next_eq, hsn, hnn]
+    have hnu : used s₂.m (next s₂.m (next s.m b)) = true := by
+      cases hc : used s₂.m (next s₂.m (next s.m b)) with
+      | true => rfl
+      | false =>
+        rcases hI2.coalesced _ hnr2 hun2 hc with e | e <;>
+          (rw [List.mem_singleton] at e; try rw [hnn2] at e) <;> (dsimp only [Addr] at *; omega)
+    obtain ⟨s₃, xs₃, run3, hI3, ⟨n3, u3, z3, p3, up3, un3⟩, w3, i3, E3⟩ :=
+      absorb_spec (fuel := fuel) hI2 (.inr List.mem_cons_self) hun2
+        (by rw [List.mem_singleton]; dsimp only [Addr] at *; omega) (Nat.le_trans hi2 hf)
+    refine ⟨s₃, _, xs₃, ?_, hI3, ⟨by rw [n3, un3, hnu], by rw [p3, up3, hpu2],
+      by rw [z3, z2, hsn, hwb]; omega, by rw [n3, hnn2, hwn, hnn, hnb]; dsimp only [Addr]; omega⟩,
+      hbe, hcov hI3 (by rw [n3, hnn2]; dsimp only [Addr] at *; omega),
+      fun w h1 h2 => (w3 w (by dsimp only [Addr] at *; omega)
+        (by rw [z2]; dsimp only [Addr] at *; omega)).trans (w12 w h1 h2),
+      Nat.le_trans i3 hi2, (E1.after E2).trans E3⟩
+    unfold gather
+    rw [bind_run run1, bind_run run2]; exact run3
+
+/-- **`moveTo`**, on a block `c` in hand before a used header: its payload then holds the `n` words
+that were at `p`, as far as it goes. The source is in the block's payload, at or after its start,
+so the copy goes down. -/
+theorem moveTo_spec {s : State σ} {as : List Arena} {xs : List Addr} {c p : Addr} {fuel n : Nat}
+    {sz : Usize} (h : Inv s as xs [c]) (hn : used s.m (next s.m c) = true)
+    (h16 : sz.toNat % 16 = 0) (h48 : 48 ≤ sz.toNat) (hsz : sz.toNat ≤ (size s.m c).toNat)
+    (hd : c + 16 ≤ p) (hsrc : p + 8 * n ≤ c + 16 + (size s.m c).toNat)
+    (hf : s.indexed.length + 1 ≤ fuel) :
+    ∃ s' as' xs', moveTo fuel c p n sz s = some (some (c + 16), s') ∧ Inv s' as' xs' [] ∧
+      Payload s'.m as' (c + 16) sz.toNat ∧
+      (∀ i, i < n → 8 * i < sz.toNat → rd s'.m (c + 16 + 8 * i) = rd s.m (p + 8 * i)) ∧
+      s'.indexed.length ≤ s.indexed.length + 1 ∧ Evolves s as s' as' none (some c) := by
+  obtain ⟨hr, huc, -⟩ := (h.hand_iff c).1 (by simp)
+  obtain ⟨hI1, E1⟩ := setUsed_inv h
+  obtain ⟨hI2, k2, E2⟩ := copyWords_inv (dst := c + 16) (src := p) (n := n) hI1 hr
+    (used_setUsed_self s.m c) (Nat.le_refl _)
+    (by show _ ≤ c + 16 + (size (setUsed s.m c) c).toNat
+        rw [size_setUsed]; dsimp only [Addr] at *; omega)
+  have fc := k2.fields hr.header
+  have hz2 : size (copyWords (setUsed s.m c) (c + 16) p n) c = size s.m c :=
+    fc.size.trans (size_setUsed _ _ _)
+  have hnc : next (setUsed s.m c) c = next s.m c := next_setUsed _ _ _
+  have hu2 : used (copyWords (setUsed s.m c) (c + 16) p n)
+      (next (copyWords (setUsed s.m c) (c + 16) p n) c) = true := by
+    have hne : next s.m c ≠ c := by rw [next_eq]; dsimp only [Addr]; omega
+    have hh : Header as (next s.m c) := h.layout.next_header hr
+    rw [fc.next]
+    show used _ (next (setUsed s.m c) c) = true
+    rw [hnc, (k2.fields hh).used]
+    exact (used_setUsed_ne hne).trans hn
+  obtain ⟨s', as', xs', run, hI', hi, hR⟩ := trim_spec (fuel := fuel) hI2 hr
+    (fc.used.trans (used_setUsed_self s.m c)) hu2 h16 h48 (by rw [hz2]; exact hsz) hf
+  have hh : headerOf (c + 16) = c := headerOf_mem c
+  refine ⟨s', as', xs', ?_, hI', ⟨by rw [hh]; rfl, by rw [hh]; exact hR.real,
+    by rw [hh]; exact hR.used, by rw [hh]; exact hR.fits⟩, fun i hi hi' => ?_, hi,
+    E1.comp (E2.comp (out := some c) (new := none) hR.evolves (fun _ _ _ hne => ⟨hne, hne⟩)
+      (fun _ _ _ e => by rcases e with e | e <;> cases e))
+      (fun b _ hbu _ => ⟨by simp, fun e => by rw [← Option.some.inj e, huc] at hbu; cases hbu⟩)
+      (fun b _ _ e => e.imp id fun e => by cases e)⟩
+  · unfold moveTo
+    rw [bind_run (withMem_run _ s), bind_run (withMem_run _ _)]
+    exact (bind_run run).trans rfl
+  · have := hR.fits
+    rw [hR.words _ (Nat.le_add_right _ _)
+      (by show _ < c + 16 + (size (copyWords (setUsed s.m c) (c + 16) p n) c).toNat
+          rw [hz2]; dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)]
+    refine ((copyWords_rd (setUsed s.m c) (.inl hd)).1 i hi).trans ?_
+    unfold setUsed sfAddr
+    exact rd_wr_of_ne (by dsimp only [Addr] at *; omega)
+
+/-- **What a reallocation returned**, from `s` and its arenas `as` to `s'` and `as'`, for the live
+payload `p` and a request of `size` bytes. -/
+inductive Moved (s : State σ) (as : List Arena) (s' : State σ) (as' : List Arena) (p : Addr)
+    (size : Nat) (why : Prop) : Option Addr → Prop
+  /-- A payload `q` of a used block of at least `size` bytes, a multiple of 16: `p` itself, or the
+  payload of a block that was not used, and then `p`'s block is used no more. The words of the old
+  payload are at the same offsets in the new one, as far as the old block and `size` go. Every
+  other used block keeps its data, and no other is used now. -/
+  | payload {q : Addr} : Payload s'.m as' q size → q % 16 = 0 →
+      (q = p ∨ ¬ (Real as (headerOf q) ∧ used s.m (headerOf q) = true)) →
+      (q ≠ p → ¬ (Real as' (headerOf p) ∧ used s'.m (headerOf p) = true)) →
+      (∀ i, 8 * i < (Mem.size s.m (headerOf p)).toNat → 8 * i < size →
+        rd s'.m (q + 8 * i) = rd s.m (p + 8 * i)) →
+      Evolves s as s' as' (some (headerOf p)) (some (headerOf q)) →
+      Moved s as s' as' p size why (some q)
+  /-- `None`, for the reason `why`. The arenas, the cache, the tree's nodes and the log are as
+  before, and every used block keeps its data, `p`'s included. -/
+  | refused : why → as' = as → s'.mr = s.mr → s'.indexed = s.indexed → s'.log = s.log →
+      Evolves s as s' as' none none → Moved s as s' as' p size why none
+
+omit [LawfulWordMem σ] in
+/-- A block refitted where it is, as a reallocation. -/
+theorem Moved.of_refitted {s s' : State σ} {as as' : List Arena} {p : Addr} {n size k : Nat}
+    {why : Prop} (hp : Payload s.m as p n) (h16 : p % 16 = 0)
+    (h : Refitted s as s' as' (headerOf p) k) (hk : size ≤ k) :
+    Moved s as s' as' p size why (some p) := by
+  have hpb := hp.block
+  have hf := h.fits
+  rw [mem_eq] at hpb
+  refine .payload ⟨hp.block, h.real, h.used, Nat.le_trans hk h.fits⟩ h16 (.inl rfl)
+    (fun e => absurd rfl e) (fun i h1 h2 => h.words _ ?_ ?_ ?_)
+    ⟨h.evolves.kept, fun b hb hu => .inr ((h.evolves.back b hb hu).resolve_left (by simp)),
+      h.evolves.arenas, h.evolves.blocks⟩ <;> (dsimp only [Addr] at *; omega)
+
+/-- **`moveOut`**: the payload `p` of a block of `k` bytes copied to the payload `q` just allocated,
+of at least as many, then freed. -/
+theorem moveOut_spec {s s₁ : State σ} {as as₁ : List Arena} {xs : List Addr} {p q : Addr}
+    {fuel n size k : Nat} {why : Prop} (hL : Layout s.m as) (hp : Payload s.m as p n)
+    (h : Inv s₁ as₁ xs []) (hq : Payload s₁.m as₁ q k) (hq16 : q % 16 = 0)
+    (hqs : ¬ (Real as (headerOf q) ∧ used s.m (headerOf q) = true))
+    (E1 : Evolves s as s₁ as₁ none (some (headerOf q)))
+    (hk : (Mem.size s.m (headerOf p)).toNat ≤ k) (hsk : size ≤ k)
+    (hf : s₁.indexed.length + 1 ≤ fuel) :
+    ∃ s' as' xs', moveOut fuel q p ((Mem.size s.m (headerOf p)).toNat / 8) s₁ = some (some q, s') ∧
+      Inv s' as' xs' [] ∧ s'.indexed.length ≤ s₁.indexed.length + 1 ∧
+      Moved s as s' as' p size why (some q) := by
+  obtain ⟨a, ha, hba⟩ := id hp.real
+  have h8 := ((hL.tiled a ha).real _ hba).2
+  have hpf : Payload s.m as p (Mem.size s.m (headerOf p)).toNat :=
+    ⟨hp.block, hp.real, hp.used, Nat.le_refl _⟩
+  obtain ⟨hp1, wp1⟩ := hpf.evolves E1 (by simp)
+  have hbq : headerOf q ≠ headerOf p := fun e => hqs (by rw [e]; exact ⟨hp.real, hp.used⟩)
+  have hap := hq.apart h.layout hp1 fun e => hbq (by rw [e])
+  have hqb := hq.block
+  have hpb := hp.block
+  have hqz := hq.size
+  rw [mem_eq] at hqb hpb
+  obtain ⟨hI2, k2, E2⟩ := copyWords_inv (dst := q) (src := p)
+    (n := (Mem.size s.m (headerOf p)).toNat / 8) h hq.real hq.used
+    (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+  have hp2 := (hp1.evolves E2 (by simpa using hbq)).1
+  obtain ⟨s', as', xs', c, run, hI', -, hgone, hi, E3⟩ := free_spec (fuel := fuel) hI2 hp2 hf
+  have hq2 : Payload (copyWords s₁.m q p ((Mem.size s.m (headerOf p)).toNat / 8)) as₁ q k :=
+    ⟨hq.block, hq.real, (k2.fields hq.real.header).used.trans hq.used,
+      by rw [(k2.fields hq.real.header).size]; exact hq.size⟩
+  obtain ⟨hq3, wq3⟩ := hq2.evolves E3 (by simpa using Ne.symm hbq)
+  refine ⟨s', as', xs', ?_, hI', hi, .payload ⟨hq3.block, hq3.real, hq3.used,
+    Nat.le_trans hsk hq3.size⟩ hq16 (.inr hqs) (fun _ => hgone) (fun i h1 h2 => ?_) ?_⟩
+  · unfold moveOut
+    rw [bind_run (withMem_run _ s₁)]
+    exact (bind_run run).trans rfl
+  · rw [wq3 _ (Nat.le_add_right _ _) (by dsimp only [Addr] at *; omega)]
+    refine ((copyWords_rd s₁.m (by dsimp only [Addr] at *; omega)).1 i (by omega)).trans ?_
+    exact wp1 _ (Nat.le_add_right _ _) (by dsimp only [Addr] at *; omega)
+  · have E12 := E1.comp (out := none) (new := some (headerOf q)) E2
+      (fun b hb hu _ => ⟨by simp, fun e => hqs (by rw [Option.some.inj e]; exact ⟨hb, hu⟩)⟩)
+      (fun b _ _ e => e.imp id fun e => by cases e)
+    exact E12.comp E3 (fun _ _ _ hne => ⟨by simp, hne⟩)
+      (fun b _ _ e => e.imp id fun e => by cases e)
+
+/-- A normalized size that is not too large is its own normalization. -/
+theorem normalizeSize_idem {size0 sz : Usize} (h : normalizeSize size0 = some sz)
+    (hm : sz.toNat ≤ MAX_ALLOCATION.toNat) : normalizeSize sz = some sz := by
+  obtain ⟨h16, h48, -, -⟩ := normalized h
+  obtain ⟨n, e, -, h1, h2, -, h3⟩ := (normalizeSize_spec sz).1 hm
+  rw [e]; congr 1; exact BitVec.eq_of_toNat_eq (by omega)
+
+/-- **Theorem 7, `realloc`.** From the invariant with nothing in hand, `realloc` of a live payload
+succeeds and keeps it. It returns a payload of at least the request, `p` or a new one, that holds
+the old data, as far as the old block and the request go; or `None`, with the old allocation as it
+was: only if the normalized size is above `MAX_ALLOCATION`, or the OS refused, the block and its
+free neighbours together are too small, and no block of the cache or the tree is large enough.
+Every other live allocation keeps its data (theorem 8). The fuel is two more than the number of
+indexed nodes: the new block's remainder and the old block may both be attached. -/
+theorem realloc_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Nat}
+    {os : Option Addr} {p : Addr} {size0 : Usize} (h : Inv s as xs []) (hp : Payload s.m as p n)
+    (ho : ∀ base sz, os = some base → normalizeSize size0 = some sz →
+      OsAnswer base (growSize sz).toNat (as.map Arena.span))
+    (hf : s.indexed.length + 2 ≤ fuel) :
+    ∃ r s' as' xs', realloc fuel os p size0 s = some (r, s') ∧ Inv s' as' xs' [] ∧
+      s'.indexed.length ≤ s.indexed.length + 2 ∧
+      Moved s as s' as' p size0.toNat
+        ((∀ sz, normalizeSize size0 = some sz → MAX_ALLOCATION.toNat < sz.toNat) ∨
+          os = none ∧ ∀ sz, normalizeSize size0 = some sz → withBoth s.m (headerOf p) < sz.toNat ∧
+            ∀ c ∈ s.mr.toList ++ s.indexed.map headerOf, ¬ sz ≤ size s.m c) r := by
+  have hpb := hp.block
+  rw [mem_eq] at hpb
+  have hL := h.layout
+  have hz := hL.real_size hp.real
+  have hb16 := (hL.header_bounds hp.real.header).2.1
+  have hp16 : p % 16 = 0 := by dsimp only [Addr] at *; omega
+  obtain ⟨a, ha, hba⟩ := id hp.real
+  have hz16 := ((hL.tiled a ha).real _ hba).2
+  cases hs : normalizeSize size0 with
+  | none =>
+    exact ⟨none, s, as, xs, realloc_large hs s, h, Nat.le_add_right _ _,
+      .refused (.inl fun _ e => by cases e) rfl rfl rfl rfl
+        (.of_keeps (ps := []) (fun _ _ => ⟨rfl, rfl⟩) (fun _ _ _ _ _ _ => rfl) (by simp) rfl)⟩
+  | some sz =>
+    obtain ⟨h16, h48, hle, -⟩ := normalized hs
+    by_cases h1 : sz ≤ size s.m (headerOf p)
+    · obtain ⟨s', as', xs', run, hI, hi, hR⟩ :=
+        shrinkTo_spec h hp.real hp.used h16 h48 (BitVec.le_def.1 h1) (Nat.le_of_succ_le hf)
+      refine ⟨some p, s', as', xs', ?_, hI, by omega, .of_refitted hp hp16 hR hle⟩
+      rw [realloc_shrink hs h1, bind_run run]; rfl
+    · rw [realloc_grow hs h1]
+      have h1' : ¬ sz.toNat ≤ (size s.m (headerOf p)).toNat := fun e => h1 (BitVec.le_def.2 e)
+      obtain ⟨sum1, sum2⟩ := sums_toNat hL hp.real
+      have t1 : sz ≤ size s.m (headerOf p) +
+            neighbourSize (used s.m (next s.m (headerOf p))) (size s.m (next s.m (headerOf p))) ↔
+          sz.toNat ≤ withNext s.m (headerOf p) := by rw [BitVec.le_def, sum1]
+      have t2 : sz ≤ size s.m (headerOf p) +
+            neighbourSize (used s.m (prev s.m (headerOf p))) (size s.m (prev s.m (headerOf p))) +
+            neighbourSize (used s.m (next s.m (headerOf p))) (size s.m (next s.m (headerOf p))) ↔
+          sz.toNat ≤ withBoth s.m (headerOf p) := by rw [BitVec.le_def, sum2]
+      by_cases h2 : sz.toNat ≤ withNext s.m (headerOf p)
+      · have hn : used s.m (next s.m (headerOf p)) = false := by
+          cases hn : used s.m (next s.m (headerOf p)) with
+          | false => rfl
+          | true => unfold withNext at h2; rw [hn] at h2; exact absurd h2 h1'
+        obtain ⟨s', as', xs', run, hI, hi, hR⟩ := growNext_spec h hp.real hp.used hn h16 h48
+          (by unfold withNext at h2; rw [hn] at h2; exact h2) (Nat.le_of_succ_le hf)
+        refine ⟨some p, s', as', xs', ?_, hI, by omega, .of_refitted hp hp16 hR hle⟩
+        rw [ite_eq_left (t1.2 h2), bind_run run]; rfl
+      · rw [ite_eq_right (mt t1.1 h2)]
+        by_cases h3 : sz.toNat ≤ withBoth s.m (headerOf p)
+        · have hpv : used s.m (prev s.m (headerOf p)) = false := by
+            cases hpv : used s.m (prev s.m (headerOf p)) with
+            | false => rfl
+            | true => unfold withBoth at h3; rw [hpv] at h3; exact absurd h3 h2
+          obtain ⟨s₁, as₁, xs₁, run1, hI1, ⟨hn1, -, z1, n1⟩, hbe, hgone, w1, i1, E1⟩ :=
+            gather_spec h hp.real hp.used hpv (show _ ≤ fuel by omega)
+          have hnx := next_eq s₁.m (prev s.m (headerOf p))
+          have hwn : (size s.m (headerOf p)).toNat ≤ withNext s.m (headerOf p) :=
+            Nat.le_add_right _ _
+          obtain ⟨s', as', xs', run2, hI2, hP, hw, i2, E2⟩ := moveTo_spec (p := p) (fuel := fuel)
+            (n := (size s.m (headerOf p)).toNat / 8) hI1 hn1 h16 h48 (by rw [z1]; exact h3)
+            (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega) (by omega)
+          have hvr := ((hI1.hand_iff _).1 (List.mem_singleton.2 rfl))
+          have hh : headerOf (prev s.m (headerOf p) + 16) = prev s.m (headerOf p) := headerOf_mem _
+          have hvb := hL.header_bounds (hL.prev_header hp.real)
+          refine ⟨_, s', as', xs', ?_, hI2, by omega, .payload ⟨hP.block, hP.real, hP.used,
+            Nat.le_trans hle hP.size⟩ (by dsimp only [Addr] at *; omega) (.inr fun e => ?_)
+            (fun _ e => ?_) (fun i h4 h5 => ?_) ?_⟩
+          · rw [ite_eq_left (t2.2 h3), bind_run run1]; exact run2
+          · rw [hh, hpv] at e; cases e.2
+          · rcases E2.back _ e.1 e.2 with e' | e'
+            · have := Option.some.inj e'; dsimp only [Addr] at *; omega
+            · exact hgone e'.1
+          · rw [hw i (by omega) (by omega)]
+            exact w1 _ (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+          · rw [hh]
+            exact E1.comp E2 (fun _ _ _ e => ⟨e, by simp⟩)
+              (fun _ _ _ e => e.symm.imp id fun e => by cases e)
+        · rw [ite_eq_right (mt t2.1 h3)]
+          obtain ⟨r, s₁, as₁, xs₁, run1, hI1, i1, hR⟩ := alloc_spec (fuel := fuel) (os := os)
+            (size0 := sz) h (fun base sz' e e' => by
+              by_cases hm : sz.toNat ≤ MAX_ALLOCATION.toNat
+              · rw [normalizeSize_idem hs hm] at e'; cases e'; exact ho base sz e hs
+              · rw [(normalizeSize_spec sz).2 (by omega)] at e'; cases e')
+            (Nat.le_of_succ_le hf)
+          rw [bind_run run1]
+          cases hR with
+          | refused why e1 e2 e3 e4 E1 =>
+            refine ⟨none, s₁, as₁, xs₁, rfl, hI1, by omega, .refused ?_ e1 e2 e3 e4 E1⟩
+            by_cases hm : sz.toNat ≤ MAX_ALLOCATION.toNat
+            · rcases why with e | ⟨e, hno⟩
+              · omega
+              · exact .inr ⟨e, fun sz' e' => by
+                  cases e'; exact ⟨by omega, hno sz (normalizeSize_idem hs hm)⟩⟩
+            · exact .inl fun sz' e' => by cases e'; omega
+          | payload hP hq16 hfr E1 =>
+            obtain ⟨s', as', xs', run2, hI2, i2, hM⟩ := moveOut_spec (fuel := fuel) hL hp hI1 hP
+              hq16 hfr E1 (by omega) hle (by omega)
+            exact ⟨_, s', as', xs', run2, hI2, by omega, hM⟩
 
 end Oris.Mem
