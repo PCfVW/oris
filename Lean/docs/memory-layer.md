@@ -2,7 +2,7 @@
 
 *Status: agreed, 2026-12-22 (proposed 2026-12-21). §6's questions are settled; §7 records the
 decisions. Steps 1, 2a, 2b and 3 done (2a 2026-12-22, 2b 2026-12-29, 3a and 3b-i 2026-12-31,
-3b-ii 2027-01-01; §9 to §13, as built). Next: step 4.*
+3b-ii 2027-01-01; §9 to §13, as built). Step 4a planned (§14).*
 
 *Numbering.* As in `heap-layer.md`: "step N" is a row of §5's plan, and "§4, theorem N" an item
 of §4's list. A step of the heap layer is always called "the heap layer's step N".
@@ -368,7 +368,8 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 3a ✅ | Theorem 3, the list ring; the read-after-write lemmas (§11) (2026-12-31) | — |
 | 3b-i ✅ | The tiling of one arena; theorem 2 for `link_after`, `split_block`, `shift_block`, `unlink` and the flag writes (§12) (2026-12-31, PR #48) | — |
 | 3b-ii ✅ | Theorem 2 for `add_block`; `Inv`'s layout parts over every arena, each primitive lifted to them; `grow` (§13) (2027-01-01, PR #49) | — |
-| 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
+| 4a | The free tree on memory: the write-back's two obligations (§2), and `insert_counted` and `erase_counted` keep the tree, its groups and its keys (§14) | The heap layer's transfer theorems used |
+| 4b | `Inv`'s store, tree and list parts; theorems 4 and 5 | — |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
 | 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
 | 6b | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1) | — |
@@ -1054,3 +1055,82 @@ doc and a sentence of `README.md` were stale. Applied nits: the `_needs_` theore
 other condition and the failed one; `addBlockMem_frame` asks for 48 bytes, not 96; the two
 theorems named `addBlock_spec` are qualified in `README.md`; `CONVENTIONS.md`'s ghost state names
 the arenas. No finding was declined.
+
+## 14. Step 4a: plan and as built
+
+*Planned 2027-01-01. The plan as agreed; "As built" will follow at the end of the section.*
+
+**Goal.** `tree.rs`'s free tree as it sits in the payloads of free blocks: `insert_counted` and
+`erase_counted`, run on the view and written back (§2), write only the indexed nodes' records
+and give back a valid tree. This proves §2's two obligations, and is where the heap layer's
+transfer theorems are first used.
+
+**Decision** (2027-01-01). Step 4 is two pull requests: 4a, this one; 4b, `Inv` with its three
+stores, `attach`, `detach` and `coalesce_block` (theorems 4 and 5), with its own plan.
+
+**What planning found** (the note checked against the code):
+- Most write sets exist: `insertCounted_refines_frame` and `eraseCounted_refines_frame`
+  (`Heap/Counted.lean`) carry a `Footprint` for the `Node` branches. The `Chain`, `Link` and
+  `Promote` branches have exact result heaps, whose writes are read off the groups' rings.
+- Obligation 2, as `WriteBackReadsBack` states it, asks that every pointer of every written
+  record be a multiple of 8. For the sentinel's scratch `parent` word and the erased node's
+  leftover record, nothing says so. The encoding needs less: every pointer below `2^64`, and the
+  `parent` one a multiple of 4, for its two tag bits. Any record read from memory has that.
+- `Footprint` says where the tree's writes land, not what they write, and the write-back needs
+  both: each changed pointer holds the sentinel or a node of the tree.
+- Records 40 bytes apart are not enough. A node's key is its block's size, 8 bytes before the
+  node, so nodes 40 bytes apart could have one's record cover the other's key. The relation asks
+  for 56 bytes; the headers of real blocks are at least 64 apart (`Tiled`).
+- The sentinel is all zero until its first touch (`treeHeadPtr`), so the relation has a fresh
+  case, as `ListRing` does.
+
+**Design.**
+- `Heap/Footprint.lean`: `Footprint` gains `values`: a record's `left`, `right` and `parent` are
+  each unchanged, or the sentinel, or an address of `L`. Proven for the building blocks; the
+  fix-ups' proofs compose them.
+- `Mem/View.lean`: `WriteBackReadsBack` with the weaker hypothesis. No function of the model
+  changes.
+- `Mem/FreeTree.lean`, new, over any memory with the laws:
+```lean
+-- Sketch.
+structure FreeTree (m : σ) (t : RBNode Addr) (g : Addr → List Addr) (L : List Addr) : Prop where
+  tree     : a fresh sentinel and t = nil, or Heap.Tree (nodes m) treeHead t
+  ordered, balanced, groups, keyed   -- the heap layer's, with key m and cmpWord
+  stored   : ∀ x, Stored t g x ↔ x ∈ L
+  nodup    : L.Nodup
+  apart    : L.Pairwise (56 bytes apart)
+  arena    : every node a multiple of 8, past the first page, its record ending below 2^63
+```
+- Obligation 2 from the round trip of one record, its tag bits included; obligation 1 from
+  `FreeTree`.
+- `treeInsert_spec`: for a node apart from all of `L` and fuel at least `L.length + 1`, the
+  insert succeeds, with a `FreeTree` on `node :: L`, at most 2 rotations, none when chained, and
+  no word written outside the records of `treeHead :: node :: L`.
+- `treeErase_spec`: for a node of `L`, the same on `L.erase node`, at most 3 rotations, none for
+  `Link` and `Promote`, and no word written outside the records of `treeHead :: L`.
+- `FreeTree.frame`: a memory that agrees on the records and on the nodes' size words has the same
+  `FreeTree` (step 4b needs it: a header's `prev` word is written while its block is indexed).
+- `_needs_` theorems by `decide +kernel`: inserting a node whose record covers another's size
+  word, or a node already indexed; erasing one that is not; a tree whose keys changed.
+
+**Risks, measured first.** (a) `values` breaks the fix-ups' proofs instead of passing through
+them. (b) The tag word's round trip (a pointer, a colour and a side in one word) is slow or
+awkward on 64-bit words.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 4a` (this section; §5's row 4 split).
+2. `lean: footprints say what the tree writes`, with risk (a).
+3. `lean: the write-back reads back` (obligation 2), with risk (b).
+4. `lean: the free tree on memory (Mem/FreeTree.lean)`.
+5. `lean: insert and erase write within the indexed nodes` (obligation 1).
+6. `lean: insert_counted keeps the free tree`.
+7. `lean: erase_counted keeps the free tree`.
+8. `lean: the _needs_ theorems of step 4a`.
+9. `docs: memory layer step 4a`, then `lean: step 4a consistency pass` (a fresh reviewer).
+10. The pull request's number here.
+
+**Verification.** The gates of `Lean/CLAUDE.md`, before each commit.
+
+**Not in this change.** `Inv`, the cached block, the list as a store, `attach`, `detach` and
+`coalesce_block` (4b); the searches (step 5); any change to what the model computes or to the
+Rust.
