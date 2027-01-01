@@ -18,6 +18,7 @@ import Oris.Mem.Tree
 import Oris.Mem.Smoke
 import Oris.Mem.HashMem
 import Oris.Mem.Route
+import Oris.Mem.Router
 
 /-!
 # The memory layer: `tree.rs` on one word memory

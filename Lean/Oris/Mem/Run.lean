@@ -403,7 +403,7 @@ theorem step_good {w : World σ} {op : Op} {fuel : Nat} (h : Good w) (hm : Meets
   | realloc os p size =>
     obtain ⟨⟨n, hn⟩, hm⟩ := hm
     obtain ⟨r, s', as', xs', e, hI, hi, hM⟩ := realloc_spec (fuel := fuel) h.inv (h.live _ hn)
-      (fun base sz h1 h2 => by rw [h.arenas]; exact hm base sz h1 h2) (by omega)
+      (fun base sz h1 h2 _ => by rw [h.arenas]; exact hm base sz h1 h2) (by omega)
     dsimp only at e
     exact ⟨_, by simp only [step, e, Option.map_some], ⟨as', xs', h.moved hn hI hM⟩,
       by rw [len']; omega⟩

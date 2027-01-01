@@ -707,6 +707,34 @@ theorem Moved.of_refitted {s s' : State σ} {as as' : List Arena} {p : Addr} {n 
     ⟨h.evolves.kept, fun b hb hu => .inr ((h.evolves.back b hb hu).resolve_left (by simp)),
       h.evolves.arenas, h.evolves.blocks⟩ <;> (dsimp only [Addr] at *; omega)
 
+/-- **The end of a move**: the payload `p` is freed once its data is in `q`'s payload, just
+allocated, in the memory `m'`. What was copied stays, and every used block but `p`'s is as it was.
+-/
+theorem freeMoved_spec {s s₁ : State σ} {as as₁ : List Arena} {xs : List Addr} {p q : Addr}
+    {fuel n k : Nat} {m' : σ} (hp : Payload s.m as p n) (hq : Payload s₁.m as₁ q k)
+    (hqs : ¬ (Real as (headerOf q) ∧ used s.m (headerOf q) = true))
+    (E1 : Evolves s as s₁ as₁ none (some (headerOf q)))
+    (h : Inv { s₁ with m := m' } as₁ xs []) (hkh : KeepsHeaders s₁.m m' as₁)
+    (E2 : Evolves s₁ as₁ { s₁ with m := m' } as₁ (some (headerOf q)) none)
+    (hf : s₁.indexed.length + 1 ≤ fuel) :
+    ∃ s' as' xs', free fuel p { s₁ with m := m' } = some ((), s') ∧ Inv s' as' xs' [] ∧
+      s'.indexed.length ≤ s₁.indexed.length + 1 ∧ Payload s'.m as' q k ∧
+      (∀ w, q ≤ w → w < q + k → rd s'.m w = rd m' w) ∧
+      ¬ (Real as' (headerOf p) ∧ used s'.m (headerOf p) = true) ∧
+      Evolves s as s' as' (some (headerOf p)) (some (headerOf q)) := by
+  have hbq : headerOf q ≠ headerOf p := fun e => hqs (by rw [e]; exact ⟨hp.real, hp.used⟩)
+  have hp2 := ((hp.evolves E1 (by simp)).1.evolves E2 (by simpa using hbq)).1
+  obtain ⟨s', as', xs', c, run, hI', -, hgone, hi, E3⟩ := free_spec (fuel := fuel) h hp2 hf
+  have hq2 : Payload m' as₁ q k :=
+    ⟨hq.block, hq.real, (hkh.fields hq.real.header).used.trans hq.used,
+      by rw [(hkh.fields hq.real.header).size]; exact hq.size⟩
+  obtain ⟨hq3, wq3⟩ := hq2.evolves E3 (by simpa using Ne.symm hbq)
+  have E12 := E1.comp (out := none) (new := some (headerOf q)) E2
+    (fun b hb hu _ => ⟨by simp, fun e => hqs (by rw [Option.some.inj e]; exact ⟨hb, hu⟩)⟩)
+    (fun b _ _ e => e.imp id fun e => by cases e)
+  exact ⟨s', as', xs', run, hI', hi, hq3, wq3, hgone, E12.comp E3 (fun _ _ _ hne => ⟨by simp, hne⟩)
+    (fun b _ _ e => e.imp id fun e => by cases e)⟩
+
 /-- **`moveOut`**: the payload `p` of a block of `k` bytes copied to the payload `q` just allocated,
 of at least as many, then freed. -/
 theorem moveOut_spec {s s₁ : State σ} {as as₁ : List Arena} {xs : List Addr} {p q : Addr}
@@ -724,34 +752,23 @@ theorem moveOut_spec {s s₁ : State σ} {as as₁ : List Arena} {xs : List Addr
   have hpf : Payload s.m as p (Mem.size s.m (headerOf p)).toNat :=
     ⟨hp.block, hp.real, hp.used, Nat.le_refl _⟩
   obtain ⟨hp1, wp1⟩ := hpf.evolves E1 (by simp)
-  have hbq : headerOf q ≠ headerOf p := fun e => hqs (by rw [e]; exact ⟨hp.real, hp.used⟩)
-  have hap := hq.apart h.layout hp1 fun e => hbq (by rw [e])
+  have hap := hq.apart h.layout hp1 fun e => hqs (by rw [e]; exact ⟨hp.real, hp.used⟩)
   have hqb := hq.block
-  have hpb := hp.block
   have hqz := hq.size
-  rw [mem_eq] at hqb hpb
+  rw [mem_eq] at hqb
   obtain ⟨hI2, k2, E2⟩ := copyWords_inv (dst := q) (src := p)
     (n := (Mem.size s.m (headerOf p)).toNat / 8) h hq.real hq.used
     (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
-  have hp2 := (hp1.evolves E2 (by simpa using hbq)).1
-  obtain ⟨s', as', xs', c, run, hI', -, hgone, hi, E3⟩ := free_spec (fuel := fuel) hI2 hp2 hf
-  have hq2 : Payload (copyWords s₁.m q p ((Mem.size s.m (headerOf p)).toNat / 8)) as₁ q k :=
-    ⟨hq.block, hq.real, (k2.fields hq.real.header).used.trans hq.used,
-      by rw [(k2.fields hq.real.header).size]; exact hq.size⟩
-  obtain ⟨hq3, wq3⟩ := hq2.evolves E3 (by simpa using Ne.symm hbq)
+  obtain ⟨s', as', xs', run, hI', hi, hq3, wq3, hgone, E3⟩ :=
+    freeMoved_spec hp hq hqs E1 hI2 k2 E2 hf
   refine ⟨s', as', xs', ?_, hI', hi, .payload ⟨hq3.block, hq3.real, hq3.used,
-    Nat.le_trans hsk hq3.size⟩ hq16 (.inr hqs) (fun _ => hgone) (fun i h1 h2 => ?_) ?_⟩
+    Nat.le_trans hsk hq3.size⟩ hq16 (.inr hqs) (fun _ => hgone) (fun i h1 h2 => ?_) E3⟩
   · unfold moveOut
     rw [bind_run (withMem_run _ s₁)]
     exact (bind_run run).trans rfl
   · rw [wq3 _ (Nat.le_add_right _ _) (by dsimp only [Addr] at *; omega)]
     refine ((copyWords_rd s₁.m (by dsimp only [Addr] at *; omega)).1 i (by omega)).trans ?_
     exact wp1 _ (Nat.le_add_right _ _) (by dsimp only [Addr] at *; omega)
-  · have E12 := E1.comp (out := none) (new := some (headerOf q)) E2
-      (fun b hb hu _ => ⟨by simp, fun e => hqs (by rw [Option.some.inj e]; exact ⟨hb, hu⟩)⟩)
-      (fun b _ _ e => e.imp id fun e => by cases e)
-    exact E12.comp E3 (fun _ _ _ hne => ⟨by simp, hne⟩)
-      (fun b _ _ e => e.imp id fun e => by cases e)
 
 /-- A normalized size that is not too large is its own normalization. -/
 theorem normalizeSize_idem {size0 sz : Usize} (h : normalizeSize size0 = some sz)
@@ -770,7 +787,7 @@ indexed nodes: the new block's remainder and the old block may both be attached.
 theorem realloc_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n : Nat}
     {os : Option Addr} {p : Addr} {size0 : Usize} (h : Inv s as xs []) (hp : Payload s.m as p n)
     (ho : ∀ base sz, os = some base → normalizeSize size0 = some sz →
-      OsAnswer base (growSize sz).toNat (as.map Arena.span))
+      sz.toNat ≤ MAX_ALLOCATION.toNat → OsAnswer base (growSize sz).toNat (as.map Arena.span))
     (hf : s.indexed.length + 2 ≤ fuel) :
     ∃ r s' as' xs', realloc fuel os p size0 s = some (r, s') ∧ Inv s' as' xs' [] ∧
       s'.indexed.length ≤ s.indexed.length + 2 ∧
@@ -851,7 +868,7 @@ theorem realloc_spec {s : State σ} {as : List Arena} {xs : List Addr} {fuel n :
           obtain ⟨r, s₁, as₁, xs₁, run1, hI1, i1, hR⟩ := alloc_spec (fuel := fuel) (os := os)
             (size0 := sz) h (fun base sz' e e' => by
               by_cases hm : sz.toNat ≤ MAX_ALLOCATION.toNat
-              · rw [normalizeSize_idem hs hm] at e'; cases e'; exact ho base sz e hs
+              · rw [normalizeSize_idem hs hm] at e'; cases e'; exact ho base sz e hs hm
               · rw [(normalizeSize_spec sz).2 (by omega)] at e'; cases e')
             (Nat.le_of_succ_le hf)
           rw [bind_run run1]
