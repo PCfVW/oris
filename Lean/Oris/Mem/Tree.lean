@@ -39,8 +39,9 @@ order, and one event per `chronicle!`**, built on `Mem/Block.lean` (`block.rs`, 
   ascending copy is exact (§2; `Arith.lean`'s `prevMove_below`; `copyWords_rd`). `realloc_spec` and
   `reallocAligned_spec` prove that the model's copies bring the data.
 - **The OS's zeroing** is an effect of the model (`systemAlloc`); `os::unmap`'s effect is not
-  modelled (`systemFree` leaves the words). This relies on nothing reading an unmapped word
-  again (step 7).
+  modelled (`systemFree` leaves the words). What is proven does not depend on them: it
+  holds whatever they become, inside `purge` (`purgeWith_spec`) and between two operations
+  (`run_good`, with `Op.outside`).
 - The tree's write-back (`Mem/View.lean`).
 
 ## Not modelled

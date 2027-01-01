@@ -20,6 +20,7 @@ Here each keeps the whole invariant, its stores included.
   it leaves.
 - **The program's write** (`write_inv`): inside a used block's payload it disturbs nothing; outside,
   it may (`write_inv_needs_used`, `write_inv_needs_real`).
+- **A write outside the sentinels and the arenas** disturbs nothing (`Inv.elsewhere`).
 - **What an operation does to the used blocks** (`Evolves`): each keeps its data, and none appears
   from nowhere. Every arena's first block stays 16 or 48 bytes after the base (`Near`), on which
   `purge` relies; `shift_inv` alone needs a condition for that (`shift_inv_needs_near`).
@@ -876,6 +877,33 @@ theorem write_inv {s : State σ} {as : List Arena} {xs hand : List Addr} {a b : 
   · have f := hk.fields hc.header
     exact ⟨hc, f.used.trans hcu, Nat.le_of_eq (congrArg BitVec.toNat f.size).symm,
       hpay c hc fun hm => ho (by rw [List.mem_singleton.1 hm])⟩
+
+/-! ## A write outside everything that is mapped -/
+
+omit [LawfulWordMem σ] in
+/-- **What is outside the sentinels and the arenas does not matter**: a memory that agrees on their
+words keeps the invariant, and every allocation with its data. -/
+theorem Inv.elsewhere {s : State σ} {m' : σ} {as : List Arena} {xs hand : List Addr}
+    (h : Inv s as xs hand) (h64 : ∀ w, w < 64 → rd m' w = rd s.m w)
+    (hm : ∀ a ∈ as, ∀ w, a.base ≤ w → w < a.base + a.len → rd m' w = rd s.m w) :
+    Inv { s with m := m' } as xs hand ∧ Evolves s as { s with m := m' } as none none := by
+  have hL := h.layout
+  have hk : KeepsHeaders s.m m' as := fun c ⟨a, ha, hc⟩ => by
+    have := (hL.tiled a ha).bounds c hc
+    refine ⟨hm a ha c ?_ ?_, hm a ha (c + 8) ?_ ?_⟩ <;> (dsimp only [Addr] at *; omega)
+  have hpay : ∀ c, Real as c → ∀ w, c ≤ w → w < c + 16 + (size s.m c).toNat →
+      rd m' w = rd s.m w := fun c ⟨a, ha, hc⟩ w h1 h2 => by
+    have h3 := (hL.tiled a ha).next_bound hc
+    have h4 := (hL.tiled a ha).bounds c (by simp [hc])
+    rw [next_eq] at h3
+    exact hm a ha w (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
+  refine ⟨h.relayout (hL.frame_headers hk) h.counted rfl rfl h64 (fun c hc => ?_) (fun c => ?_)
+    (List.nodup_append.1 h.once).2.1 (h.coalesced.congr hL hk), .of_keeps (ps := []) hk
+    (fun c hc _ w h1 h2 => hpay c hc w (by dsimp only [Addr] at *; omega) h2) (by simp) rfl⟩
+  · have hc := (h.free_stored hc).1
+    exact ⟨hc, fun w h1 h2 => hpay c hc w (by dsimp only [Addr] at *; omega) h2⟩
+  · rw [h.hand_iff c]
+    exact and_congr_right fun hc => by rw [(hk.fields hc.header).used]
 
 /-! ## A copy into a block -/
 
