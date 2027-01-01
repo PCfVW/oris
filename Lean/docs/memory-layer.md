@@ -410,7 +410,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 4a ✅ | The free tree on memory: the write-back's two obligations (§2), and `insert_counted` and `erase_counted` keep the tree, its groups and its keys (§14) (2027-01-01, PR #50) | The heap layer's transfer theorems used |
 | 4b ✅ | `Inv`'s store, tree and list parts; theorems 4 and 5 (§15) (2027-01-01, PR #51) | The `Tree` doc comments of `tree.rs` and `tree.zig` corrected |
 | 5 ✅ | Theorem 6, with the tree searches' pointer proofs (§16) (2027-01-01, PR #52) | `extract_aligned`'s comments in `tree.rs` and `tree.zig` corrected |
-| 6a ✅ | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems; no leak (§17) (2027-01-01) | `README.md`'s "no theorem states that induction" removed |
+| 6a ✅ | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems; no leak (§17) (2027-01-01, PR #53) | `README.md`'s "no theorem states that induction" removed |
 | 6b | Theorems 7 and 8 for `realloc`, `realloc_aligned`, `resize`: `realloc` keeps the data; the routing lemma (decision 1) | — |
 | 7 | Theorem 9 | — |
 
@@ -1453,7 +1453,7 @@ without it at the start: both theorems now have one. Applied nits: one lemma per
 
 ## 17. Step 6a: plan and as built
 
-*Planned and built 2027-01-01.*
+*Planned and built 2027-01-01 (PR #53).*
 
 **Goal.** Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write, then the
 headline theorem for them: from an empty `Tree`, `Inv` holds after any sequence of these that meets
