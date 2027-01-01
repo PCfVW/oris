@@ -367,7 +367,7 @@ One pull request per step, each finished as `CONVENTIONS.md` § *Finishing a ste
 | 2b ✅ | The cross-check (§6, question 2), in CI (2026-12-29) | Every trace of the corpus replays to its record's tree lines |
 | 3a ✅ | Theorem 3, the list ring; the read-after-write lemmas (§11) (2026-12-31) | — |
 | 3b-i ✅ | The tiling of one arena; theorem 2 for `link_after`, `split_block`, `shift_block`, `unlink` and the flag writes (§12) (2026-12-31, PR #48) | — |
-| 3b-ii ✅ | Theorem 2 for `add_block`; `Inv`'s layout parts over every arena, each primitive lifted to them; `grow` (§13) (2027-01-01) | — |
+| 3b-ii ✅ | Theorem 2 for `add_block`; `Inv`'s layout parts over every arena, each primitive lifted to them; `grow` (§13) (2027-01-01, PR #49) | — |
 | 4 | `Inv`'s store, tree and list parts; theorems 4 and 5; the write-back's obligations | The heap layer's transfer theorems used |
 | 5 | Theorem 6, with the tree searches' pointer proofs | — |
 | 6a | Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write; the induction, with its `_needs_` theorems | `README.md`'s "no theorem states that induction" removed |
@@ -937,7 +937,7 @@ instance and `hdrLinked_cons_cons`; `cexArena`'s doc names its theorems; the dep
 
 ## 13. Step 3b-ii: plan and as built
 
-*Planned and built 2027-01-01. The plan as agreed, then "As built".*
+*Planned and built 2027-01-01, PR #49. The plan as agreed, then "As built".*
 
 **Goal.** Theorem 2 of §4 for `add_block`, which completes it, and the layout part of `Inv`
 (§3) over every arena at once: `split`, `shift`, `merge`, the flag writes and `grow` keep it.
