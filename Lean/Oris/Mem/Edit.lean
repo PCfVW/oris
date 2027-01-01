@@ -921,7 +921,18 @@ theorem copyWords_inv {s : State σ} {as : List Arena} {xs hand : List Addr} {b 
 The conditions on sizes and offsets are those of `splitBlock_tiled` and `shiftBlock_tiled`, whose
 `_needs_` theorems are in `Mem/Tiled.lean`. `grow_inv`'s are `grow_spec`'s: `Mem/Layout.lean` shows
 its size and its disjoint answer needed, and says why the answer's page and bound have none. Below
-are the conditions on the stores. -/
+are the conditions on the stores, and on the order of a copy. `copyWords_inv`'s conditions are
+`write_inv`'s, for each word. -/
+
+/-- Words for `copyWords_rd_needs_order`: 1 at address 0, 2 at address 8. -/
+private noncomputable def cexWords : Mem := fun a => if a = 0 then 1 else if a = 8 then 2 else 0
+
+/-- **`copyWords_rd` needs the order of the ranges**: copying two words one word up, the first write
+overwrites the second word before it is read. -/
+theorem copyWords_rd_needs_order :
+    ¬ ((8 : Nat) ≤ 0 ∨ 0 + 8 * 2 ≤ 8) ∧
+      rd (copyWords cexWords 8 0 2) (8 + 8 * 1) ≠ rd cexWords (0 + 8 * 1) :=
+  ⟨by decide, by decide +kernel⟩
 
 /-- `split_inv_needs_unstored`'s state before its one `attach`: 65552 (size 304), free and cached;
 the rest used. -/

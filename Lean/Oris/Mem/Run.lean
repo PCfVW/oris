@@ -486,12 +486,13 @@ theorem run_good {fuel : Nat} {ops : List Op} (ha : Allowed fuel (World.empty : 
 For each, a run from the empty tree, computed by the kernel, whose operations all meet their
 contract, and one more operation that does not, after which `Good` no longer holds. -/
 
-/-- The world after the operations `ops` from an empty tree. For the theorems below. -/
-private noncomputable def cexRun (ops : List Op) : World Mem :=
+/-- The world after the operations `ops` from an empty tree. For the theorems below, and
+`Mem/Router.lean`'s. -/
+noncomputable def cexRun (ops : List Op) : World Mem :=
   (run 10 (World.empty : World Mem) ops).getD World.empty
 
 /-- A run whose operations meet their contract leads to a `Good` world. -/
-private theorem cexRun_good {ops : List Op} (ha : Allowed 10 (World.empty : World Mem) ops)
+theorem cexRun_good {ops : List Op} (ha : Allowed 10 (World.empty : World Mem) ops)
     (hf : 3 * ops.length ≤ 10) : Good (cexRun ops) := by
   obtain ⟨w, e, h⟩ := run_good ha hf
   unfold cexRun; rw [e]; exact h
@@ -583,5 +584,132 @@ theorem run_good_needs_answer :
   · have := (h 65536 65008 rfl (by decide +kernel)).apart (65536, 65536) (by decide +kernel)
     exact absurd this (by decide +kernel)
   · exact absurd h.once (by decide +kernel)
+
+/-! ### `realloc`, `realloc_aligned` and `resize` -/
+
+/-- The state of the theorems below: one live allocation of 100 bytes, at 65568. -/
+theorem cexOne_good : Good (cexRun [.alloc (some 65536) 100]) :=
+  cexRun_good ⟨meets_first (by decide +kernel), fun _ _ => trivial⟩ (by decide)
+
+/-- `cexOne_good`'s allocation. -/
+theorem cexOne_live : (cexRun [.alloc (some 65536) 100]).live = [(65568, 100)] := by decide +kernel
+
+/-- Two allocations, of 100 bytes at 65568 and of `n` bytes after it. -/
+theorem cexTwo_good (n : Usize) : Good (cexRun [.alloc (some 65536) 100, .alloc none n]) :=
+  cexRun_good ⟨meets_first (by decide +kernel), fun _ _ => ⟨fun _ _ e => (by cases e),
+    fun _ _ => trivial⟩⟩ (by simp)
+
+/-- One allocation, freed. -/
+private theorem cexFreed_good : Good (cexRun [.alloc (some 65536) 100, .free 65568]) :=
+  cexRun_good ⟨meets_first (by decide +kernel), fun w' h => ⟨⟨100, by
+    rw [live_of_step h (L := [(65568, 100)]) (by decide +kernel)]; simp⟩, fun _ _ => trivial⟩⟩
+    (by decide)
+
+/-- Nothing is live in `cexFreed_good`'s world. -/
+private theorem cexFreed_live {p : Addr} :
+    ¬ ∃ n, (p, n) ∈ (cexRun [.alloc (some 65536) 100, .free 65568]).live := fun ⟨n, hn⟩ => by
+  rw [show (cexRun [.alloc (some 65536) 100, .free 65568]).live = [] by decide +kernel] at hn
+  simp at hn
+
+/-- **The headline theorem needs `realloc`'s pointer live.** Shrinking a freed allocation "returns"
+it, and its block stays free. -/
+theorem run_good_needs_live_realloc :
+    let w := cexRun [.alloc (some 65536) 100, .free 65568]
+    Good w ∧ ¬ Meets w (.realloc none 65568 48) ∧
+      ∃ w', step 10 w (.realloc none 65568 48) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexFreed_good, fun h => cexFreed_live h.1, _, step_some (by decide +kernel),
+    fun ⟨_, _, h⟩ => ?_⟩
+  have := (h.live (65568, 48) (by decide +kernel)).used
+  exact absurd this (by decide +kernel)
+
+/-- **The headline theorem needs `realloc_aligned`'s pointer live**, as
+`run_good_needs_live_realloc`. -/
+theorem run_good_needs_live_reallocAligned :
+    let w := cexRun [.alloc (some 65536) 100, .free 65568]
+    Good w ∧ ¬ Meets w (.reallocAligned none 65568 48 16) ∧ (16 : Usize) ≠ 0 ∧
+      ∃ w', step 10 w (.reallocAligned none 65568 48 16) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexFreed_good, fun h => cexFreed_live h.1, by decide, _, step_some (by decide +kernel),
+    fun ⟨_, _, h⟩ => ?_⟩
+  have := (h.live (65568, 48) (by decide +kernel)).used
+  exact absurd this (by decide +kernel)
+
+/-- **The headline theorem needs `resize`'s pointer live**, as `run_good_needs_live_realloc`. -/
+theorem run_good_needs_live_resize :
+    let w := cexRun [.alloc (some 65536) 100, .free 65568]
+    Good w ∧ ¬ Meets w (.resize 65568 48) ∧
+      ∃ w', step 10 w (.resize 65568 48) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexFreed_good, cexFreed_live, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  have := (h.live (65568, (size (cexRun [.alloc (some 65536) 100, .free 65568]).s.m 65552).toNat)
+    (by decide +kernel)).used
+  exact absurd this (by decide +kernel)
+
+/-- **The headline theorem needs writes at addresses of words.** The program writes 7 at 65572, 4
+bytes into its allocation, where the model keeps it apart from the words at 65568 and 65576. Moving
+the allocation copies those two, and the 7 is not at its new place. -/
+theorem run_good_needs_word :
+    let w := cexRun [.alloc (some 65536) 100, .alloc none 100]
+    Good w ∧ (∃ p n, (p, n) ∈ w.live ∧ p ≤ 65572 ∧ 65572 < p + n) ∧ ¬ Meets w (.write 65572 7) ∧
+      ∃ w₁ w₂, step 10 w (.write 65572 7) = some w₁ ∧
+        step 10 w₁ (.realloc none 65568 1000) = some w₂ ∧ (65824, 1000) ∈ w₂.live ∧
+        w₂.wrote 65828 = some 7 ∧ rd w₂.s.m 65828 ≠ 7 := by
+  refine ⟨cexTwo_good 100, ⟨65568, 100, by decide +kernel, by decide, by decide⟩,
+    fun h => absurd h.1 (by decide), _, _, step_some (by decide +kernel),
+    step_some (by decide +kernel), by decide +kernel, by decide +kernel, by decide +kernel⟩
+
+/-- **The headline theorem needs `realloc_aligned`'s alignment not 0**: the fallback is
+`alloc_aligned`, and returns the address `2^64`, as in `allocAligned_spec_needs_nonzero`. -/
+theorem run_good_needs_nonzero_reallocAligned :
+    let w := cexRun [.alloc (some 65536) 100, .alloc none 100]
+    Good w ∧ (65568, 100) ∈ w.live ∧
+      (∀ base sz, some 131072 = some base → normalizeSize 1000 = some sz →
+        sz.toNat + (0 : Usize).toNat ≤ MAX_ALLOCATION.toNat →
+        OsAnswer base (growSize (sz + 0)).toNat (mapped w.s.log)) ∧
+      ¬ Meets w (.reallocAligned (some 131072) 65568 1000 0) ∧
+      ∃ w', step 10 w (.reallocAligned (some 131072) 65568 1000 0) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexTwo_good 100, by decide +kernel, fun base sz e hs _ => ?_, fun h => h.2.1 rfl, _,
+    step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  · cases e
+    rw [show normalizeSize 1000 = some 1008 by decide +kernel] at hs
+    cases hs
+    exact ⟨by decide, by decide +kernel, by decide +kernel⟩
+  · have := h.live (18446744073709551616, 1000) (by decide +kernel)
+    exact absurd (h.inv.layout.header_bounds this.real.header).2.2 (by decide)
+
+/-- **The headline theorem needs the OS's answer to `realloc` disjoint from what is mapped.** The OS
+answers 65536 again, and the new allocation lands on the old one, which `realloc` then frees. -/
+theorem run_good_needs_answer_realloc :
+    let w := cexRun [.alloc (some 65536) 100]
+    Good w ∧ (65568, 100) ∈ w.live ∧
+      OsAnswer 65536 (growSize 66000).toNat [] ∧ normalizeSize 66000 = some 66000 ∧
+      ¬ Meets w (.realloc (some 65536) 65568 66000) ∧
+      ∃ w', step 10 w (.realloc (some 65536) 65568 66000) = some w' ∧ ¬ Good w' := by
+  refine ⟨cexOne_good, by decide +kernel, ⟨by decide, by decide +kernel, by simp⟩,
+    by decide +kernel, fun h => ?_, _, step_some (by decide +kernel), fun ⟨_, _, h⟩ => ?_⟩
+  · have := (h.2 65536 66000 rfl (by decide +kernel)).apart (65536, 65536) (by decide +kernel)
+    exact absurd this (by decide +kernel)
+  · have := (h.live (65568, 66000) (by decide +kernel)).used
+    exact absurd this (by decide +kernel)
+
+/-- **The alignment clause of `reallocAligned_spec` needs an aligned pointer**: shrinking returns
+the pointer as it is, here 32 past a multiple of 64. The router never makes this call
+(`reallocAligned_only`). -/
+theorem reallocAligned_spec_needs_aligned :
+    let w := cexRun [.alloc (some 65536) 100]
+    Good w ∧ Meets w (.reallocAligned none 65568 48 64) ∧ (64 : Usize).toNat = 2 ^ 6 ∧
+      ¬ 65568 % (64 : Usize).toNat = 0 ∧
+      (reallocAligned 10 none 65568 48 64 w.s).map Prod.fst = some (some 65568) :=
+  ⟨cexOne_good, ⟨⟨100, by rw [cexOne_live]; simp⟩, by decide, fun _ _ e => by cases e⟩, by decide,
+    by decide, by decide +kernel⟩
+
+/-- **The alignment clause of `reallocAligned_spec` needs a power of two**: 300 bytes aligned to 48
+come back at 65792, 32 past a multiple of 48, though the pointer passed is one. -/
+theorem reallocAligned_spec_needs_power :
+    let w := cexRun [.alloc (some 65536) 100, .alloc none 16]
+    Good w ∧ Meets w (.reallocAligned none 65568 300 48) ∧ (¬ ∃ k, (48 : Usize).toNat = 2 ^ k) ∧
+      65568 % (48 : Usize).toNat = 0 ∧
+      (reallocAligned 10 none 65568 300 48 w.s).map Prod.fst = some (some 65792) ∧
+      ¬ 65792 % (48 : Usize).toNat = 0 :=
+  ⟨cexTwo_good 16, ⟨⟨100, by decide +kernel⟩, by decide, fun _ _ e => by cases e⟩, not_power_48,
+    by decide, by decide +kernel, by decide⟩
 
 end Oris.Mem

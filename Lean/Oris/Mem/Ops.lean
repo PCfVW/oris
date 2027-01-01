@@ -779,6 +779,15 @@ private theorem first_answer {align : Usize} (h : growSize (112 + align) = 65536
   rw [h]
   exact ⟨by decide, by decide, by simp⟩
 
+/-- 48 is no power of two. Also for `Mem/Run.lean`'s and `Mem/Router.lean`'s theorems. -/
+theorem not_power_48 : ¬ ∃ k, (48 : Usize).toNat = 2 ^ k := fun ⟨k, hk⟩ => by
+  change 48 = 2 ^ k at hk
+  by_cases h : k < 6
+  · have : ∀ k < 6, 48 ≠ 2 ^ k := by decide
+    exact this k h hk
+  · have := Nat.pow_le_pow_right (n := 2) (by decide) (Nat.le_of_not_lt h)
+    omega
+
 /-- **The alignment clause of `allocAligned_spec` needs a power of two.** From an empty tree, 100
 bytes aligned to 48 come back at 65600, 32 past a multiple of 48. -/
 theorem allocAligned_spec_needs_power :
@@ -788,15 +797,9 @@ theorem allocAligned_spec_needs_power :
         OsAnswer base (growSize (sz + 48)).toNat (([] : List Arena).map Arena.span)) ∧
       (State.empty : State Mem).indexed.length + 2 ≤ 2 ∧ (¬ ∃ k, (48 : Usize).toNat = 2 ^ k) ∧
       ∃ s', allocAligned 2 (some 65536) 100 48 (State.empty : State Mem) = some (some 65600, s') ∧
-        ¬ 65600 % (48 : Usize).toNat = 0 := by
-  refine ⟨inv_empty, by decide, fun b sz e hs _ => first_answer (by decide +kernel) b sz e hs,
-    Nat.le_refl _, fun ⟨k, hk⟩ => ?_, _, rfl, by decide⟩
-  change 48 = 2 ^ k at hk
-  by_cases h : k < 6
-  · have : ∀ k < 6, 48 ≠ 2 ^ k := by decide
-    exact this k h hk
-  · have := Nat.pow_le_pow_right (n := 2) (by decide) (Nat.le_of_not_lt h)
-    omega
+        ¬ 65600 % (48 : Usize).toNat = 0 :=
+  ⟨inv_empty, by decide, fun b sz e hs _ => first_answer (by decide +kernel) b sz e hs,
+    Nat.le_refl _, not_power_48, _, rfl, by decide⟩
 
 /-- **`allocAligned_spec` needs an alignment that is not 0.** From an empty tree, with alignment 0,
 the gap wraps to `2^64 - 65568`, and the payload returned, at `2^64`, is no block's. -/

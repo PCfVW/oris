@@ -1185,4 +1185,48 @@ theorem reallocAligned_spec {s : State σ} {as : List Arena} {xs : List Addr} {f
             exact ⟨_, s', as', xs', run2, hI2, by omega,
               (fun q k e hk _ => hal q k e hk), hM⟩
 
+/-! ## The invariant is needed
+
+Runs of the model, computed by the kernel. The conditions on the pointer, the alignment and the OS's
+answer have theirs in `Mem/Run.lean`. -/
+
+/-- After a shrink of `cexUsed`'s block, in use and cached: `attach` has moved it to the tree, still
+in use. -/
+private theorem not_inv_used {s' : State Mem} (hx : 65568 ∈ s'.indexed)
+    (hu : used s'.m 65552 = true) : ¬ ∃ as' xs', Inv s' as' xs' [] := fun ⟨_, _, hI⟩ => by
+  rw [(hI.free (b := 65552) (List.mem_append_left _ (List.mem_append_left _
+    (List.mem_append_right _ (List.mem_map.2 ⟨65568, hx, rfl⟩))))).2] at hu
+  cases hu
+
+/-- The live payload of the three theorems below. -/
+private theorem cexUsed_payload : Payload cexUsed.m [⟨65536, 65536, [65552]⟩] 65568 48 :=
+  ⟨rfl, real_iff.2 (by decide +kernel), by decide +kernel, by decide +kernel⟩
+
+/-- **`resize_spec` needs the invariant**: with the block in use cached already, shrinking it caches
+its remainder and puts the block itself in the tree. -/
+theorem resize_spec_needs_inv :
+    (¬ ∃ xs hand, Inv cexUsed [⟨65536, 65536, [65552]⟩] xs hand) ∧
+      Payload cexUsed.m [⟨65536, 65536, [65552]⟩] 65568 48 ∧ cexUsed.indexed.length + 1 ≤ 1 ∧
+      ∃ z s', resize 1 65568 400 cexUsed = some (z, s') ∧ ¬ ∃ as' xs', Inv s' as' xs' [] :=
+  ⟨cexUsed_not_inv, cexUsed_payload, by decide +kernel, _, _, rfl,
+    not_inv_used (by decide +kernel) (by decide +kernel)⟩
+
+/-- **`realloc_spec` needs the invariant**, as `resize_spec_needs_inv`. -/
+theorem realloc_spec_needs_inv :
+    (¬ ∃ xs hand, Inv cexUsed [⟨65536, 65536, [65552]⟩] xs hand) ∧
+      Payload cexUsed.m [⟨65536, 65536, [65552]⟩] 65568 48 ∧ cexUsed.indexed.length + 2 ≤ 2 ∧
+      ∃ r s', realloc 2 none 65568 400 cexUsed = some (r, s') ∧ ¬ ∃ as' xs', Inv s' as' xs' [] :=
+  ⟨cexUsed_not_inv, cexUsed_payload, by decide +kernel, _, _, rfl,
+    not_inv_used (by decide +kernel) (by decide +kernel)⟩
+
+/-- **`reallocAligned_spec` needs the invariant**, as `resize_spec_needs_inv`, with alignment 16. -/
+theorem reallocAligned_spec_needs_inv :
+    (¬ ∃ xs hand, Inv cexUsed [⟨65536, 65536, [65552]⟩] xs hand) ∧
+      Payload cexUsed.m [⟨65536, 65536, [65552]⟩] 65568 48 ∧ (16 : Usize) ≠ 0 ∧
+      cexUsed.indexed.length + 3 ≤ 3 ∧
+      ∃ r s', reallocAligned 3 none 65568 400 16 cexUsed = some (r, s') ∧
+        ¬ ∃ as' xs', Inv s' as' xs' [] :=
+  ⟨cexUsed_not_inv, cexUsed_payload, by decide, by decide +kernel, _, _, rfl,
+    not_inv_used (by decide +kernel) (by decide +kernel)⟩
+
 end Oris.Mem

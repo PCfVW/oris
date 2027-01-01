@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
-import Oris.Mem.Realloc
+import Oris.Mem.Run
 import Oris.Mem.Route
 
 /-!
@@ -350,5 +350,113 @@ theorem Orisnik.reallocAligned_spec {s : State σ} {as : List Arena} {xs : List 
         exact copyBytes_rd s₁.m (by dsimp only [Addr] at *; omega)
           (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
           (hc1.2.2 i h2 (by omega))
+
+/-! ## Each condition is needed
+
+Runs of the model, computed by the kernel. The invariant, the live pointer and the OS's answer are
+those of `reallocAligned_spec` and `allocAligned_spec`, which the router calls, with their theorems
+in `Mem/Realloc.lean`, `Mem/Ops.lean` and `Mem/Run.lean`. -/
+
+/-- Words for the three theorems below: 1 at 0, `2^32 + 2` at 8. -/
+private noncomputable def cexBytes : Mem :=
+  fun a => if a = 0 then 1 else if a = 8 then 4294967298 else 0
+
+/-- **`copyBytes_rd` needs a destination at a word**: at 4 (and so in the word at 4, which the model
+keeps apart from the word at 0), the byte copied is not read back. -/
+theorem copyBytes_rd_needs_dst :
+    ¬ 4 % 8 = 0 ∧ 8 % 8 = 0 ∧ (4 + 1 ≤ 8 ∨ 8 + 1 ≤ 4) ∧
+      byteAt (copyBytes cexBytes 4 8 1) (4 + 0) ≠ byteAt cexBytes (8 + 0) :=
+  ⟨by decide, by decide, by decide, by decide +kernel⟩
+
+/-- **`copyBytes_rd` needs a source at a word**: the byte at 12 is in the word at 8. -/
+theorem copyBytes_rd_needs_src :
+    0 % 8 = 0 ∧ ¬ 12 % 8 = 0 ∧ (0 + 1 ≤ 12 ∨ 12 + 1 ≤ 0) ∧
+      byteAt (copyBytes cexBytes 0 12 1) (0 + 0) ≠ byteAt cexBytes (12 + 0) :=
+  ⟨by decide, by decide, by decide, by decide +kernel⟩
+
+/-- **`copyBytes_rd` needs ranges that do not overlap**: 16 bytes from 0 to 8. -/
+theorem copyBytes_rd_needs_apart :
+    8 % 8 = 0 ∧ 0 % 8 = 0 ∧ ¬ (8 + 16 ≤ 0 ∨ 0 + 16 ≤ 8) ∧
+      byteAt (copyBytes cexBytes 8 0 16) (8 + 8) ≠ byteAt cexBytes (0 + 8) :=
+  ⟨by decide, by decide, by decide, by decide +kernel⟩
+
+/-- **The routing lemma needs a power of two**: 12 does not divide 16, but `16 & 11` is 0, and the
+router calls `Tree::realloc_aligned`. Here with a size above `MAX_ALLOCATION`, which it refuses. -/
+theorem reallocAligned_only_needs_power :
+    let tree : Nat → Option Addr → Addr → Usize → Usize → M Mem (Option Addr) :=
+      fun _ _ _ _ _ _ => none
+    let bk : Buckets := ⟨fun _ => false, none, 0⟩
+    (¬ ∃ k, (12 : Usize).toNat = 2 ^ k) ∧ ¬ 16 % (12 : Usize).toNat = 0 ∧
+      reallocAlignedVia tree 1 none bk (some 16) (BitVec.allOnes 64) 12 ≠
+        Orisnik.reallocAligned 1 none bk (some 16) (BitVec.allOnes 64) 12 := by
+  refine ⟨fun ⟨k, hk⟩ => ?_, by decide, fun e => ?_⟩
+  · change 12 = 2 ^ k at hk
+    by_cases h : k < 4
+    · have : ∀ k < 4, 12 ≠ 2 ^ k := by decide
+      exact this k h hk
+    · have := Nat.pow_le_pow_right (n := 2) (by decide) (Nat.le_of_not_lt h)
+      omega
+  · have e := congrArg Option.isSome (congrFun e State.empty)
+    exact absurd e (by decide +kernel)
+
+/-- A pointer that is no payload, 8, is not what `MovedBytes` describes. -/
+private theorem not_moved_eight {s s' : State Mem} {as as' : List Arena} {p : Addr} {size : Nat}
+    {why : Prop} : ¬ MovedBytes s as s' as' p size why (some 8) := fun h => by
+  cases h with
+  | payload hq _ _ _ _ => exact absurd hq.block (by decide)
+
+/-- **`Orisnik.reallocAligned_spec` needs a pointer of the tree**: for one in a bucket, the answer
+is the bucket path's, here 8. -/
+theorem Orisnik.reallocAligned_spec_needs_tree :
+    let w := cexRun [.alloc (some 65536) 100]
+    let bk : Buckets := ⟨fun _ => true, some 8, 0⟩
+    Good w ∧ (65568, 100) ∈ w.live ∧ ¬ bk.inBucket 65568 = false ∧ (16 : Usize).toNat = 2 ^ 4 ∧
+      (48 : Usize) ≠ 0 ∧ 65568 % (16 : Usize).toNat = 0 ∧
+      ∃ r s', Orisnik.reallocAligned 10 none bk (some 65568) 48 16 w.s = some (r, s') ∧
+        ∀ as as' why, ¬ MovedBytes w.s as s' as' 65568 48 why r :=
+  ⟨cexOne_good, by rw [cexOne_live]; simp, by decide, by decide, by decide, by decide, _, _, rfl,
+    fun _ _ _ => not_moved_eight⟩
+
+/-- **`Orisnik.reallocAligned_spec` needs its `hd`**: a pointer that 64 does not divide, and a small
+size. `Orisnik::alloc_aligned` answers from a bucket, here 8. -/
+theorem Orisnik.reallocAligned_spec_needs_answer :
+    let w := cexRun [.alloc (some 65536) 100]
+    let bk : Buckets := ⟨fun _ => false, some 8, 0⟩
+    Good w ∧ (65568, 100) ∈ w.live ∧ bk.inBucket 65568 = false ∧ (64 : Usize).toNat = 2 ^ 6 ∧
+      (48 : Usize) ≠ 0 ∧ ¬ (65568 % (64 : Usize).toNat = 0 ∨ isSmallAllocation 48 = false ∨
+        MAX_SMALL_ALLOCATION < (64 : Usize)) ∧
+      ∃ r s', Orisnik.reallocAligned 10 none bk (some 65568) 48 64 w.s = some (r, s') ∧
+        ∀ as as' why, ¬ MovedBytes w.s as s' as' 65568 48 why r :=
+  ⟨cexOne_good, by rw [cexOne_live]; simp, by decide, by decide, by decide, by decide, _, _, rfl,
+    fun _ _ _ => not_moved_eight⟩
+
+/-- **`Orisnik.reallocAligned_spec` needs a size that is not 0**: `realloc_aligned` to 0 frees the
+block and returns `None`, and the cache is not as it was. -/
+theorem Orisnik.reallocAligned_spec_needs_nonzero :
+    let w := cexRun [.alloc (some 65536) 100]
+    let bk : Buckets := ⟨fun _ => false, none, 0⟩
+    Good w ∧ (65568, 100) ∈ w.live ∧ bk.inBucket 65568 = false ∧ (16 : Usize).toNat = 2 ^ 4 ∧
+      65568 % (16 : Usize).toNat = 0 ∧
+      ∃ r s', Orisnik.reallocAligned 10 none bk (some 65568) 0 16 w.s = some (r, s') ∧
+        ∀ as as' why, ¬ MovedBytes w.s as s' as' 65568 (0 : Usize).toNat why r := by
+  refine ⟨cexOne_good, by rw [cexOne_live]; simp, by decide, by decide, by decide, _, _, rfl,
+    fun _ _ _ h => ?_⟩
+  have key : ∀ {s s' : State Mem} {as as' : List Arena} {p : Addr} {n : Nat} {why : Prop},
+      MovedBytes s as s' as' p n why none → s'.mr = s.mr := fun h => by
+    cases h with
+    | refused _ _ h _ _ _ => exact h
+  exact absurd (key h) (by decide +kernel)
+
+/-- **The alignment clause of `Orisnik.reallocAligned_spec` needs a power of two**: 300 bytes
+aligned to 48 come back at 65792, as in `reallocAligned_spec_needs_power`. -/
+theorem Orisnik.reallocAligned_spec_needs_power :
+    let w := cexRun [.alloc (some 65536) 100, .alloc none 16]
+    let bk : Buckets := ⟨fun _ => false, none, 0⟩
+    Good w ∧ (65568, 100) ∈ w.live ∧ bk.inBucket 65568 = false ∧
+      (¬ ∃ k, (48 : Usize).toNat = 2 ^ k) ∧ (300 : Usize) ≠ 0 ∧ 65568 % (48 : Usize).toNat = 0 ∧
+      (Orisnik.reallocAligned 10 none bk (some 65568) 300 48 w.s).map Prod.fst =
+        some (some 65792) ∧ ¬ 65792 % (48 : Usize).toNat = 0 :=
+  ⟨cexTwo_good 16, by decide +kernel, by decide, not_power_48, by decide, by decide,
+    by decide +kernel, by decide⟩
 
 end Oris.Mem
