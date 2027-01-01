@@ -163,13 +163,18 @@ fn shiftBlock(bl: *BlockHeader, offs: usize) *BlockHeader {
 /// `mSmallFreeList`, `mTotalAllocatedSizeTree`, and the free `tree_*` methods).
 ///
 /// # Invariants
+/// The first two hold between operations. While one runs, it may also hold free blocks
+/// that are in no store yet, or no longer (*in hand*: detached, just split off or just
+/// freed), and of two free neighbours at least one is such a block.
 /// - Every currently-free block is indexed in exactly one place: `mr_free_block`,
 ///   or `free_tree` (size `>` `MAX_SMALL_ALLOCATION`), or `small_free_list` (size
 ///   `<=` `MAX_SMALL_ALLOCATION`) — never more than one, and never none while
 ///   unused. `attach`/`detach` are the only crossing points between these three.
-/// - No two physically-adjacent blocks are ever both free: every path that frees
-///   or splits a block runs it through `coalesceBlock` first, so a free block's
-///   `prev`/`next()` are always themselves either used or a fence.
+/// - No two physically-adjacent blocks are both free, so a free block's `prev`/`next()`
+///   are always themselves either used or a fence. A block that is freed, or split off
+///   where its next neighbour may be free, goes through `coalesceBlock` before `attach`.
+///   The other split-off remainders and alignment gaps are attached directly: their
+///   neighbours are used, or in hand and about to be used.
 /// - `allocated_bytes` is exactly the sum of `size` arguments passed to
 ///   `systemAlloc` minus those passed to `systemFree` — the total bytes this
 ///   `Tree` currently has mapped from the OS.
@@ -247,7 +252,9 @@ pub fn Tree(comptime config: Config) type {
         /// from whichever index it was in. Returns the (possibly different) block
         /// header now representing the merged span. Ports `allocator::coalesce_block`.
         ///
-        /// `bl` must be live, unused, and attached to a live physical chain.
+        /// `bl` must be live, unused, and attached to a live physical chain. It must be in
+        /// none of the three stores, and a free neighbour must be in one: it is detached
+        /// from there.
         fn coalesceBlock(self: *Self, bl: *BlockHeader) *BlockHeader {
             std.debug.assert(!bl.used());
             const nxt = bl.next();
@@ -441,8 +448,8 @@ pub fn Tree(comptime config: Config) type {
         /// the tree or small list first, then `bl` becomes the new MR-cached block.
         /// Ports `allocator::tree_attach`.
         ///
-        /// `bl` must be live and unused, or `null` (used by `purge` to flush the MR
-        /// cache without installing a new block).
+        /// `bl` must be live, unused and in none of the three stores, or `null` (used by
+        /// `purge` to flush the MR cache without installing a new block).
         fn attach(self: *Self, bl: ?*BlockHeader) void {
             if (self.mr_free_block) |last| {
                 const size = last.size();

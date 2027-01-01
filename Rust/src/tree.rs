@@ -157,13 +157,18 @@ unsafe fn shift_block(bl: *mut BlockHeader, offs: usize) -> *mut BlockHeader {
 /// `mSmallFreeList`, `mTotalAllocatedSizeTree`, and the free `tree_*` methods).
 ///
 /// # Invariants
+/// The first two hold between operations. While one runs, it may also hold free blocks
+/// that are in no store yet, or no longer (*in hand*: detached, just split off or just
+/// freed), and of two free neighbours at least one is such a block.
 /// - Every currently-free block is indexed in exactly one place: `mr_free_block`, or
 ///   `free_tree` (size `>` [`MAX_SMALL_ALLOCATION`]), or `small_free_list` (size `<=`
 ///   [`MAX_SMALL_ALLOCATION`]) — never more than one, and never none while unused.
 ///   [`Tree::attach`]/[`Tree::detach`] are the only crossing points between these three.
-/// - No two physically-adjacent blocks are ever both free: every path that frees or
-///   splits a block runs it through [`Tree::coalesce_block`] first, so a free block's
-///   `prev()`/`next()` are always themselves either used or a fence.
+/// - No two physically-adjacent blocks are both free, so a free block's `prev()`/`next()`
+///   are always themselves either used or a fence. A block that is freed, or split off
+///   where its next neighbour may be free, goes through [`Tree::coalesce_block`] before
+///   [`Tree::attach`]. The other split-off remainders and alignment gaps are attached
+///   directly: their neighbours are used, or in hand and about to be used.
 /// - `allocated_bytes` is exactly the sum of `size` arguments passed to
 ///   [`Tree::system_alloc`] minus those passed to [`Tree::system_free`] — the total
 ///   bytes this `Tree` currently has mapped from the OS.
@@ -295,7 +300,8 @@ impl Tree {
     /// representing the merged span. Ports `allocator::coalesce_block`.
     ///
     /// # Safety
-    /// `bl` must be live, unused, and attached to a live physical chain.
+    /// `bl` must be live, unused, and attached to a live physical chain. It must be in none
+    /// of the three stores, and a free neighbour must be in one: it is detached from there.
     #[must_use]
     unsafe fn coalesce_block(&self, bl: *mut BlockHeader) -> *mut BlockHeader {
         // SAFETY: `bl` is live (this function's contract).
@@ -546,8 +552,8 @@ impl Tree {
     /// `allocator::tree_attach`.
     ///
     /// # Safety
-    /// `bl` must be live and unused, or `None` (used by [`Tree::purge`] to flush the
-    /// MR cache without installing a new block).
+    /// `bl` must be live, unused and in none of the three stores, or `None` (used by
+    /// [`Tree::purge`] to flush the MR cache without installing a new block).
     unsafe fn attach(&self, bl: Option<NonNull<BlockHeader>>) {
         if let Some(last) = self.mr_free_block.get() {
             // SAFETY: `last` is live (the MR cache only ever holds a live free block).
