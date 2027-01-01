@@ -1440,3 +1440,78 @@ not say of the cached block and the indexed nodes: it now does. `extract_spec`'s
 invariant needs no counterexample since the conclusion states it again, but the conclusion can hold
 without it at the start: both theorems now have one. Applied nits: one lemma per branch of
 `pred_or_succ`'s climb, and the wording of five docs.
+
+## 17. Step 6a: plan
+
+*Planned 2027-01-01.*
+
+**Goal.** Theorems 7 and 8 for `alloc`, `alloc_aligned`, `free` and the program's write, then the
+headline theorem for them: from an empty `Tree`, `Inv` holds after any sequence of these that meets
+the callers' contracts, and every word the program wrote in a live payload is still there. Added to
+the note's theorems: **nothing leaks**, every used block is a live allocation.
+
+**Decisions** (2027-01-01). One pull request. It includes the no-leak result, and corrects two
+inexact comments of `alloc_aligned`, in `tree.rs` and in its twin in `tree.zig` (comments only).
+
+**What planning found** (the note and the comments checked against the code):
+- The model's three operations agree with `tree.rs`.
+- §4's contract "a power of two above 8" asks too much: for 1, 2, 4 and 8 the offset is 0, every
+  payload being a multiple of 16. Theorem 9's hand calculation keeps its own assumption.
+- `shift` lengthens the block before it, which can be live. So step 4b's `UsedKept`, which keeps
+  the size, is too strong here. What holds: the block is still used, at least as large, and the
+  words of its old payload are the same.
+- The remainder is attached without coalescing. That is right because the found block's neighbours
+  are used. Once `alloc_aligned` has split the gap off, the previous one is free, so the lemma on
+  the common tail may assume only that the next one is used.
+- The two comments: the test `alignment_offs >= SPLIT_REMAINDER_MIN` is said to be `split_block`'s
+  size precondition, which comes from the block covering `size + alignment_offs`, with `size` at
+  least 40; and `extract_aligned` is said to return a block "freshly spliced" into a chain, when it
+  takes the block out of its store and leaves the chain alone.
+
+**Design.**
+- `Mem/Edit.lean`, new: the layout edits lifted to `Inv`. One lemma, `Inv.relayout`, carries the
+  stores to a new layout in which every stored block is as it was. From it, `split`, `shift`,
+  `set_used`, `set_unused`, `grow` and the program's write.
+- `Mem/Ops.lean`, new: `alloc_spec`, `allocAligned_spec`, `free_spec`. From `Inv s as xs []`, each
+  succeeds and keeps `Inv` and every other used block's data. The payload returned belongs to a
+  block that was not used, has at least the size asked, is aligned, and overlaps no used block's;
+  `None` comes only when the request is too large, or when nothing in the cache or the tree fits
+  and the OS refused. `coalesceBlock_spec` gains a clause: no block became used.
+- `Mem/Run.lean`, new: the program and the induction.
+```lean
+-- Sketch.
+inductive Op | alloc (os) (size) | allocAligned (os) (size align) | free (ptr) | write (a) (w)
+structure World σ where        -- ghost state beside the model's
+  s : State σ
+  live : List (Addr × Nat)     -- each live payload, with the size asked for
+  wrote : Addr → Option Word   -- the last word written there since the payload was allocated
+-- Meets w op: the contract. A live pointer; a power of two; a write inside a live payload; an OS
+--   answer on whole pages, disjoint from what the log says is mapped.
+theorem run_good : Allowed fuel empty ops → 2 * ops.length ≤ fuel →
+  ∃ w, run fuel ops empty = some w ∧ Good w
+```
+- `_needs_` theorems by runs: freeing twice, writing after a free, an alignment that is not a power
+  of two, an OS answer that overlaps an arena; for the lifted edits, a block that is in a store.
+
+**Risks, measured first.** (a) One lemma serves all six edits. (b) The kernel can run the
+counterexamples, several operations long. (c) `allocAligned`'s three branches unfold in one monadic
+term.
+
+**Commits.**
+1. `docs(lean): plan memory layer step 6a` (this section).
+2. `lean: the layout edits keep the invariant`, with risk (a).
+3. `lean: alloc keeps the invariant and every live payload`.
+4. `lean: alloc_aligned returns an aligned payload`, with risk (c).
+5. `lean: free returns the block to the stores`.
+6. `lean: the program's writes keep the invariant`.
+7. `lean: the induction over every run`, with the no-leak result.
+8. `lean: the _needs_ theorems of step 6a`, with risk (b).
+9. `docs: say where alloc_aligned's split precondition comes from` (`tree.rs`, `tree.zig`).
+10. `lean: step 6a consistency pass` (a fresh reviewer).
+11. `docs: memory layer step 6a`, then the pull request's number here.
+
+**Verification.** The gates of `Lean/CLAUDE.md`, before each commit; for commit 9, also those of
+the two ports that a comment can affect.
+
+**Not in this change.** `realloc`, `realloc_aligned`, `resize` and the routing lemma (step 6b);
+`purge` (step 7); any change to what the model computes or to the ports' code.
