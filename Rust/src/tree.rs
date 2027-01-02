@@ -108,8 +108,9 @@ unsafe fn split_block(bl: *mut BlockHeader, size: usize) {
     // `size_of::<BlockHeader>()` itself, so `split_point` stays 8-aligned.
     #[allow(clippy::cast_ptr_alignment)]
     let new_bl = split_point.cast::<BlockHeader>();
-    // SAFETY: `new_bl` is within `bl`'s own valid span (this function's contract);
-    // `bl` is live.
+    // SAFETY: `new_bl` is aligned, and its whole header fits in `bl`'s own payload, which
+    // has `SPLIT_REMAINDER_MIN` bytes left there (this function's contract), a multiple of 4
+    // from its end since both sizes are; `bl` and its successor are live.
     unsafe { BlockHeader::link_after(new_bl, bl) };
     // SAFETY: `new_bl` is live (just linked above).
     unsafe { BlockHeader::set_unused(new_bl) };
@@ -122,7 +123,8 @@ unsafe fn split_block(bl: *mut BlockHeader, size: usize) {
 ///
 /// # Safety
 /// `bl` must be live and attached to a live physical chain (live `prev()`/`next()`).
-/// `offs > 0`, and `bl.byte_add(offs)` must stay within `bl`'s own span (i.e.
+/// `offs` must be a positive multiple of `size_of::<BlockHeader>()`, and
+/// `bl.byte_add(offs)` must stay within `bl`'s own span (i.e.
 /// `offs <= BlockHeader::size(bl)`, though in practice always far smaller — see the
 /// alignment-offset call sites).
 #[must_use]
@@ -142,8 +144,10 @@ unsafe fn shift_block(bl: *mut BlockHeader, offs: usize) -> *mut BlockHeader {
     // such positions).
     #[allow(clippy::cast_ptr_alignment)]
     let bl = shifted.cast::<BlockHeader>();
-    // SAFETY: `bl` (the shifted position) is live (this function's contract); `prev`
-    // is live (was `bl`'s own predecessor before the unlink above, unaffected by it).
+    // SAFETY: `bl` (the shifted position) is aligned, and its whole header fits before the
+    // old successor, since `offs` is at most the old block's size, at a multiple of 4 from
+    // it (this function's contract). It lies in the payload of `prev`, which is live and
+    // took over the old block's span in the unlink above; so is that successor.
     unsafe { BlockHeader::link_after(bl, prev) };
     // SAFETY: `bl` is live.
     unsafe { BlockHeader::set_unused(bl) };
@@ -1667,7 +1671,7 @@ mod tests {
         );
     }
 
-    // `docs/errata/README.md` E12: a header or a tree node made in a free block's payload
+    // `docs/errata/README.md` E12: a header or a tree node made in a block's payload
     // must not read the bytes it replaces, which the program may never have initialised.
     // Only Miri sees such a read, so natively these tests check the results alone. Each of
     // the four short ones is for one place where such a word is replaced.
@@ -1803,7 +1807,8 @@ mod tests {
             };
             let alignment = 8_usize << random(8);
             let operation = random(12);
-            if live.is_empty() || operation < 4 {
+            let allocates = live.is_empty() || operation < 4;
+            if allocates {
                 let new = if operation % 2 == 0 {
                     tree.alloc(size)
                 } else {
@@ -1837,7 +1842,7 @@ mod tests {
                     _ => unsafe { tree.free(ptr) },
                 }
             }
-            if operation < 8 {
+            if allocates || operation < 8 {
                 if let Some(&ptr) = live.last() {
                     // SAFETY: `ptr` is a live allocation this `tree` produced.
                     let len = unsafe { payload_size(ptr) };

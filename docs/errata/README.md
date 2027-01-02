@@ -474,9 +474,10 @@ every release up to v0.3.2.
 
 **HPHA:** three places read bytes that belonged, or still belong, to the program:
 
-1. `block_header::link_after` (`hpha.h`), called by `split_block` and `shift_block`, makes a header in
-   the middle of a free block's payload. Its `next(...)` calls `size(size_t)`, which computes
-   `(mSizeAndFlags & 3) | size`: it keeps two flag bits of a header that was never written.
+1. `block_header::link_after` (`hpha.h`), called by `split_block` and `shift_block`, makes a header
+   in the middle of a block's payload: a free block's, or the program's own when a `realloc` shrinks
+   it. Its `next(...)` calls `size(size_t)`, which computes `(mSizeAndFlags & 3) | size`: it keeps
+   two flag bits of a header that was never written.
 2. `tree_attach` casts a free block's payload to a `free_node` without constructing it. Its insertion
    (`node_base::attach_to` or `link`) assigns `mParent`, and `ptr_bits::operator=` keeps the low two
    bits of the old word.
@@ -489,19 +490,22 @@ the bits the second one keeps are both set just after. But the compiler may assu
 never happens, so nothing is guaranteed.
 
 **Reproducer** (Miri, `-Zmiri-strict-provenance -Zmiri-tree-borrows`, as a test in a copy of
-`orisnik` 0.3.2), with `#[repr(C)] struct Padded(u64, u8)` filling the whole block:
+`orisnik` 0.3.2). "Filled" means with values of `#[repr(C)] struct Padded(u64, u8)`, whose last 7
+bytes are padding; "filled, padding first", of `#[repr(C)] struct Lead(u8, u64)`, as the word read in a
+tree node falls on the first half of a 16-byte value:
 
 | Program | Result |
 |---|---|
 | `alloc(4096)`, fill, `free`, `alloc(992)` | undefined behaviour in `split_block` |
 | `alloc(4096)`, fill, `free`, `alloc_aligned(4000, 64)` | undefined behaviour in `shift_block` |
-| three blocks of 512 bytes, the first filled, freed in turn | undefined behaviour in `attach_to` |
-| the same, the second filled | undefined behaviour in `link_into_chain` |
+| three blocks of 512 bytes with used blocks between them, the first filled, padding first; the three freed in turn | undefined behaviour in `attach_to` |
+| the same, the second filled, padding first | undefined behaviour in `link_into_chain` |
+| these two, filled with `Padded` | pass: the word read is a `u64` |
 | `alloc(70000)`, fill, `size` | undefined behaviour in `ptr_in_bucket` |
 | the first one, filled with initialised bytes | passes |
 
-Not run on the 2007 source, where C++ has no tool like Miri to show it, nor on `orisnitsa`, which has
-the same reads in `linkAfter`, `setSize` and `setParentPtr`.
+Not run on the 2007 source, nor on `orisnitsa`, which had the same reads, in `linkAfter` (through
+`setSize`) and in `attachTo` and `linkIntoChain` (through `setParentPtr`).
 
 **Ports:** both write the whole word of the new header or node (`init_next` and `init_parent` in
 `orisnik`, `initNext` and `initParent` in `orisnitsa`), and no longer update it. The plan, the search
@@ -516,9 +520,12 @@ refuses a read that is not proven initialised. The second, looking for others of
 fixing it, with random operations on uninitialised payloads under Miri. Neither the Lean model, whose
 memory always holds a value, nor the Miri tests, which never wrote padding, could show it.
 
-**Lean:** the model has no uninitialised memory, so it cannot state the defect. It states what the fix
-gives: `linkAfter_congr`, `attachTo_congr` and `linkIntoChain_congr` prove that what these functions
-leave does not depend on what the new header or node held.
+**Lean:** the model has no uninitialised memory, so it can state neither the defect nor its absence. It
+can state something weaker: what a function leaves does not depend on what the new header or node held.
+For `link_after` that is what the fix gives (`linkAfter_congr`): it is false of HPHA's, which keeps old
+bits. For a tree node it was true before the fix (`attachTo_congr`, `linkIntoChain_congr`): HPHA reads
+two old bits and then overwrites both. So these two theorems do not show that the tree's read is
+gone; Miri does, on the runs it makes.
 
 **Code:** `BlockHeader::init_next`, `NodeBase::init_parent` and their tests, and the same in Zig.
 

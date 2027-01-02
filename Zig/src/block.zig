@@ -106,13 +106,13 @@ pub const BlockHeader = extern struct {
     }
 
     /// The start of this block's payload — the address immediately after the
-    /// header.
+    /// header. Reads nothing of `this`, which may be a header being created.
     ///
-    /// `this` must be live, with at least `@sizeOf(BlockHeader)` bytes valid after
-    /// it (true for any block header ever installed by `tree.zig`).
+    /// `this` must point to `@sizeOf(BlockHeader)` bytes inside one allocation,
+    /// whatever they hold (true for any block header ever installed by `tree.zig`).
     pub fn mem(this: *BlockHeader) [*]u8 {
-        // SAFETY: `this` is a live `*BlockHeader` with at least `@sizeOf(BlockHeader)` bytes
-        // valid (function contract), so the single-item-to-many-item cast is in
+        // SAFETY: `this` points to `@sizeOf(BlockHeader)` bytes inside one allocation
+        // (function contract), so the single-item-to-many-item cast is in
         // bounds and the `+ @sizeOf(BlockHeader)` result is one-past the header, at
         // most the end of that valid span.
         const base: [*]u8 = @ptrCast(this);
@@ -161,7 +161,7 @@ pub const BlockHeader = extern struct {
     ///
     /// A deliberate deviation from HPHA (`docs/errata/README.md` E12), whose setter keeps
     /// the flag bits the word already holds. In a header being created, that word is still
-    /// bytes of a free block's payload, possibly uninitialised.
+    /// bytes of a block's payload, possibly uninitialised.
     ///
     /// `this` must be valid for writes of a `BlockHeader`, whatever bytes it holds.
     /// `target` must be at or after `this.mem()`, at a distance that is a multiple of 4.
@@ -218,8 +218,10 @@ pub const BlockHeader = extern struct {
     /// `this` is a header being created: its old bytes are not read, and its flag bits
     /// end up clear (see `initNext`).
     ///
-    /// `this` must be valid for writes of a `BlockHeader`, whatever bytes it holds, and
-    /// lie inside `link`'s span. `link` and `link`'s physical successor must be live.
+    /// `this` must be valid for writes of a `BlockHeader`, whatever bytes it holds. It
+    /// must lie inside `link`'s payload, and end at or before `link`'s physical
+    /// successor, at a distance that is a multiple of 4. `link` and that successor must
+    /// be live.
     pub fn linkAfter(this: *BlockHeader, link: *BlockHeader) void {
         this.prev = link;
         const link_next = link.next();

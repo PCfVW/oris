@@ -29,7 +29,8 @@ memory's laws (`LawfulWordMem`), so they hold for every representation.
   read-modify-write.
 - `unlink_frame`, `linkAfter_frame`: every word but the ones `BlockHeader::unlink` and
   `link_after` write reads as before; `hdr_of_rd` turns that into a header's fields.
-- `linkAfter_congr`: `link_after` does not depend on what the new header's words held.
+- `linkAfter_congr`: what `link_after` leaves does not depend on what the new header's words held;
+  it needs `link ≠ this` (`linkAfter_congr_needs_ne`).
 
 **How the proofs use them.** `simp (disch := (dsimp only [Addr, linkNextAddr] at *; omega))
 only [...]`: `omega` does not see through the abbreviation `Addr := Nat` (it ignores a goal `a ≠
@@ -270,14 +271,14 @@ theorem next_initNext_self (m : σ) (b : Addr) {n : Addr} (h1 : b + 16 ≤ n)
       (hdr_fields 0 _ (by rw [ht]; exact h4)).1
   rw [next_eq, hs, ht]; omega
 
-/-- `init_next` leaves the flag clear, under `next_setNext_self`'s conditions. -/
-theorem used_initNext_self (m : σ) (b : Addr) {n : Addr} (h1 : b + 16 ≤ n)
-    (h4 : (n - (b + 16)) % 4 = 0) (hlt : n < 2^64) : used (initNext m b n) b = false := by
+/-- `init_next` leaves the flag clear, for a distance that is a multiple of 4. -/
+theorem used_initNext_self (m : σ) (b : Addr) {n : Addr} (h4 : (n - (b + 16)) % 4 = 0) :
+    used (initNext m b n) b = false := by
   dsimp only [Addr] at *
-  have ht : (BitVec.ofNat 64 (n - mem b)).toNat = n - (b + 16) := by
-    rw [BitVec.toNat_ofNat, mem_eq]; exact Nat.mod_eq_of_lt (by omega)
+  have ht : (BitVec.ofNat 64 (n - mem b)).toNat % 4 = 0 := by
+    rw [BitVec.toNat_ofNat, mem_eq]; omega
   unfold used initNext
-  rw [LawfulWordMem.rd_wr_self, initNext_word, (hdr_fields 0 _ (by rw [ht]; exact h4)).2.1]
+  rw [LawfulWordMem.rd_wr_self, initNext_word, (hdr_fields 0 _ ht).2.1]
   decide
 
 /-! ### `set_used` and `set_unused` -/
@@ -390,50 +391,60 @@ theorem linkAfter_frame (m : σ) (this link : Addr)
   rw [rd_wr_of_ne h4, rd_wr_of_ne h3, rd_wr_of_ne h2, rd_wr_of_ne h1]
 
 /-- **`BlockHeader::link_after` does not depend on what the new header held**: from two memories
-that agree on every word but `this`'s two, it leaves the same memory, under `linkAfter_reads`'s
-conditions. In the code, those two words were the program's bytes, and HPHA's `link_after` uses
-`set_next`, which keeps the old flag (`used_setNext_self`; `docs/errata/README.md` E12). -/
+that agree on every word but `this`'s two, it leaves the same memory, wherever the headers are. In
+the code, those two words were the program's bytes. This is false of HPHA's `link_after`, whose
+`set_next` keeps the old flag bits (`used_setNext_self`; `docs/errata/README.md` E12). It says that
+the result does not depend on those words, not that they are never read: the model's memory always
+holds a value, so a read of an uninitialised word cannot be stated. -/
 theorem linkAfter_congr {m m' : σ} {this link : Addr}
-    (h : ∀ a, a ≠ this → a ≠ this + 8 → rd m' a = rd m a)
-    (hl : link + 16 ≤ this) (hn : this + 16 ≤ next m link)
-    (hn4 : (next m link - (this + 16)) % 4 = 0) (hlt : next m link < 2^64) (a : Addr) :
+    (h : ∀ a, a ≠ this → a ≠ this + 8 → rd m' a = rd m a) (hne : link ≠ this) (a : Addr) :
     rd (linkAfter m' this link) a = rd (linkAfter m this link) a := by
-  have hw : rd m' (link + 8) = rd m (link + 8) :=
-    h _ (by dsimp only [Addr] at *; omega) (by dsimp only [Addr] at *; omega)
-  have hnx' : next m' link = next m link := by unfold next size sfAddr; rw [hw]
-  -- the four writes, in full
-  have key : ∀ k : σ, next k link = next m link → rd k (link + 8) = rd m (link + 8) →
-      rd (linkAfter k this link) a =
-        if a = link + 8 then
-          Arith.hdrSetSize (rd m (link + 8)) (BitVec.ofNat 64 (this - mem link))
-        else if a = next m link then ofAddr this
-        else if a = this + 8 then BitVec.ofNat 64 (next m link - mem this)
-        else if a = this then ofAddr link else rd k a := by
-    intro k hk hkw
-    unfold linkAfter
-    have h1 : next (setPrev k this link) link = next m link := by
-      rw [next_setPrev (by dsimp only [Addr] at *; omega), hk]
-    have h2 : next (initNext (setPrev k this link) this (next m link)) this = next m link :=
-      next_initNext_self _ _ hn hn4 hlt
-    have h3 : prev (setPrev (initNext (setPrev k this link) this (next m link)) (next m link)
-        this) this = link := by
-      rw [prev_setPrev_ne (by dsimp only [Addr] at *; omega),
-        prev_initNext (by dsimp only [Addr] at *; omega),
-        prev_setPrev_self _ _ (by dsimp only [Addr] at *; omega)]
-    simp only [h1, h2, h3]
-    unfold setNext setSize initNext setPrev sfAddr
-    have h4 : rd (wr (wr (wr k this (ofAddr link)) (this + 8)
-        (BitVec.ofNat 64 (next m link - mem this))) (next m link) (ofAddr this)) (link + 8) =
-        rd m (link + 8) := by
-      rw [rd_wr_of_ne (by dsimp only [Addr] at *; omega),
-        rd_wr_of_ne (by dsimp only [Addr] at *; omega),
-        rd_wr_of_ne (by dsimp only [Addr] at *; omega), hkw]
-    rw [h4]; simp only [rd_wr]
-  rw [key m' hnx' hw, key m rfl rfl]
-  by_cases e1 : a = this
-  · simp only [e1, ite_true]
-  · by_cases e2 : a = this + 8
-    · simp only [e2, ite_true]
-    · rw [h a e1 e2]
+  -- one write keeps two memories that agree everywhere in agreement
+  have step : ∀ {p p' : σ}, (∀ a, rd p' a = rd p a) → ∀ (b : Addr) (v : Word) (a : Addr),
+      rd (wr p' b v) a = rd (wr p b v) a := fun e b v a => by simp only [rd_wr, e]
+  -- after `set_prev`, they differ at `this`'s `size_and_flags` only, which `next link` avoids
+  have e₁ : ∀ a, a ≠ this + 8 → rd (setPrev m' this link) a = rd (setPrev m this link) a := by
+    intro a ha; unfold setPrev; simp only [rd_wr]; split
+    · rfl
+    · exact h a (by assumption) ha
+  have n₁ : next (setPrev m' this link) link = next (setPrev m this link) link := by
+    unfold next size sfAddr
+    rw [e₁ _ (by dsimp only [Addr] at *; omega)]
+  -- after `init_next`, nowhere
+  have e₂ : ∀ n a, rd (initNext (setPrev m' this link) this n) a =
+      rd (initNext (setPrev m this link) this n) a := by
+    intro n a; unfold initNext sfAddr; simp only [rd_wr]; split
+    · rfl
+    · exact e₁ a (by assumption)
+  unfold linkAfter
+  simp only [n₁]
+  generalize next (setPrev m this link) link = n at *
+  have e₂ := e₂ n
+  generalize initNext (setPrev m' this link) this n = p' at *
+  generalize initNext (setPrev m this link) this n = p at *
+  have n₂ : next p' this = next p this := by unfold next size; rw [e₂]
+  simp only [n₂]
+  have e₃ : ∀ a, rd (setPrev p' (next p this) this) a = rd (setPrev p (next p this) this) a :=
+    step e₂ _ _
+  generalize setPrev p' (next p this) this = q' at *
+  generalize setPrev p (next p this) this = q at *
+  have n₃ : prev q' this = prev q this := by unfold prev; rw [e₃]
+  simp only [n₃]
+  unfold setNext setSize sfAddr
+  rw [e₃]
+  exact step e₃ _ _ a
+
+/-- `linkAfter_congr_needs_ne`'s second memory: 0 everywhere, but for a size of 64 in the header
+at 16. -/
+private def cexSize : Mem := fun a => if a = 24 then 64 else 0
+
+/-- `linkAfter_congr` needs `link ≠ this`: a header linked after itself reads its old size, as
+`link`'s, before writing it. -/
+theorem linkAfter_congr_needs_ne : ∃ (m m' : Mem) (this link : Addr),
+    (∀ a, a ≠ this → a ≠ this + 8 → rd m' a = rd m a) ∧
+      ∃ a, rd (linkAfter m' this link) a ≠ rd (linkAfter m this link) a :=
+  ⟨fun _ => 0, cexSize, 16, 16, fun a _ h₂ => by
+    show cexSize a = 0
+    unfold cexSize; exact ite_eq_right h₂, 96, by decide +kernel⟩
 
 end Oris.Mem

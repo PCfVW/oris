@@ -345,14 +345,15 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
   argument, so `cl` rejected the command line. CI's temp path has no space and never hit it.
 
 - **ERRATA E12, in part: a new header or tree node no longer reads the bytes it replaces**
-  (`docs/errata/E12-uninitialised-reads.md`). Splitting or shifting a free block, and putting one in
+  (`docs/errata/E12-uninitialised-reads.md`). Splitting or shifting a block, and putting a free one in
   the tree, kept a few flag bits of a word that still held the program's bytes. Where the program had
   left them uninitialised (a struct's padding is enough), that read is undefined behaviour in Rust.
   No wrong result was observed. Inherited from the 2007 reference. Both ports now write the whole word
   (`init_next` and `init_parent` / `initNext` and `initParent`). No state transition changes, and no
   record. Still open: `ptr_in_bucket`, which reads a large block's payload to tell it from a small one.
-  In Lean, `linkAfter_congr`, `attachTo_congr` and `linkIntoChain_congr` prove that what these
-  functions leave does not depend on the bytes replaced.
+  In Lean, `linkAfter_congr` proves that what `link_after` leaves no longer depends on the bytes
+  replaced. For a tree node that was already so (`attachTo_congr`, `linkIntoChain_congr`): the old bits
+  were read, then overwritten.
 
 ## [0.3.2] - 2026-11-15
 

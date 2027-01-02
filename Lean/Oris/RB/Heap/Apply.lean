@@ -316,8 +316,9 @@ theorem linkIntoChain_links (h : Heap) (this node : Addr) {x : Addr} (hx : x ≠
     setNeighbour_red, and_self]
 
 /-- **`attachTo` does not depend on what the node held**: from two heaps that agree on every record
-but `this`'s, it leaves the same heap. In the code, that record's words were the program's bytes
-(`docs/errata/README.md` E12). -/
+but `this`'s, it leaves the same heap. In the code, that record's words were the program's bytes.
+This does not tell the code from HPHA's, which reads the record's two old tag bits and overwrites
+both (`docs/errata/README.md` E12). -/
 theorem attachTo_congr {h h' : Heap} {this parent : Addr} {s : Side} (h₁ : this ≠ parent)
     (hh : ∀ x, x ≠ this → h' x = h x) : attachTo h' this parent s = attachTo h this parent s := by
   funext x

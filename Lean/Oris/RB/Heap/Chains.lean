@@ -192,8 +192,8 @@ theorem linkIntoChain_parent (h : Heap) (this node : Addr) {x : Addr} (hx : x �
   exact e
 
 /-- **`linkIntoChain` does not depend on what the node held**: from two heaps that agree on every
-record but `this`'s, it leaves the same heap, for a node that is not `node`, as `attachTo_congr`
-(`docs/errata/README.md` E12). -/
+record but `this`'s, it leaves the same heap, for a node that is not `node`. As `attachTo_congr`,
+it holds of HPHA's code too (`docs/errata/README.md` E12). -/
 theorem linkIntoChain_congr {h h' : Heap} {this node : Addr} (h₁ : this ≠ node)
     (hh : ∀ x, x ≠ this → h' x = h x) : linkIntoChain h' this node = linkIntoChain h this node := by
   have hthis : ∀ k : Heap, (linkIntoChain k this node this).left = null ∧

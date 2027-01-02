@@ -881,9 +881,20 @@ test "UNLINKED is a detached node" {
     try testing.expect(!n.isAttached());
 }
 
+// `docs/errata/README.md` E12: HPHA's assignment, `setParentPtr`, keeps the two tag bits of
+// the bytes a new node replaces.
+test "initParent ignores the bytes it replaces" {
+    var n: NodeBase = NodeBase.UNLINKED;
+    n.parent = std.math.maxInt(usize);
+    n.initParent(null);
+    try testing.expectEqual(@as(usize, 0), n.parent);
+}
+
 // `docs/errata/README.md` E12: a node is made over bytes the program left, and none of
-// them may show in it. Zig has no tool that sees the read itself (`orisnik` has Miri);
-// this checks the value, for a new tree node and for a chained one.
+// them may show in it. This checks the value left, for a new tree node and for a chained
+// one. It held before the fix too: `attachTo` and `linkIntoChain` set both tag bits after
+// the pointer, so no Zig test can see either call `setParentPtr` again. Only the read
+// differs, which Miri sees in `orisnik`.
 test "an inserted node ignores the bytes it replaces" {
     for ([_]usize{ 0, std.math.maxInt(usize) }) |stale| {
         var tree: IntrusiveMultiRbTree(TestNode) = .init();

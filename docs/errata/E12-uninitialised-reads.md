@@ -10,8 +10,8 @@ Register entry:
 
 ## In one paragraph
 
-A free block's payload holds whatever the program left there. Some of those bytes may never have
-been initialised: the padding of a struct, or a buffer that was allocated and never filled. When the
+A block's payload holds whatever the program left there. Some of those bytes may never have been
+initialised: the padding of a struct, or a buffer that was allocated and never filled. When the
 allocator makes a new header or a new tree node in such a payload, it updates a word that holds a
 value and a few flag bits, and it keeps the old flag bits. So it reads the old word first. In Rust,
 reading an integer or a pointer from uninitialised memory is undefined behaviour. No wrong result
@@ -28,8 +28,9 @@ has been observed, because the bits kept are overwritten just after, or are neve
 
 Site 3 was found while planning this fix, by looking for other reads of the same kind (below). It is
 in the 2007 source: `tree_attach` casts the payload to a `free_node` without constructing one, and
-`ptr_bits::operator=` keeps the low two bits of the old pointer. It is the easiest to reach: any
-free block above 256 bytes enters the tree when another block is freed after it.
+`ptr_bits::operator=` keeps the low two bits of the old pointer. It is the easiest to reach: a free
+block above 256 bytes enters the tree when a block that does not touch it is freed next, and no
+request has used it in between.
 
 Site 4 is the routing itself: the read is how the allocator tells a large block from a small one. It
 has no fix as small as the others, and goes with
@@ -84,11 +85,12 @@ patch, and no record changes. Checked by replaying the corpus on both ports.
 
 ## Commits
 
-1. `docs(errata): plan the E12 fix`: this file, and the third site in the register. 2. `fix: a new
-header or tree node no longer reads the bytes it replaces (E12)`: both ports, their tests and the
-Lean model together, as the cross-port invariant asks. 3. `docs: E12's first three sites fixed`:
-register, this file, `CHANGELOG.md`. 4. `chore: consistency pass on the E12 fix`: a fresh reviewer,
-given the 2007 source, both ports, the model and the conventions.
+1. `docs(errata): plan the E12 fix`: this file, and the third site in the register.
+2. `fix: a new header or tree node no longer reads the bytes it replaces (E12)`: both ports, their
+   tests and the Lean model together, as the cross-port invariant asks.
+3. `docs: E12's first three sites fixed`: register, this file, `CHANGELOG.md`.
+4. `chore: consistency pass on the E12 fix`: a fresh reviewer, given the 2007 source, both ports, the
+   model and the conventions.
 
 ## Verification
 
@@ -114,15 +116,29 @@ given the 2007 source, both ports, the model and the conventions.
 - **No record changed**: the 20 traces replay byte for byte on both ports and on the Lean model. The
   oracle has no patch for E12, and keeps HPHA's code.
 - **Each fix was undone in turn**, in a copy, under Miri. Undoing it in `link_after` fails the split
-  and the shift test, and the plain test of the flag bits; in `attach_to`, the insertion test; in
-  `link_into_chain`, the chained insertion test. In Zig, the plain test finds 35 for 32, both
-  leftover bits.
+  and the shift test, and the plain test of the flag bits; in `attach_to`, the insertion and the
+  split test; in `link_into_chain`, the chained insertion test. The random test fails for each. In
+  Zig, the plain test finds 35 for 32, both leftover bits.
+- **In Zig, nothing would show the node's fix undone.** `attachTo` and `linkIntoChain` leave the same
+  node with `setParentPtr` as with `initParent`, since both tag bits are set next: no test of the
+  result, and no record, can differ. A test checks `initParent` on its own, in both ports. In Rust,
+  Miri also sees the read.
 - **The first random test missed `link_into_chain`**: with that fix alone undone, it still passed,
   because two free blocks rarely had the same size. Half of its requests now have one size, and it
   fails when any of the three is undone.
 - **Lean:** one existing statement changed: `linkAfter_reads` now says that the new header is
   unused, where it said that its flag was kept. No other theorem needed a change. The new ones are
-  `linkAfter_congr`, `attachTo_congr` and `linkIntoChain_congr`.
+  `linkAfter_congr`, `attachTo_congr` and `linkIntoChain_congr`. Only the first tells the fixed code
+  from HPHA's. The other two hold of both: in a scratch file, `attach_to` and `link` written as HPHA
+  has them are proven equal to ours, for every heap and every node. That a result does not depend on a
+  word is weaker than that the word is not read, and the model cannot state the second.
+- **The review** (a fresh reader, given the 2007 source, both ports, the model and the conventions)
+  found no other site and no error in the fix. It found that two reproducers in the register did not
+  reproduce (the word read was not padding), that `linkAfter_congr` had four conditions it does not
+  need, that the other two theorems were presented as a result of the fix, that the Zig test of a new
+  node passed without the fix, and that the setters the fix relies on still asked for an initialised
+  header or node. All are corrected. The setters' contracts now say that they read nothing, so that
+  a later change that adds a read breaks a written rule.
 
 ## Not in this change
 
