@@ -549,7 +549,7 @@ live block) is precisely the thing v0.2.0's leak detection exists to catch.
 
 ## E. Open defects
 
-None today.
+[E14](#e14--the-predecessor-of-the-trees-smallest-element), a defect of the ports, is being fixed.
 
 ---
 
@@ -591,6 +591,18 @@ default build was read: none calls anything that loops.
 lists, and made the same mistake visible: `querySize` went from 1.5 to 30 ns.
 
 **Code:** `Buckets.ptrInBucket`, and the rule in `Zig/CONVENTIONS.md`, *`assert` and Safety Checks*.
+
+### E14 — the predecessor of the tree's smallest element
+
+**Status:** open, found 2027-01-02. The fix is planned in [its write-up](E14-tree-assertions.md).
+
+**HPHA:** correct. `node_base::pred_or_succ` asserts that its climb never reaches the sentinel
+(`assert(!xessor->nil())`), which forbids asking for the predecessor of the smallest element.
+
+**The ports:** both lost the assertion, and document that the sentinel may be returned. The call never
+ends, or returns a node that is not a predecessor. Nothing in Oris makes it.
+
+**Trace-visible:** No.
 
 ---
 
