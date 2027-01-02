@@ -1,6 +1,6 @@
 # E12: bytes of a payload are read before anything initialises them
 
-**Status:** sites 1 to 3 fixed, in [Unreleased]; site 4 open. Found 2027-01-02, while writing
+**Status:** sites 1 to 3 fixed, in [Unreleased] (PR #57); site 4 open. Found 2027-01-02, while writing
 `split_block` in Verus to compare it with the Lean proofs. The 2007 reference has the defect, and
 both ports reproduced it up to v0.3.2. The plan below was written before the code; [As
 implemented](#as-implemented) says what differs.
