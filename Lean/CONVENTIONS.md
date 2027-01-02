@@ -319,7 +319,8 @@ after step 3c merged). In the same pull request:
 3. **The module docs that pointed forward to the step** ("... is step 3d") now name what proves
    it, and so do the departures it settles: the module docs' lists and the table of
    [Departures are listed](#departures-are-listed).
-4. **`README.md`**: what is proven, what is not (yet), and the layout row of a new file.
+4. **`docs/theorems.md`**: what is proven. **`README.md`**: its first page if the step changes what
+   is proven, assumed or not covered, what is not (yet) proven, and the layout row of a new file.
 5. **This file's [File layout](#file-layout)**, for a new file.
 6. **`../CHANGELOG.md`**: a bullet under `[Unreleased]` naming the theorems a reader would cite.
 7. **`../ROADMAP.md`**: the layer's status.
