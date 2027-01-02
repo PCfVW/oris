@@ -147,13 +147,15 @@ impl NodeBase {
         unsafe { (*this).children[s.index()] }
     }
 
+    /// Reads nothing of `this`, which may be a node being created.
+    ///
     /// # Safety
-    /// `this` must be live.
+    /// `this` must be aligned and valid for writes of a `NodeBase`, whatever bytes it holds.
     // INDEX: `s.index()` is `Side::index`, which only ever returns 0 or 1 — always
     // in bounds for a 2-element array.
     #[allow(clippy::indexing_slicing)]
     unsafe fn raw_set_child(this: *mut NodeBase, s: Side, val: *mut NodeBase) {
-        // SAFETY: caller guarantees `this` is live; writes one array element.
+        // SAFETY: caller guarantees `this` is valid for writes; writes one array element.
         unsafe { (*this).children[s.index()] = val };
     }
 
@@ -168,13 +170,15 @@ impl NodeBase {
         unsafe { (*this).neighbours[s.index()] }
     }
 
+    /// Reads nothing of `this`, which may be a node being created.
+    ///
     /// # Safety
-    /// `this` must be live.
+    /// `this` must be aligned and valid for writes of a `NodeBase`, whatever bytes it holds.
     // INDEX: `s.index()` is `Side::index`, which only ever returns 0 or 1 — always
     // in bounds for a 2-element array.
     #[allow(clippy::indexing_slicing)]
     unsafe fn raw_set_neighbour(this: *mut NodeBase, s: Side, val: *mut NodeBase) {
-        // SAFETY: caller guarantees `this` is live; writes one array element.
+        // SAFETY: caller guarantees `this` is valid for writes; writes one array element.
         unsafe { (*this).neighbours[s.index()] = val };
     }
 
@@ -186,10 +190,12 @@ impl NodeBase {
         unsafe { (*this).parent }
     }
 
+    /// Reads nothing of `this`, which may be a node being created.
+    ///
     /// # Safety
-    /// `this` must be live.
+    /// `this` must be aligned and valid for writes of a `NodeBase`, whatever bytes it holds.
     unsafe fn raw_set_parent(this: *mut NodeBase, val: TaggedPtr<NodeBase>) {
-        // SAFETY: caller guarantees `this` is live; writes one field.
+        // SAFETY: caller guarantees `this` is valid for writes; writes one field.
         unsafe { (*this).parent = val };
     }
 
@@ -286,15 +292,19 @@ impl NodeBase {
 
     // ---- mutators (compose primitives; one unsafe call per line) ----
 
+    /// Reads nothing of `this`, which may be a node being created.
+    ///
     /// # Safety
-    /// `this` must be live.
+    /// `this` must be aligned and valid for writes of a `NodeBase`, whatever bytes it holds.
     unsafe fn set_child(this: *mut NodeBase, s: Side, val: *mut NodeBase) {
         // SAFETY: forwarded from this function's own contract.
         unsafe { NodeBase::raw_set_child(this, s, val) };
     }
 
+    /// Reads nothing of `this`, which may be a node being created.
+    ///
     /// # Safety
-    /// `this` must be live.
+    /// `this` must be aligned and valid for writes of a `NodeBase`, whatever bytes it holds.
     unsafe fn set_neighbour(this: *mut NodeBase, s: Side, val: *mut NodeBase) {
         // SAFETY: forwarded from this function's own contract.
         unsafe { NodeBase::raw_set_neighbour(this, s, val) };
@@ -310,6 +320,21 @@ impl NodeBase {
         tagged.set_ptr(val);
         // SAFETY: forwarded from this function's own contract.
         unsafe { NodeBase::raw_set_parent(this, tagged) };
+    }
+
+    /// As [`NodeBase::set_parent_ptr`], for a node being created: writes the whole `parent`
+    /// word, both tag bits clear, and reads nothing of `this`.
+    ///
+    /// A deliberate deviation from HPHA (`docs/errata/README.md` E12), whose
+    /// `ptr_bits::operator=` keeps the tag bits the word already holds. In a node being
+    /// created, that word is still bytes of a free block's payload, possibly uninitialised.
+    /// Both callers set both tag bits next, so the node they leave is HPHA's.
+    ///
+    /// # Safety
+    /// `this` must be aligned and valid for writes of a `NodeBase`, whatever bytes it holds.
+    unsafe fn init_parent(this: *mut NodeBase, val: *mut NodeBase) {
+        // SAFETY: `this` is valid for writes (this function's contract); writes one field.
+        unsafe { NodeBase::raw_set_parent(this, TaggedPtr::new(val, 0)) };
     }
 
     /// # Safety
@@ -479,22 +504,23 @@ impl NodeBase {
     /// `node_base::attach_to`.
     ///
     /// # Safety
-    /// `this` must be a live node that is not currently part of any tree or chain.
+    /// `this` must be aligned and valid for writes of a `NodeBase`, whatever bytes it holds
+    /// (none is read: [`NodeBase::init_parent`]), and not currently part of any tree or chain.
     /// `parent` must be live with a live `child(s)` (nil counts).
     pub(crate) unsafe fn attach_to(this: *mut NodeBase, parent: *mut NodeBase, s: Side) {
-        // SAFETY: `this` is live (this function's contract).
+        // SAFETY: `this` is valid for writes (this function's contract); writes one field.
         unsafe { NodeBase::set_neighbour(this, Side::Left, this) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_neighbour(this, Side::Right, this) };
         // SAFETY: `parent` is live (this function's contract).
         let leaf_child = unsafe { NodeBase::child(parent, s) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_child(this, Side::Left, leaf_child) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_child(this, Side::Right, leaf_child) };
-        // SAFETY: `this` is live.
-        unsafe { NodeBase::set_parent_ptr(this, parent) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
+        unsafe { NodeBase::init_parent(this, parent) };
+        // SAFETY: `this` is live: every one of its fields is now written.
         unsafe { NodeBase::set_parent_side(this, s) };
         // SAFETY: `parent` is live.
         unsafe { NodeBase::set_child(parent, s, this) };
@@ -588,25 +614,27 @@ impl NodeBase {
     /// null parent. Ports `node_base::link`.
     ///
     /// # Safety
-    /// `this` must not currently be part of any tree or chain. `node` must be live.
+    /// `this` must be aligned and valid for writes of a `NodeBase`, whatever bytes it holds
+    /// (none is read: [`NodeBase::init_parent`]), and not currently part of any tree or chain.
+    /// `node` must be live.
     pub(crate) unsafe fn link_into_chain(this: *mut NodeBase, node: *mut NodeBase) {
         // SAFETY: `node` is live (this function's contract); reads one field.
         let node_prev = unsafe { NodeBase::raw_neighbour(node, Side::Left) };
-        // SAFETY: `this` is live (this function's contract).
+        // SAFETY: `this` is valid for writes (this function's contract); writes one field.
         unsafe { NodeBase::set_neighbour(this, Side::Left, node_prev) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_neighbour(this, Side::Right, node) };
         // SAFETY: `node` is live.
         unsafe { NodeBase::set_neighbour(node, Side::Left, this) };
         // SAFETY: `node_prev` is live (a live node's neighbour is always live).
         unsafe { NodeBase::set_neighbour(node_prev, Side::Right, this) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_child(this, Side::Left, core::ptr::null_mut()) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_child(this, Side::Right, core::ptr::null_mut()) };
-        // SAFETY: `this` is live.
-        unsafe { NodeBase::set_parent_ptr(this, core::ptr::null_mut()) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
+        unsafe { NodeBase::init_parent(this, core::ptr::null_mut()) };
+        // SAFETY: `this` is live: every one of its fields is now written.
         unsafe { NodeBase::set_parent_side(this, Side::Left) };
         // SAFETY: `this` is live.
         unsafe { NodeBase::make_red(this) };
@@ -801,7 +829,9 @@ pub(crate) unsafe trait RbNode: Sized {
     /// "same key, chain together" (a strict weak ordering's equivalence, not identity).
     ///
     /// # Safety
-    /// `this` and `other` must both be live.
+    /// `this` and `other` must both be live, except that `this`'s [`NodeBase`] may not be
+    /// initialised yet: [`IntrusiveMultiRbTree::insert`] compares a node before writing it.
+    /// An implementation must not read it, nor make a reference that covers it.
     unsafe fn cmp(this: NonNull<Self>, other: NonNull<Self>) -> Ordering;
 
     /// Orders `this` against a query `key`. Ports the element type's `operator<
@@ -903,8 +933,8 @@ impl<T: RbNode> IntrusiveMultiRbTree<T> {
             // SAFETY: `cur != end` (the sentinel), so it is live.
             let cur_node = unsafe { NonNull::new_unchecked(cur) };
             let cur_typed = T::from_node(cur_node);
-            // SAFETY: `node` is live (caller-supplied, about to be inserted);
-            // `cur_typed` is live (just established above).
+            // SAFETY: `node` is live but for its `NodeBase`, not written yet, which `cmp`
+            // allows (caller-supplied); `cur_typed` is live (just established above).
             let ordering = unsafe { T::cmp(node, cur_typed) };
             match ordering {
                 Ordering::Less => {
@@ -914,7 +944,8 @@ impl<T: RbNode> IntrusiveMultiRbTree<T> {
                     s = Side::Right;
                 }
                 Ordering::Equal => {
-                    // SAFETY: `node_base` is caller-supplied and not yet linked
+                    // SAFETY: `node_base` is the first field of a caller-supplied `T`, so
+                    // aligned and valid for writes of a `NodeBase`, and not yet linked
                     // anywhere; `cur` is live.
                     unsafe { NodeBase::link_into_chain(node_base, cur) };
                     return (InsertKind::Chain, 0);
@@ -923,7 +954,8 @@ impl<T: RbNode> IntrusiveMultiRbTree<T> {
             // SAFETY: `cur` is live.
             cur = unsafe { NodeBase::child(cur, s) };
         }
-        // SAFETY: `node_base` is unlinked (caller-supplied, fresh); `last` is live.
+        // SAFETY: `node_base` is the first field of a caller-supplied `T`, so aligned and
+        // valid for writes of a `NodeBase`, and not yet linked anywhere; `last` is live.
         unsafe { NodeBase::attach_to(node_base, last, s) };
         // SAFETY: `head` is live; `node_base` is now a live, freshly-attached node.
         let rotations = unsafe { insert_fixup(head, node_base) };
@@ -1252,11 +1284,11 @@ mod tests {
         type Key = i32;
 
         unsafe fn cmp(this: NonNull<Self>, other: NonNull<Self>) -> Ordering {
-            // SAFETY: caller guarantees `this` is live; short-lived shared ref,
-            // dropped immediately after the comparison, never stored.
-            let this_key = unsafe { this.as_ref().key };
+            // SAFETY: caller guarantees `this` is live but for its `NodeBase`; reads `key`
+            // alone, through no reference.
+            let this_key = unsafe { (*this.as_ptr()).key };
             // SAFETY: caller guarantees `other` is live; same as above.
-            let other_key = unsafe { other.as_ref().key };
+            let other_key = unsafe { (*other.as_ptr()).key };
             this_key.cmp(&other_key)
         }
 
@@ -1343,6 +1375,27 @@ mod tests {
         let right_h = check_node::<T>(right, lo, hi);
         assert_eq!(left_h, right_h, "unequal black-height across children");
         left_h + u32::from(!red)
+    }
+
+    /// `docs/errata/README.md` E12: [`NodeBase::set_parent_ptr`] keeps the two tag bits of
+    /// the bytes a new node replaces. Only Miri sees `attach_to` or `link_into_chain` call
+    /// it by mistake, as they set both bits next; this checks `init_parent` on its own.
+    #[test]
+    fn init_parent_ignores_the_bytes_it_replaces() {
+        let mut parent = NodeBase::UNLINKED;
+        let parent = &raw mut parent;
+        let mut node = NodeBase {
+            parent: TaggedPtr::new(parent, 0b11),
+            ..NodeBase::UNLINKED
+        };
+        let node = &raw mut node;
+        // SAFETY: `node` is live.
+        unsafe { NodeBase::init_parent(node, core::ptr::null_mut()) };
+        // SAFETY: `node` is live.
+        let word = unsafe { NodeBase::raw_parent(node) };
+        assert!(word.ptr().is_null());
+        assert!(!word.bit(BIT_COLOUR), "the colour bit is clear");
+        assert!(!word.bit(BIT_SIDE), "the side bit is clear");
     }
 
     #[test]

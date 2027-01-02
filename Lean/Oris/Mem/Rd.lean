@@ -23,11 +23,14 @@ memory's laws (`LawfulWordMem`), so they hold for every representation.
   `setSize`, `setNext`, `setUsed` and `setUnused`, at the header written and elsewhere. A
   size reads back through `Arith.lean`'s `hdr_fields`, for a multiple of 4; the flag writes keep
   every size.
+- `init_next`, `set_next` for a header being created: the same facts, and a clear flag.
 - `linkAfter_reads`: what `BlockHeader::link_after`'s four writes leave in the three headers
   it touches, the measurement §12 asked for, first, of reads after `set_next`'s
   read-modify-write.
 - `unlink_frame`, `linkAfter_frame`: every word but the ones `BlockHeader::unlink` and
   `link_after` write reads as before; `hdr_of_rd` turns that into a header's fields.
+- `linkAfter_congr`: what `link_after` leaves does not depend on what the new header's words held;
+  it needs `link ≠ this` (`linkAfter_congr_needs_ne`).
 
 **How the proofs use them.** `simp (disch := (dsimp only [Addr, linkNextAddr] at *; omega))
 only [...]`: `omega` does not see through the abbreviation `Addr := Nat` (it ignores a goal `a ≠
@@ -231,6 +234,53 @@ theorem used_setNext_ne {m : σ} {b c n : Addr} (h : c ≠ b) :
 theorem next_setNext_ne {m : σ} {b c n : Addr} (h : c ≠ b) :
     next (setNext m b n) c = next m c := next_setSize_ne h
 
+/-! ### `init_next` -/
+
+/-- `init_next` leaves every `prev` but one whose word it overwrites. -/
+theorem prev_initNext {m : σ} {b c n : Addr} (h : c ≠ b + 8) :
+    prev (initNext m b n) c = prev m c := prev_wr_ne h
+
+/-- `init_next` leaves every other header's size. -/
+theorem size_initNext_ne {m : σ} {b c n : Addr} (h : c ≠ b) :
+    size (initNext m b n) c = size m c := size_wr_ne (by dsimp only [Addr, sfAddr] at *; omega)
+
+/-- `init_next` leaves every other header's flag. -/
+theorem used_initNext_ne {m : σ} {b c n : Addr} (h : c ≠ b) :
+    used (initNext m b n) c = used m c := used_wr_ne (by dsimp only [Addr, sfAddr] at *; omega)
+
+/-- `init_next` leaves every other header's `next`. -/
+theorem next_initNext_ne {m : σ} {b c n : Addr} (h : c ≠ b) :
+    next (initNext m b n) c = next m c := by
+  unfold next; rw [size_initNext_ne h]
+
+/-- `init_next` is `set_next` over a header word of 0: the same size, and no flag. -/
+theorem initNext_word (b n : Addr) :
+    BitVec.ofNat 64 (n - mem b) = Arith.hdrSetSize 0 (BitVec.ofNat 64 (n - mem b)) := by
+  simp [Arith.hdrSetSize]
+
+/-- `init_next` reads back as `set_next` does, under `next_setNext_self`'s conditions. -/
+theorem next_initNext_self (m : σ) (b : Addr) {n : Addr} (h1 : b + 16 ≤ n)
+    (h4 : (n - (b + 16)) % 4 = 0) (hlt : n < 2^64) : next (initNext m b n) b = n := by
+  dsimp only [Addr] at *
+  have ht : (BitVec.ofNat 64 (n - mem b)).toNat = n - (b + 16) := by
+    rw [BitVec.toNat_ofNat, mem_eq]; exact Nat.mod_eq_of_lt (by omega)
+  have hs : size (initNext m b n) b = BitVec.ofNat 64 (n - mem b) := by
+    unfold size initNext
+    rw [LawfulWordMem.rd_wr_self]
+    exact (congrArg Arith.hdrSize (initNext_word b n)).trans
+      (hdr_fields 0 _ (by rw [ht]; exact h4)).1
+  rw [next_eq, hs, ht]; omega
+
+/-- `init_next` leaves the flag clear, for a distance that is a multiple of 4. -/
+theorem used_initNext_self (m : σ) (b : Addr) {n : Addr} (h4 : (n - (b + 16)) % 4 = 0) :
+    used (initNext m b n) b = false := by
+  dsimp only [Addr] at *
+  have ht : (BitVec.ofNat 64 (n - mem b)).toNat % 4 = 0 := by
+    rw [BitVec.toNat_ofNat, mem_eq]; omega
+  unfold used initNext
+  rw [LawfulWordMem.rd_wr_self, initNext_word, (hdr_fields 0 _ ht).2.1]
+  decide
+
 /-! ### `set_used` and `set_unused` -/
 
 /-- `set_used` leaves every `prev` but one whose word it overwrites. -/
@@ -282,7 +332,7 @@ theorem used_setUnused_ne {m : σ} {b c : Addr} (h : c ≠ b) :
 /-- **`BlockHeader::link_after`'s writes read back.** For headers `link < this < nx`, `nx`
 being `link`'s `next` before the call, each block at least its header, at multiples of 4 apart,
 below `2^64`: `this`'s `prev` is `link` and its `next` is `nx`, `nx`'s `prev` is `this`, and
-`link`'s `next` is `this`; each keeps its flag, `link` and `nx` the rest of their header. It is
+`link`'s `next` is `this`; `this` is unused, `link` and `nx` keep the rest of their header. It is
 the measurement §12 asked for, first, of what reads after `set_next`'s read-modify-write
 cost. -/
 theorem linkAfter_reads (m : σ) (this link : Addr)
@@ -293,7 +343,7 @@ theorem linkAfter_reads (m : σ) (this link : Addr)
     next (linkAfter m this link) this = next m link ∧
     prev (linkAfter m this link) (next m link) = this ∧
     next (linkAfter m this link) link = this ∧
-    used (linkAfter m this link) this = used m this ∧
+    used (linkAfter m this link) this = false ∧
     used (linkAfter m this link) link = used m link ∧
     prev (linkAfter m this link) link = prev m link ∧
     used (linkAfter m this link) (next m link) = used m (next m link) ∧
@@ -302,11 +352,13 @@ theorem linkAfter_reads (m : σ) (this link : Addr)
   generalize hnx : next m link = nx at *
   have hnx1 : next (setPrev m this link) link = nx := by
     rw [next_setPrev (by dsimp only [Addr] at *; omega), hnx]
-  have hthis : next (setNext (setPrev m this link) this nx) this = nx :=
-    next_setNext_self _ _ hn hn4 hlt
+  have hthis : next (initNext (setPrev m this link) this nx) this = nx :=
+    next_initNext_self _ _ hn hn4 hlt
   simp (disch := (dsimp only [Addr] at *; omega)) only [hnx1, hthis, prev_setPrev_self,
     prev_setPrev_ne, prev_setNext, next_setNext_self, next_setNext_ne, next_setPrev,
-    used_setNext_self, used_setNext_ne, used_setPrev, size_setNext_ne, size_setPrev, and_self]
+    used_setNext_self, used_setNext_ne, used_setPrev, size_setNext_ne, size_setPrev,
+    prev_initNext, used_initNext_self, used_initNext_ne, size_initNext_ne,
+    and_self]
 
 
 /-- **What `BlockHeader::unlink` leaves alone**: every word but `next`'s `prev` and `prev`'s
@@ -328,14 +380,71 @@ theorem linkAfter_frame (m : σ) (this link : Addr)
   generalize hnx : next m link = nx at *
   have hnx1 : next (setPrev m this link) link = nx := by
     rw [next_setPrev (by dsimp only [Addr] at *; omega), hnx]
-  have hthis : next (setNext (setPrev m this link) this nx) this = nx :=
-    next_setNext_self _ _ hn hn4 hlt
-  have hpthis : prev (setPrev (setNext (setPrev m this link) this nx) nx this) this = link := by
+  have hthis : next (initNext (setPrev m this link) this nx) this = nx :=
+    next_initNext_self _ _ hn hn4 hlt
+  have hpthis : prev (setPrev (initNext (setPrev m this link) this nx) nx this) this = link := by
     rw [prev_setPrev_ne (by dsimp only [Addr] at *; omega),
-      prev_setNext (by dsimp only [Addr] at *; omega),
+      prev_initNext (by dsimp only [Addr] at *; omega),
       prev_setPrev_self _ _ (by dsimp only [Addr] at *; omega)]
   simp only [hnx1, hthis, hpthis]
-  unfold setNext setSize setPrev sfAddr
+  unfold setNext setSize initNext setPrev sfAddr
   rw [rd_wr_of_ne h4, rd_wr_of_ne h3, rd_wr_of_ne h2, rd_wr_of_ne h1]
+
+/-- **`BlockHeader::link_after` does not depend on what the new header held**: from two memories
+that agree on every word but `this`'s two, it leaves the same memory, wherever the headers are. In
+the code, those two words were the program's bytes. This is false of HPHA's `link_after`, whose
+`set_next` keeps the old flag bits (`used_setNext_self`; `docs/errata/README.md` E12). It says that
+the result does not depend on those words, not that they are never read: the model's memory always
+holds a value, so a read of an uninitialised word cannot be stated. -/
+theorem linkAfter_congr {m m' : σ} {this link : Addr}
+    (h : ∀ a, a ≠ this → a ≠ this + 8 → rd m' a = rd m a) (hne : link ≠ this) (a : Addr) :
+    rd (linkAfter m' this link) a = rd (linkAfter m this link) a := by
+  -- one write keeps two memories that agree everywhere in agreement
+  have step : ∀ {p p' : σ}, (∀ a, rd p' a = rd p a) → ∀ (b : Addr) (v : Word) (a : Addr),
+      rd (wr p' b v) a = rd (wr p b v) a := fun e b v a => by simp only [rd_wr, e]
+  -- after `set_prev`, they differ at `this`'s `size_and_flags` only, which `next link` avoids
+  have e₁ : ∀ a, a ≠ this + 8 → rd (setPrev m' this link) a = rd (setPrev m this link) a := by
+    intro a ha; unfold setPrev; simp only [rd_wr]; split
+    · rfl
+    · exact h a (by assumption) ha
+  have n₁ : next (setPrev m' this link) link = next (setPrev m this link) link := by
+    unfold next size sfAddr
+    rw [e₁ _ (by dsimp only [Addr] at *; omega)]
+  -- after `init_next`, nowhere
+  have e₂ : ∀ n a, rd (initNext (setPrev m' this link) this n) a =
+      rd (initNext (setPrev m this link) this n) a := by
+    intro n a; unfold initNext sfAddr; simp only [rd_wr]; split
+    · rfl
+    · exact e₁ a (by assumption)
+  unfold linkAfter
+  simp only [n₁]
+  generalize next (setPrev m this link) link = n at *
+  have e₂ := e₂ n
+  generalize initNext (setPrev m' this link) this n = p' at *
+  generalize initNext (setPrev m this link) this n = p at *
+  have n₂ : next p' this = next p this := by unfold next size; rw [e₂]
+  simp only [n₂]
+  have e₃ : ∀ a, rd (setPrev p' (next p this) this) a = rd (setPrev p (next p this) this) a :=
+    step e₂ _ _
+  generalize setPrev p' (next p this) this = q' at *
+  generalize setPrev p (next p this) this = q at *
+  have n₃ : prev q' this = prev q this := by unfold prev; rw [e₃]
+  simp only [n₃]
+  unfold setNext setSize sfAddr
+  rw [e₃]
+  exact step e₃ _ _ a
+
+/-- `linkAfter_congr_needs_ne`'s second memory: 0 everywhere, but for a size of 64 in the header
+at 16. -/
+private def cexSize : Mem := fun a => if a = 24 then 64 else 0
+
+/-- `linkAfter_congr` needs `link ≠ this`: a header linked after itself reads its old size, as
+`link`'s, before writing it. -/
+theorem linkAfter_congr_needs_ne : ∃ (m m' : Mem) (this link : Addr),
+    (∀ a, a ≠ this → a ≠ this + 8 → rd m' a = rd m a) ∧
+      ∃ a, rd (linkAfter m' this link) a ≠ rd (linkAfter m this link) a :=
+  ⟨fun _ => 0, cexSize, 16, 16, fun a _ h₂ => by
+    show cexSize a = 0
+    unfold cexSize; exact ite_eq_right h₂, 96, by decide +kernel⟩
 
 end Oris.Mem

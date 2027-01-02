@@ -97,10 +97,12 @@ impl BlockHeader {
         unsafe { (*this).prev }
     }
 
+    /// Reads nothing of `this`, which may be a header being created.
+    ///
     /// # Safety
-    /// `this` must be live.
+    /// `this` must be aligned and valid for writes of a `BlockHeader`, whatever bytes it holds.
     unsafe fn raw_set_prev(this: *mut BlockHeader, val: *mut BlockHeader) {
-        // SAFETY: caller guarantees `this` is live; writes one field.
+        // SAFETY: caller guarantees `this` is valid for writes; writes one field.
         unsafe { (*this).prev = val };
     }
 
@@ -112,10 +114,12 @@ impl BlockHeader {
         unsafe { (*this).size_and_flags }
     }
 
+    /// Reads nothing of `this`, which may be a header being created.
+    ///
     /// # Safety
-    /// `this` must be live.
+    /// `this` must be aligned and valid for writes of a `BlockHeader`, whatever bytes it holds.
     unsafe fn raw_set_size_and_flags(this: *mut BlockHeader, val: usize) {
-        // SAFETY: caller guarantees `this` is live; writes one field.
+        // SAFETY: caller guarantees `this` is valid for writes; writes one field.
         unsafe { (*this).size_and_flags = val };
     }
 
@@ -144,10 +148,11 @@ impl BlockHeader {
     }
 
     /// The start of this block's payload — the address immediately after the header.
+    /// Reads nothing of `this`, which may be a header being created.
     ///
     /// # Safety
-    /// `this` must be live, with at least `size_of::<BlockHeader>()` bytes valid
-    /// after it (true for any block header ever installed by `tree.rs`).
+    /// `this` must point to `size_of::<BlockHeader>()` bytes inside one allocation,
+    /// whatever they hold (true for any block header ever installed by `tree.rs`).
     #[must_use]
     pub(crate) unsafe fn mem(this: *mut BlockHeader) -> *mut u8 {
         // SAFETY: forwarded from this function's own contract; stays within the
@@ -196,6 +201,30 @@ impl BlockHeader {
         unsafe { BlockHeader::set_size(this, size) };
     }
 
+    /// As [`BlockHeader::set_next`], for a header being created: writes the whole
+    /// `size_and_flags` word, both flag bits clear, and reads nothing of `this`.
+    ///
+    /// A deliberate deviation from HPHA (`docs/errata/README.md` E12), whose setter keeps
+    /// the flag bits the word already holds. In a header being created, that word is
+    /// still bytes of a block's payload, possibly uninitialised.
+    ///
+    /// # Safety
+    /// `this` must be aligned and valid for writes of a `BlockHeader`, whatever bytes it holds. `next`
+    /// must be at or after `this.mem()`, at a distance that is a multiple of 4.
+    unsafe fn init_next(this: *mut BlockHeader, next: *mut BlockHeader) {
+        // SAFETY: `this` is valid for a whole header (this function's contract); `mem`
+        // only computes its end, and reads nothing.
+        let mem = unsafe { BlockHeader::mem(this) };
+        debug_assert!(
+            next.addr() >= mem.addr(),
+            "next must be at or after this block's own payload start"
+        );
+        let size = next.addr() - mem.addr();
+        debug_assert_eq!(size & !SIZE_MASK, 0, "size must be a multiple of 4");
+        // SAFETY: `this` is valid for writes (this function's contract); writes one field.
+        unsafe { BlockHeader::raw_set_size_and_flags(this, size) };
+    }
+
     /// # Safety
     /// `this` must be live.
     #[must_use]
@@ -204,8 +233,10 @@ impl BlockHeader {
         unsafe { BlockHeader::raw_prev(this) }
     }
 
+    /// Reads nothing of `this`, which may be a header being created.
+    ///
     /// # Safety
-    /// `this` must be live.
+    /// `this` must be aligned and valid for writes of a `BlockHeader`, whatever bytes it holds.
     pub(crate) unsafe fn set_prev(this: *mut BlockHeader, prev: *mut BlockHeader) {
         // SAFETY: forwarded from this function's own contract.
         unsafe { BlockHeader::raw_set_prev(this, prev) };
@@ -259,17 +290,23 @@ impl BlockHeader {
     /// the span `link` used to claim beyond the split point (shrinking `link` in the
     /// process). Ports `block_header::link_after`.
     ///
+    /// `this` is a header being created: its old bytes are not read, and its flag bits end
+    /// up clear (see [`BlockHeader::init_next`]).
+    ///
     /// # Safety
-    /// `this` must be live, with valid memory for at least `size_of::<BlockHeader>()`
-    /// bytes after it. `link` and `link`'s physical successor must be live.
+    /// `this` must be aligned and valid for writes of a `BlockHeader`, whatever bytes it holds.
+    /// It must lie inside `link`'s payload, and end at or before `link`'s physical
+    /// successor, at a distance that is a multiple of 4. `link` and that successor must be
+    /// live.
     pub(crate) unsafe fn link_after(this: *mut BlockHeader, link: *mut BlockHeader) {
-        // SAFETY: `this` is live (this function's contract).
+        // SAFETY: `this` is valid for writes (this function's contract); writes one field.
         unsafe { BlockHeader::set_prev(this, link) };
         // SAFETY: `link` is live (this function's contract).
         let link_next = unsafe { BlockHeader::next(link) };
-        // SAFETY: `this` is live.
-        unsafe { BlockHeader::set_next(this, link_next) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes, and ends at or before `link_next`, at a
+        // distance that is a multiple of 4 (this function's contract).
+        unsafe { BlockHeader::init_next(this, link_next) };
+        // SAFETY: `this` is live: both its fields are now written.
         let this_next = unsafe { BlockHeader::next(this) };
         // SAFETY: `this_next` is live (`link`'s old successor, live per this
         // function's contract).
@@ -334,7 +371,8 @@ unsafe impl RbNode for FreeNode {
     type Key = usize;
 
     unsafe fn cmp(this: NonNull<Self>, other: NonNull<Self>) -> Ordering {
-        // SAFETY: caller guarantees `this` is live.
+        // SAFETY: caller guarantees `this` is live but for its `NodeBase`, which nothing
+        // here reads: the size is in the header before it.
         let this_block = unsafe { FreeNode::get_block(this.as_ptr()) };
         // SAFETY: `this_block` is live (`this`'s owning block, established above).
         let this_size = unsafe { BlockHeader::size(this_block) };
@@ -524,6 +562,27 @@ mod tests {
         );
         // SAFETY: `end` is live (a fence header, installed as `a`'s target above).
         assert_eq!(unsafe { BlockHeader::prev(end) }, new_block);
+    }
+
+    /// `docs/errata/README.md` E12: HPHA's `link_after` keeps the two flag bits of the
+    /// bytes the new header replaces.
+    #[test]
+    fn link_after_ignores_the_bytes_it_replaces() {
+        let mut arena = Arena::new(256);
+        arena.buf.fill(u64::MAX);
+        let a = arena.header_at(0);
+        let end = arena.header_at(96);
+        // SAFETY: `a` is valid for a BlockHeader within `arena.buf`.
+        unsafe { install_block(a, core::ptr::null_mut(), 80) };
+        // SAFETY: `end` is valid for a BlockHeader within `arena.buf`.
+        unsafe { install_block(end, a, 0) };
+        let new_block = arena.header_at(48);
+        // SAFETY: `new_block` is valid for a BlockHeader inside `a`'s payload, 32 bytes of
+        // which are left after it; `a` is live with a live successor (`end`).
+        unsafe { BlockHeader::link_after(new_block, a) };
+        // SAFETY: `new_block` is live (just linked).
+        let word = unsafe { BlockHeader::raw_size_and_flags(new_block) };
+        assert_eq!(word, 32, "the size alone, both flag bits clear");
     }
 
     #[test]

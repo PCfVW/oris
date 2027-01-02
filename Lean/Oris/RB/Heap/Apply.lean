@@ -10,8 +10,8 @@ Each operation's result, address by address, under the distinctness its callers 
 unfolding every write; and the list of the addresses each leaves unchanged (`_frame`). Plus the
 colour writes' lemmas (`setColour_*`, `rotateAt_red`), and the chain writes': `setNeighbour`
 writes no child link or `parent` word (`setNeighbour_left`, ...), nor does `linkIntoChain` away
-from the node it links (`linkIntoChain_links`). These mention the model only, not the abstraction
-relation.
+from the node it links (`linkIntoChain_links`). `attachTo_congr`: what the attached node held
+before does not matter. These mention the model only, not the abstraction relation.
 -/
 
 namespace Oris.RB
@@ -152,19 +152,19 @@ theorem attachTo_apply (h : Heap) (this parent : Addr) (s : Side) (h₁ : this �
       else h x := by
   by_cases e₁ : x = this
   · subst e₁
-    cases s <;> simp [attachTo, setNeighbour, setChild, setParentPtr, setParentSide, makeRed,
+    cases s <;> simp [attachTo, setNeighbour, setChild, initParent, setParentSide, makeRed,
       setColour, Heap.modify, childAt, h₁, Ne.symm h₁]
   by_cases e₂ : x = parent
   · subst e₂
-    cases s <;> simp [attachTo, setNeighbour, setChild, setParentPtr, setParentSide, makeRed,
+    cases s <;> simp [attachTo, setNeighbour, setChild, initParent, setParentSide, makeRed,
       setColour, Heap.modify, NodeRec.withChild, e₁]
-  · simp [attachTo, setNeighbour, setChild_eq, setParentPtr, setParentSide, makeRed,
+  · simp [attachTo, setNeighbour, setChild_eq, initParent, setParentSide, makeRed,
       setColour, Heap.modify, e₁, e₂]
 
 /-- **`attachTo` touches two addresses**: `this` and `parent`. -/
 theorem attachTo_frame (h : Heap) (this parent : Addr) (s : Side) {x : Addr} (h₁ : x ≠ this)
     (h₂ : x ≠ parent) : attachTo h this parent s x = h x := by
-  simp only [attachTo, setNeighbour, setChild_eq, setParentPtr, setParentSide, makeRed,
+  simp only [attachTo, setNeighbour, setChild_eq, initParent, setParentSide, makeRed,
     setColour, Heap.modify]
   simp [h₁, h₂]
 
@@ -307,13 +307,27 @@ theorem linkIntoChain_links (h : Heap) (this node : Addr) {x : Addr} (hx : x ≠
       (linkIntoChain h this node x).side = (h x).side ∧
       (linkIntoChain h this node x).red = (h x).red := by
   -- The last five writes are at `this`, the first four write chain links only.
-  have hthis : ∀ g : Heap, makeRed (setParentSide (setParentPtr (setChild (setChild g this .left
+  have hthis : ∀ g : Heap, makeRed (setParentSide (initParent (setChild (setChild g this .left
       null) this .right null) this null) this .left) this x = g x := fun g => by
-    simp [makeRed, setColour, setParentSide, setParentPtr, setChild_eq, Heap.modify, hx]
+    simp [makeRed, setColour, setParentSide, initParent, setChild_eq, Heap.modify, hx]
   simp only [linkIntoChain]
   rw [hthis]
   simp only [setNeighbour_left, setNeighbour_right, setNeighbour_parent, setNeighbour_side,
     setNeighbour_red, and_self]
+
+/-- **`attachTo` does not depend on what the node held**: from two heaps that agree on every record
+but `this`'s, it leaves the same heap. In the code, that record's words were the program's bytes.
+This does not tell the code from HPHA's, which reads the record's two old tag bits and overwrites
+both (`docs/errata/README.md` E12). -/
+theorem attachTo_congr {h h' : Heap} {this parent : Addr} {s : Side} (h₁ : this ≠ parent)
+    (hh : ∀ x, x ≠ this → h' x = h x) : attachTo h' this parent s = attachTo h this parent s := by
+  funext x
+  have e : childAt h' parent s = childAt h parent s := by
+    cases s <;> simp only [childAt, hh parent (Ne.symm h₁)]
+  rw [attachTo_apply h' this parent s h₁, attachTo_apply h this parent s h₁, e]
+  by_cases hx : x = this
+  · simp only [hx, ite_true]
+  · rw [hh x hx]
 
 /-- **The sentinel's fields under a rotation**, for either side: if the sentinel is neither
 `this` nor `top`, `rotateAt` keeps its right link and colour, and its left link unless it is

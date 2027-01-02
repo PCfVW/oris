@@ -106,13 +106,13 @@ pub const BlockHeader = extern struct {
     }
 
     /// The start of this block's payload — the address immediately after the
-    /// header.
+    /// header. Reads nothing of `this`, which may be a header being created.
     ///
-    /// `this` must be live, with at least `@sizeOf(BlockHeader)` bytes valid after
-    /// it (true for any block header ever installed by `tree.zig`).
+    /// `this` must point to `@sizeOf(BlockHeader)` bytes inside one allocation,
+    /// whatever they hold (true for any block header ever installed by `tree.zig`).
     pub fn mem(this: *BlockHeader) [*]u8 {
-        // SAFETY: `this` is a live `*BlockHeader` with at least `@sizeOf(BlockHeader)` bytes
-        // valid (function contract), so the single-item-to-many-item cast is in
+        // SAFETY: `this` points to `@sizeOf(BlockHeader)` bytes inside one allocation
+        // (function contract), so the single-item-to-many-item cast is in
         // bounds and the `+ @sizeOf(BlockHeader)` result is one-past the header, at
         // most the end of that valid span.
         const base: [*]u8 = @ptrCast(this);
@@ -156,6 +156,28 @@ pub const BlockHeader = extern struct {
         this.setSize(target_addr - mem_addr);
     }
 
+    /// As `setNext`, for a header being created: writes the whole `size_and_flags`
+    /// word, both flag bits clear, and reads nothing of `this`.
+    ///
+    /// A deliberate deviation from HPHA (`docs/errata/README.md` E12), whose setter keeps
+    /// the flag bits the word already holds. In a header being created, that word is still
+    /// bytes of a block's payload, possibly uninitialised.
+    ///
+    /// `this` must be valid for writes of a `BlockHeader`, whatever bytes it holds.
+    /// `target` must be at or after `this.mem()`, at a distance that is a multiple of 4.
+    fn initNext(this: *BlockHeader, target: *BlockHeader) void {
+        const m = this.mem();
+        // SAFETY: as in `setNext`: two address reads, nothing dereferenced, and
+        // `target >= this.mem()` (function contract, asserted below).
+        // PROVENANCE: both addresses are read only for the byte distance between them.
+        const target_addr = @intFromPtr(target);
+        const mem_addr = @intFromPtr(m);
+        std.debug.assert(target_addr >= mem_addr); // "target must be at or after this block's own payload start"
+        const sz = target_addr - mem_addr;
+        std.debug.assert(sz & ~SIZE_MASK == 0); // "size must be a multiple of 4"
+        this.size_and_flags = sz;
+    }
+
     /// Whether this block is currently the allocated (not free) half of the
     /// large-allocation path's own bookkeeping — distinct from whether a payload
     /// happens to be user-live; the tree allocator sets/clears this exactly when it
@@ -193,12 +215,17 @@ pub const BlockHeader = extern struct {
     /// over the span `link` used to claim beyond the split point (shrinking `link`
     /// in the process). Ports `block_header::link_after`.
     ///
-    /// `this` must be live, with valid memory for at least `@sizeOf(BlockHeader)`
-    /// bytes after it. `link` and `link`'s physical successor must be live.
+    /// `this` is a header being created: its old bytes are not read, and its flag bits
+    /// end up clear (see `initNext`).
+    ///
+    /// `this` must be valid for writes of a `BlockHeader`, whatever bytes it holds. It
+    /// must lie inside `link`'s payload, and end at or before `link`'s physical
+    /// successor, at a distance that is a multiple of 4. `link` and that successor must
+    /// be live.
     pub fn linkAfter(this: *BlockHeader, link: *BlockHeader) void {
         this.prev = link;
         const link_next = link.next();
-        this.setNext(link_next);
+        this.initNext(link_next);
         const this_next = this.next();
         this_next.prev = this;
         // `this` was just given a real (non-null) `prev` above (`link`), so this
@@ -400,6 +427,22 @@ test "linkAfter splits predecessor span" {
     try testing.expectEqual(a, new_block.prev.?);
     try testing.expectEqual(end, new_block.next()); // new_block inherited a's old span boundary
     try testing.expectEqual(new_block, end.prev.?);
+}
+
+// `docs/errata/README.md` E12: HPHA's `link_after` keeps the two flag bits of the bytes
+// the new header replaces.
+test "linkAfter ignores the bytes it replaces" {
+    const allocator = testing.allocator;
+    var arena = try Arena.init(allocator, 256);
+    defer arena.deinit(allocator);
+    @memset(arena.buf, std.math.maxInt(u64));
+    const a = arena.headerAt(0);
+    const end = arena.headerAt(96);
+    installBlock(a, null, 80);
+    installBlock(end, a, 0);
+    const new_block = arena.headerAt(48);
+    new_block.linkAfter(a);
+    try testing.expectEqual(@as(usize, 32), new_block.size_and_flags); // the size alone, both flag bits clear
 }
 
 test "ptrGetBlockHeader round-trips with mem" {

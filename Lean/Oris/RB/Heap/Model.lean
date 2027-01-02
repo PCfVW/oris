@@ -19,7 +19,7 @@ in the other modules of `Oris/RB/Heap/` (overview: `Oris/RB/Heap.lean`).
 - The heap is a total function `Addr → NodeRec`. A write updates one field of one node
   (`Heap.modify`). The Rust's `NodeBase` primitives that write the `parent` word
   (`set_parent_ptr`, `set_parent_side`, `set_colour`) are each one read-modify-write of that
-  word, so each is one `Heap.modify` here.
+  word, and `init_parent` one write of it, so each is one `Heap.modify` here.
 - Two of `NodeBase`'s functions share their names with `Fixup.lean`'s zipper models of the same
   Rust: here they are `childAt` and `rotateAt` (an address in a heap, where the zipper's `child`
   and `rotate` take a subtree), so that both levels can be named in one statement.
@@ -143,6 +143,11 @@ def setNeighbour (h : Heap) (a : Addr) (s : Side) (v : Addr) : Heap :=
 def setParentPtr (h : Heap) (a : Addr) (v : Addr) : Heap :=
   h.modify a fun n => { n with parent := v }
 
+/-- `NodeBase::init_parent`, `set_parent_ptr` for a node being created: writes the whole `parent`
+word, both tag bits clear (black, left), and reads nothing (`docs/errata/README.md` E12). -/
+def initParent (h : Heap) (a : Addr) (v : Addr) : Heap :=
+  h.modify a fun n => { n with parent := v, red := false, side := .left }
+
 /-- `NodeBase::set_parent_side`: replaces the side bit. -/
 def setParentSide (h : Heap) (a : Addr) (s : Side) : Heap :=
   h.modify a fun n => { n with side := s }
@@ -201,7 +206,7 @@ def attachTo (h : Heap) (this parent : Addr) (s : Side) : Heap :=
   let leafChild := childAt h parent s
   let h := setChild h this .left leafChild
   let h := setChild h this .right leafChild
-  let h := setParentPtr h this parent
+  let h := initParent h this parent
   let h := setParentSide h this s
   let h := setChild h parent s this
   makeRed h this
@@ -260,7 +265,7 @@ def linkIntoChain (h : Heap) (this node : Addr) : Heap :=
   let h := setNeighbour h nodePrev .right this
   let h := setChild h this .left null
   let h := setChild h this .right null
-  let h := setParentPtr h this null
+  let h := initParent h this null
   let h := setParentSide h this .left
   makeRed h this
 

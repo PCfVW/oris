@@ -46,6 +46,12 @@ open RBTree (RBNode RBColor)
 @[simp] theorem setParentPtr_next (h : Heap) (a v x : Addr) :
     (setParentPtr h a v x).next = (h x).next := by
   by_cases e : x = a <;> simp [setParentPtr, Heap.modify, e]
+@[simp] theorem initParent_prev (h : Heap) (a v x : Addr) :
+    (initParent h a v x).prev = (h x).prev := by
+  by_cases e : x = a <;> simp [initParent, Heap.modify, e]
+@[simp] theorem initParent_next (h : Heap) (a v x : Addr) :
+    (initParent h a v x).next = (h x).next := by
+  by_cases e : x = a <;> simp [initParent, Heap.modify, e]
 @[simp] theorem setParentSide_prev (h : Heap) (a : Addr) (s : Side) (x : Addr) :
     (setParentSide h a s x).prev = (h x).prev := by
   by_cases e : x = a <;> simp [setParentSide, Heap.modify, e]
@@ -302,6 +308,11 @@ theorem setNeighbour {a v : Addr} (s : Side) (hv : V v) :
 theorem setParentPtr {a v : Addr} (hv : V v) : Writes V h (Heap.setParentPtr h a v) := by
   refine ⟨fun x => ?_, fun x => ?_, fun x => ?_, fun x => ?_, fun x => ?_⟩ <;>
     by_cases e : x = a <;> simp [Heap.setParentPtr, Heap.modify, e, hv]
+
+/-- `init_parent` with an address of `V`. -/
+theorem initParent {a v : Addr} (hv : V v) : Writes V h (Heap.initParent h a v) := by
+  refine ⟨fun x => ?_, fun x => ?_, fun x => ?_, fun x => ?_, fun x => ?_⟩ <;>
+    by_cases e : x = a <;> simp [Heap.initParent, Heap.modify, e, hv]
 
 /-- `set_parent_side` writes no link. -/
 theorem setParentSide {a : Addr} {s : Side} : Writes V h (Heap.setParentSide h a s) := by

@@ -128,9 +128,9 @@ fn splitBlock(bl: *BlockHeader, size: usize) void {
 /// leaving behind as its own free block. Ports `allocator::shift_block`.
 ///
 /// `bl` must be live and attached to a live physical chain (live `prev`/`next()`).
-/// `offs > 0`, and shifting `bl` by `offs` bytes must stay within `bl`'s own span
-/// (i.e. `offs <= bl.size()`, though in practice always far smaller — see the
-/// alignment-offset call sites).
+/// `offs` must be a positive multiple of `@sizeOf(BlockHeader)`, and shifting `bl` by
+/// `offs` bytes must stay within `bl`'s own span (i.e. `offs <= bl.size()`, though in
+/// practice always far smaller — see the alignment-offset call sites).
 fn shiftBlock(bl: *BlockHeader, offs: usize) *BlockHeader {
     std.debug.assert(offs > 0);
     const prv = bl.prev.?;

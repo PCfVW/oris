@@ -35,15 +35,19 @@ it.
   wraps, which `Arith.lean`'s theorems give from the address bound (`docs/memory-layer.md`,
   decision 6). `ofAddr` keeps an address's low 64 bits, which is the address itself below
   `2^64`.
-- **`set_next`'s subtraction** `next - mem` is `Nat`'s, which truncates at 0 where the Rust's
-  `debug_assert!` (next at or after `mem`) rules the case out (`setNext`).
+- **`set_next`'s and `init_next`'s subtraction** `next - mem` is `Nat`'s, which truncates at 0
+  where the Rust's `debug_assert!` (next at or after `mem`) rules the case out (`setNext`,
+  `initNext`).
 - **`headerOf`'s subtraction** `p - 16` is `Nat`'s, which truncates at 0 where the Rust's
   `byte_sub` below an allocation's start would be undefined behaviour; its contract (`p` is a
   live block's payload) rules the case out.
 
 ## Not modelled
 
-- The `debug_assert!`s (`set_size`'s multiple of 4, `set_next`'s order).
+- The `debug_assert!`s (`set_size`'s and `init_next`'s multiple of 4, `set_next`'s and
+  `init_next`'s order).
+- Uninitialised memory. `rd` always returns a word, so the model cannot show a read of one that was
+  never written (`docs/errata/README.md` E12 is such a read).
 -/
 
 namespace Oris.Mem
@@ -129,6 +133,12 @@ def next (m : σ) (bl : Addr) : Addr := mem bl + (size m bl).toNat
 truncates at 0 where the Rust's `debug_assert!` rules it out (a departure, module doc). -/
 def setNext (m : σ) (bl n : Addr) : σ := setSize m bl (BitVec.ofNat 64 (n - mem bl))
 
+/-- `BlockHeader::init_next`, `set_next` for a header being created: `size = next.addr() -
+mem.addr()`, then `raw_set_size_and_flags(this, size)`. It writes the whole word, both flag bits
+clear, and reads nothing (`docs/errata/README.md` E12). The subtraction truncates at 0 as in
+`setNext` (a departure, module doc). -/
+def initNext (m : σ) (bl n : Addr) : σ := wr m (sfAddr bl) (BitVec.ofNat 64 (n - mem bl))
+
 /-- `BlockHeader::prev`: `raw_prev(this)`, the header's first word. -/
 def prev (m : σ) (bl : Addr) : Addr := toAddr (rd m bl)
 
@@ -155,13 +165,13 @@ def unlink (m : σ) (this : Addr) : σ :=
   setNext m pv nx
 
 /-- `BlockHeader::link_after`: `set_prev(this, link)`; `link_next = next(link)`;
-`set_next(this, link_next)`; `this_next = next(this)`; `set_prev(this_next, this)`;
-`this_prev = prev(this)`; `set_next(this_prev, this)`. `this`'s flag bits are whatever its
-`size_and_flags` word held before (`set_size`'s read-modify-write). -/
+`init_next(this, link_next)`; `this_next = next(this)`; `set_prev(this_next, this)`;
+`this_prev = prev(this)`; `set_next(this_prev, this)`. Every word of `this` is written before it is
+read, so what it held does not matter (`linkAfter_congr`), and its flag bits end up clear. -/
 def linkAfter (m : σ) (this link : Addr) : σ :=
   let m := setPrev m this link
   let linkNext := next m link
-  let m := setNext m this linkNext
+  let m := initNext m this linkNext
   let thisNext := next m this
   let m := setPrev m thisNext this
   let thisPrev := prev m this

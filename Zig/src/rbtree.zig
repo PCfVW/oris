@@ -176,11 +176,11 @@ pub const NodeBase = extern struct {
     /// The node's parent, or `null` if it is a chained, non-attached duplicate.
     pub fn parentPtr(this: *NodeBase) ?*NodeBase {
         // SAFETY: a nonzero `addr` is a live, 8-aligned `*NodeBase` address; this
-        // field is only written via `setParentPtr` (from `@intFromPtr` of a live node)
-        // or the sentinel's self-link, and `untagLink` strips exactly the tag bits.
+        // field is only written via `setParentPtr` or `initParent` (from `@intFromPtr` of a
+        // live node) or the sentinel's self-link, and `untagLink` strips exactly the tag bits.
         // PROVENANCE: `addr` is either `0` (see `isAttached`) or was produced by
-        // `@intFromPtr` on a live `*NodeBase` in `setParentPtr` — the only writer of
-        // this field — so reconstructing it here is always sound.
+        // `@intFromPtr` on a live `*NodeBase` in `setParentPtr` or `initParent` — the only
+        // writers of this field's address — so reconstructing it here is always sound.
         const addr = tag.untagLink(this.parent);
         return if (addr == 0) null else @ptrFromInt(addr);
     }
@@ -232,6 +232,23 @@ pub const NodeBase = extern struct {
         // reconstructed later via `parentPtr`'s `@ptrFromInt`.
         const addr: usize = if (val) |v| @intFromPtr(v) else 0;
         this.parent = tag.setLink(this.parent, addr);
+    }
+
+    /// As `setParentPtr`, for a node being created: writes the whole `parent` word, both
+    /// tag bits clear, and reads nothing of `this`.
+    ///
+    /// A deliberate deviation from HPHA (`docs/errata/README.md` E12), whose
+    /// `ptr_bits::operator=` keeps the tag bits the word already holds. In a node being
+    /// created, that word is still bytes of a free block's payload, possibly
+    /// uninitialised. Both callers set both tag bits next, so the node they leave is HPHA's.
+    ///
+    /// `this` must be valid for writes of a `NodeBase`, whatever bytes it holds.
+    fn initParent(this: *NodeBase, val: ?*NodeBase) void {
+        // SAFETY: as in `setParentPtr`: an address read, nothing dereferenced.
+        // PROVENANCE: `v` is a live `*NodeBase`, whose address is stored in the tagged
+        // `parent` field and reconstructed later by `parentPtr`'s `@ptrFromInt`.
+        const addr: usize = if (val) |v| @intFromPtr(v) else 0;
+        this.parent = tag.tagLink(addr, 0);
     }
 
     fn setParentSide(this: *NodeBase, s: Side) void {
@@ -340,15 +357,16 @@ pub const NodeBase = extern struct {
     /// red leaf — rotations/recolouring happen in `insertFixup`). Ports
     /// `node_base::attach_to`.
     ///
-    /// `this` must not currently be part of any tree or chain. `parent_node` must be
-    /// live with a live `child(s)` (nil counts).
+    /// `this` must be valid for writes of a `NodeBase`, whatever bytes it holds (none is
+    /// read: `initParent`), and not currently part of any tree or chain. `parent_node`
+    /// must be live with a live `child(s)` (nil counts).
     fn attachTo(this: *NodeBase, parent_node: *NodeBase, s: Side) void {
         this.setNeighbour(.left, this);
         this.setNeighbour(.right, this);
         const leaf_child = parent_node.child(s);
         this.setChild(.left, leaf_child);
         this.setChild(.right, leaf_child);
-        this.setParentPtr(parent_node);
+        this.initParent(parent_node);
         this.setParentSide(s);
         parent_node.setChild(s, this);
         this.makeRed();
@@ -413,7 +431,9 @@ pub const NodeBase = extern struct {
     /// becomes a plain chain link: no tree position, no colour that matters, null
     /// parent. Ports `node_base::link`.
     ///
-    /// `this` must not currently be part of any tree or chain. `node` must be live.
+    /// `this` must be valid for writes of a `NodeBase`, whatever bytes it holds (none is
+    /// read: `initParent`), and not currently part of any tree or chain. `node` must be
+    /// live.
     fn linkIntoChain(this: *NodeBase, node: *NodeBase) void {
         const node_prev = node.neighbour(.left);
         this.setNeighbour(.left, node_prev);
@@ -433,7 +453,7 @@ pub const NodeBase = extern struct {
         // (256 bytes, truncating lines once `live.len` grew past ~90), not to this.
         this.setChild(.left, this);
         this.setChild(.right, this);
-        this.setParentPtr(null);
+        this.initParent(null);
         this.setParentSide(.left);
         this.makeRed();
     }
@@ -859,6 +879,40 @@ test "UNLINKED is a detached node" {
     var n: NodeBase = NodeBase.UNLINKED;
     try testing.expectEqual(@as(usize, 0), n.parent);
     try testing.expect(!n.isAttached());
+}
+
+// `docs/errata/README.md` E12: HPHA's assignment, `setParentPtr`, keeps the two tag bits of
+// the bytes a new node replaces.
+test "initParent ignores the bytes it replaces" {
+    var n: NodeBase = NodeBase.UNLINKED;
+    n.parent = std.math.maxInt(usize);
+    n.initParent(null);
+    try testing.expectEqual(@as(usize, 0), n.parent);
+}
+
+// `docs/errata/README.md` E12: a node is made over bytes the program left, and none of
+// them may show in it. This checks the value left, for a new tree node and for a chained
+// one. It held before the fix too: `attachTo` and `linkIntoChain` set both tag bits after
+// the pointer, so no Zig test can see either call `setParentPtr` again. Only the read
+// differs, which Miri sees in `orisnik`.
+test "an inserted node ignores the bytes it replaces" {
+    for ([_]usize{ 0, std.math.maxInt(usize) }) |stale| {
+        var tree: IntrusiveMultiRbTree(TestNode) = .init();
+        var nodes = [_]TestNode{
+            .{ .key = 1, .id = 0 },
+            .{ .key = 2, .id = 1 },
+            .{ .key = 2, .id = 2 },
+        };
+        for (&nodes) |*node| {
+            node.node.parent = stale;
+            tree.insert(node);
+        }
+        // The root is black, its right child red, and the chained twin has no parent.
+        try testing.expect(!nodes[0].node.red());
+        try testing.expectEqual(tag.tagLink(@intFromPtr(&nodes[0].node), 0b11), nodes[1].node.parent);
+        try testing.expectEqual(tag.tagLink(0, 0b01), nodes[2].node.parent);
+        checkInvariants(&tree);
+    }
 }
 
 test "a new tree is empty" {
