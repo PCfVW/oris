@@ -372,8 +372,9 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
 - **ERRATA E14: HPHA's assertions on the tree are back in both ports**
   (`docs/errata/E14-tree-assertions.md`). Both had lost 14 of the 18. One of them forbids asking for the
   element before the smallest one: without it, `pred_or_succ` never ended, or returned a node that is
-  not a predecessor. Nothing in Oris asks, so no program was affected. They run in debug builds only:
-  release builds do not change, nor does any state transition or record. In Lean, `minOrMax_spec` covers
+  not a predecessor. Nothing in Oris asks, so no program was affected. They run in
+  Rust's debug builds, and in Zig's `Debug` and `ReleaseSafe`. Rust's release builds and Zig's `ReleaseFast`
+  do not change, nor does any state transition or record. In Lean, `minOrMax_spec` covers
   `min_or_max`, which had no model, `pred_of_smallest_diverges` states the defect, and `linkAfter_word`
   says that a new block header has both flag bits clear.
 

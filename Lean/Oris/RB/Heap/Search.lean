@@ -16,8 +16,8 @@ and comparison, with the fuel that suffices.
   sentinel after the last. Fuel: the tree's depth. `next_spec`: `next` stays in the group.
 - **The smallest element** (`minOrMax_spec`): from the root, `min_or_max` to the left returns the
   first node of the walk, or the sentinel. Fuel: the tree's depth plus one. Before that node, there
-  is nothing to return, and `pred_or_succ` to the left does not end (`pred_of_smallest_diverges`;
-  `docs/errata/README.md` E14).
+  is nothing to return: on some tree of one node, `pred_or_succ` to the left does not end
+  (`pred_of_smallest_diverges`; `docs/errata/README.md` E14).
 - **What they need**: the order and the keys of the groups for the bounds
   (`lowerBound_spec_needs_ordered`, `lowerBound_spec_needs_keyed`, and the same two for
   `upperBound_spec`), a sentinel that is not null for `succ` (`succ_spec_needs_headNotNull`).
@@ -422,9 +422,8 @@ private theorem minOrMaxLoop_eq (hnil : isNil h head = true) :
     simp only [minOrMaxLoop, hr.isNil_false ha, childAt, Bool.false_eq_true, ite_false, this]
     cases h : l.toList <;> simp [h]
 
-/-- **`min_or_max` to the left finds the first node of the walk**: from the root, the attached node
-of the smallest key, or the sentinel if the tree is empty. The fuel is the tree's depth plus one:
-the loop tests the nil child too. -/
+/-- **`min_or_max` to the left finds the first node of the walk**, from the root, or the sentinel if
+the tree is empty. The fuel is the tree's depth plus one: the loop tests the nil child too. -/
 theorem minOrMax_spec (hT : Tree h head t) (g : Addr → List Addr) {fuel : Nat}
     (hf : t.depth < fuel) :
     minOrMax fuel h (childAt h head .left) .left = some ((inOrder t g).headD head) := by
@@ -569,11 +568,11 @@ theorem succ_spec_needs_headNotNull : ∃ (fuel : Nat) (h : Heap) (head x : Addr
 private def oneNode : Heap :=
   ((insertCounted compare id 1 (initHead (fun _ => {}) 1) 1 2).map (·.1)).getD fun _ => {}
 
-/-- **`pred_or_succ` to the left of the smallest element does not end**: on the tree that one
-insertion makes, whatever the fuel. The climb reaches the sentinel, whose own side and parent still
-hold what `head_ptr` wrote, left and itself. In the Rust, a `debug_assert!`, not modelled, stops the
-climb there (`docs/errata/README.md`, E14). In other trees, the sentinel's two fields hold what the
-last rotation or erasure left, and the climb may end on a node. -/
+/-- **`pred_or_succ` to the left of the smallest element may not end**: on the tree that one
+insertion makes, it does not, whatever the fuel. The climb reaches the sentinel, whose own side and
+parent still hold what `head_ptr` wrote, left and itself. In the Rust, a `debug_assert!`, not
+modelled, stops the climb there (`docs/errata/README.md`, E14). In other trees, a rotation or an
+erasure may have written the sentinel's two fields, and the climb may end on a node. -/
 theorem pred_of_smallest_diverges : ∃ (h : Heap) (head x : Addr) (t : RBNode Addr)
     (g : Addr → List Addr), Tree h head t ∧ Groups h head t g ∧ head ≠ null ∧ inOrder t g = [x] ∧
       ∀ fuel, predOrSucc fuel h x .left = none := by

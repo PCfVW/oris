@@ -98,8 +98,14 @@ The theorems are `Lean/Oris/RB/Fixup.lean`'s `hpha_*`.
   above. The 4 kept until now are plain `assert`s, as before.
 - **Zig, the chained nodes.** Their children cannot be null (the field's type excludes it); `linkIntoChain`
   makes them point to the node itself, and the assertions check that.
-- **The walk back.** A new test in each port walks from the largest element to the smallest, after each of 14
-  removals, with equal keys. It checks that each element comes once, in decreasing order. The plan said "the walk
+- **`ReleaseSafe`.** Zig's `runtime_safety` is on there, so the 14 run in that mode too. "A release build does
+  not change", above, holds of Rust's release builds and of Zig's `ReleaseFast`.
+- **What the 18 leave out.** The tagged pointer of a node (`ptr_bits`) has 9 assertions of its own, on the
+  alignment of a pointer, the range of its tag bits and, at a dereference, that it is not null. `orisnik`'s
+  `tag.rs` checks the first two; `orisnitsa`'s `tag.zig` checks none, and relies in part on Zig's own checks.
+  HPHA's `check` and `check_height` have 5, which the ports have in their tests only.
+- **The walk back.** A new test in each port walks from the largest element to the smallest on 14 trees, each
+  with one element fewer, with equal keys. It checks that each element comes once, in decreasing order. The plan said "the walk
   forward, reversed": within a group of equal keys, that is not so, since both directions follow the ring.
 - **The contract of `pred_or_succ`** names one node, the last of the walk to the left. With equal keys, that is not
   the group's representative but a member of its ring.
@@ -107,5 +113,5 @@ The theorems are `Lean/Oris/RB/Fixup.lean`'s `hpha_*`.
 
 ## Not in this change
 
-- HPHA's assertions outside the tree: an audit of their own.
+- HPHA's assertions outside the tree, and those of the tagged pointer: an audit of their own.
 - A theorem on `pred_or_succ` to the left from the other elements: nothing calls it.

@@ -393,7 +393,7 @@ theorem linkAfter_frame (m : σ) (this link : Addr)
 
 /-- **The new header's `size_and_flags` word after `BlockHeader::link_after`**: the distance from
 `this`'s payload to `link`'s old `next`, a multiple of 4, so both flag bits are clear:
-`linkAfter_reads` says it of the used bit only. Same conditions. -/
+`linkAfter_reads` says it of the used bit only. Its conditions, but for `hl4`. -/
 theorem linkAfter_word (m : σ) (this link : Addr)
     (hl : link + 16 ≤ this) (hn : this + 16 ≤ next m link)
     (hn4 : (next m link - (this + 16)) % 4 = 0) (hlt : next m link < 2^64) :

@@ -41,8 +41,8 @@
 //! it. Where `orisnik` writes a literal null into a chained node's `children`
 //! (`link_into_chain`), this file writes a self-reference — the same sentinel value
 //! `isNil` already treats as "no real child", and, like `orisnik`'s null, never read
-//! as a real child by any operation here (`isNil` is only ever called on a *child of
-//! an attached node*, and a chained node is never anyone's child). Only the
+//! as a real child by any operation here (`isNil` is only ever called on an attached node,
+//! on the sentinel or on a child of one of them, and a chained node is none of these). Only the
 //! assertions of `eraseCounted` read it, to check that it is still there. Not a tracked
 //! deviation from the cross-port invariant (which is about state *transitions*, not
 //! the bit-pattern of fields no transition depends on).
@@ -307,12 +307,13 @@ pub const NodeBase = extern struct {
     ///
     /// The walk to the left has no such end: from its last node, the climb would go
     /// through the sentinel, whose own side and parent are scratch, and never stop or
-    /// return some other node. HPHA forbids it with an assertion, as here
+    /// return a node that is not a predecessor. HPHA forbids it with an assertion, as here
     /// (`docs/errata/README.md` E14).
     ///
     /// `this` must be a live node of a tree. If `s` is `.left`, it must not be the last
     /// node of the walk to the left: the smallest element if it has no duplicates, else
-    /// the one whose left neighbour is its group's tree-attached representative.
+    /// the one whose left neighbour is its group's tree-attached representative. To the
+    /// left, `this` may also be the sentinel of a tree that is not empty: the walk starts there.
     pub fn predOrSucc(this: *NodeBase, s: Side) *NodeBase {
         const cur = this.neighbour(s);
         const cur_parent = cur.parentPtr() orelse return cur;
@@ -1257,6 +1258,8 @@ test "walking back visits every element once in decreasing order" {
             last = typed.key;
             seen[typed.id] = true;
         }
+        // The last node is the one `predOrSucc`'s contract names.
+        try testing.expect(at.neighbour(.left).isAttached());
         tree.erase(&nodes[gone]);
     }
 }

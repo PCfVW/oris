@@ -547,8 +547,9 @@ mod tests {
         // SAFETY: `a` is live. `a` initially spans up to `end`.
         unsafe { BlockHeader::set_next(a, end) };
         let new_block = arena.header_at(48);
-        // SAFETY: `new_block` is valid for a BlockHeader; `a` is live with a live
-        // successor (`end`, just established above).
+        // SAFETY: `new_block` is valid for a BlockHeader inside `a`'s payload, 32 bytes after
+        // its start and 32 before its end; `a` is live with a live successor (`end`, just
+        // established above), and both pointers come from the same `arena.buf`.
         unsafe { BlockHeader::link_after(new_block, a) };
         // SAFETY: `a` is live.
         let a_next = unsafe { BlockHeader::next(a) };
@@ -578,8 +579,9 @@ mod tests {
         // SAFETY: `end` is valid for a BlockHeader within `arena.buf`.
         unsafe { install_block(end, a, 0) };
         let new_block = arena.header_at(48);
-        // SAFETY: `new_block` is valid for a BlockHeader inside `a`'s payload, 32 bytes of
-        // which are left after it; `a` is live with a live successor (`end`).
+        // SAFETY: `new_block` is valid for a BlockHeader inside `a`'s payload, 32 bytes after
+        // its start and 32 before its end; `a` is live with a live successor (`end`), and both
+        // pointers come from the same `arena.buf`.
         unsafe { BlockHeader::link_after(new_block, a) };
         // SAFETY: `new_block` is live (just linked).
         let word = unsafe { BlockHeader::raw_size_and_flags(new_block) };

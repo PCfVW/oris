@@ -427,13 +427,14 @@ impl NodeBase {
     ///
     /// The walk to the left has no such end: from its last node, the climb would go
     /// through the sentinel, whose own side and parent are scratch, and never stop or
-    /// return some other node. HPHA forbids it with an assertion, as here
+    /// return a node that is not a predecessor. HPHA forbids it with an assertion, as here
     /// (`docs/errata/README.md` E14).
     ///
     /// # Safety
     /// `this` must be a live node of a tree. If `s` is [`Side::Left`], it must not be the
     /// last node of the walk to the left: the smallest element if it has no duplicates,
-    /// else the one whose left neighbour is its group's tree-attached representative.
+    /// else the one whose left neighbour is its group's tree-attached representative. To the
+    /// left, `this` may also be the sentinel of a tree that is not empty: the walk starts there.
     #[must_use]
     pub(crate) unsafe fn pred_or_succ(this: *mut NodeBase, s: Side) -> *mut NodeBase {
         // SAFETY: forwarded from this function's own contract.
@@ -1871,9 +1872,15 @@ mod tests {
             let mut seen = Vec::new();
             for _ in live {
                 at = pred(at);
+                assert_ne!(at, tree.head_ptr());
                 seen.push(NonNull::new(at).expect("live").cast::<TestNode>());
             }
             assert!(seen.is_sorted_by_key(|&n| core::cmp::Reverse(key_of(n))));
+            // SAFETY: `at` is the last node visited, live.
+            let before_last = unsafe { NodeBase::neighbour(at, Side::Left) };
+            // The last node is the one `pred_or_succ`'s contract names.
+            // SAFETY: a live node's neighbour is live.
+            assert!(unsafe { NodeBase::is_attached(before_last) });
             seen.sort_unstable();
             let mut all = live.to_vec();
             all.sort_unstable();

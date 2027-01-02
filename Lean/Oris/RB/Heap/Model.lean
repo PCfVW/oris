@@ -45,8 +45,8 @@ in the other modules of `Oris/RB/Heap/` (overview: `Oris/RB/Heap.lean`).
   `predOrSucc`, added for the memory layer's step 2a) take fuel too: the tree's depth plus one for
   the two bounds (`lowerBound_spec`, `upperBound_spec`), its depth for `succ` (`succ_spec`), which
   is `predOrSucc` to the right. Its other side, which nothing here calls, has one theorem: from the
-  smallest element, no fuel suffices (`pred_of_smallest_diverges`). `minOrMax` to the left takes the
-  tree's depth plus one (`minOrMax_spec`); to the right it has no theorem.
+  only element of some tree, no fuel suffices (`pred_of_smallest_diverges`). `minOrMax` to the left
+  takes the tree's depth plus one (`minOrMax_spec`); to the right it has no theorem.
 - `erase_fixup`'s root comes in two readings: `eraseFixup` reads it once on entry, as the Rust
   does, and `eraseFixupHpha` re-reads it, as `Cpp/hpha.cpp` does (reading it before testing
   `cur`'s colour, where HPHA's `&&` short-circuits: a read, so no field changes). They return
@@ -55,16 +55,17 @@ in the other modules of `Oris/RB/Heap/` (overview: `Oris/RB/Heap.lean`).
 
 ## Not modelled
 
-Reads and effects of the Rust that change no field of any node, each also named in the doc of
-the definition it concerns:
+Reads and effects of the Rust that change no field of any node, most also named in the doc of
+the definition they concern:
 - The lazy sentinel (`head_ptr`): its first-touch self-linking, and the test of
   `head.children[Right]` it makes on every call (twice in `insert_counted`, through `head_ptr`
   and `root`). The operations here take an initialized `head`; `initHead` performs that first
   touch's writes, for tools that start from an empty tree.
 - The Rust's `debug_assert!`s and their reads, which are HPHA's assertions: `rotate`'s on the link
   from the parent, `pred_or_succ`'s two on the sentinel, `switch_with`'s two, `insert_fixup`'s one
-  and `erase_fixup`'s five (theorems in `Fixup.lean`, on the zipper model: `hpha_*`), and
-  `erase_counted`'s seven.
+  and `erase_fixup`'s five (six in the Rust, which splits an `&&`; theorems in `Fixup.lean`, on the
+  zipper model: `hpha_*`), and `erase_counted`'s seven. Also those of `tag.rs`, on the alignment of
+  the pointers and the range of the tag bits.
 - The rotation witness `tests::count_rotation`, which `rotate` calls in test builds.
 -/
 
@@ -451,7 +452,7 @@ rules out in the `Node` branch, given a located node, a black root and `EraseAtC
 (`eraseCounted_refines`). Not modelled: `head_ptr`'s lazy-initialization test, and the
 `debug_assert!`s: the seven here (`repl` is neither the sentinel nor attached; a chained node that
 is not attached has null children, twice; the node spliced out has one child at most), and the
-fix-up's five. -/
+fix-up's. -/
 def eraseCounted (fuel : Nat) (h : Heap) (head node : Addr) : Option (Heap × EraseKind × Nat) :=
   if chained h node then
     if !isAttached h node then some (unlinkFromChain h node, .link, 0)

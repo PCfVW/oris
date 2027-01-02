@@ -15,7 +15,7 @@ conflate and shouldn't be:
 | **[C. Unreachable](#c-defects-unreachable-through-the-ports-surface)** | HPHA is wrong; no Oris configuration can reach it |
 | **[D. Upstream's own](#d-upstreams-own-later-revisions)** | a later refactor by the author, after the source in `Cpp/` (see E9's correction) |
 | **[E. Open](#e-open-defects)** | HPHA is wrong, the ports still reproduce it, at least in part, and a fix is planned |
-| **[F. A port's own](#f-defects-of-a-port-alone)** | HPHA is right; one port was wrong, in a way worth recording |
+| **[F. The ports' own](#f-defects-of-the-ports-alone)** | HPHA is right; one port, or both, was wrong, in a way worth recording |
 
 Provenance and licensing live in [`Cpp/NOTICE.md`](../../Cpp/NOTICE.md); this file is only about
 behaviour.
@@ -553,7 +553,7 @@ None today.
 
 ---
 
-## F. Defects of a port alone
+## F. Defects of the ports alone
 
 ### E13 — `orisnitsa` ran HPHA's debug scan in release builds
 
@@ -602,14 +602,15 @@ v0.3.2. Full account: [its write-up](E14-tree-assertions.md).
 
 **The ports:** both lost the assertion, and documented that the sentinel may be returned. The call never
 ends, or returns a node that is not a predecessor. Nothing in Oris makes it, so no program was
-affected. It was one of 14 assertions of HPHA's tree code that both ports had lost, of 18.
+affected. It was one of 14 assertions of HPHA's tree that both ports had lost, of 18 (the write-up says
+what the count leaves out).
 
 **Reproducer** (MEASURED 2027-01-02 on `orisnik`, debug build, before the fix): insert 10 in an empty tree
 and ask `pred_or_succ` for the element to its left. No answer after 10 s. With 10, 20 and 30 inserted in order,
 it returns a node. `orisnitsa` has the same code; the call was not run there.
 
-**Ports:** the 14 assertions are back where HPHA has them, in debug builds (Zig: wherever runtime safety
-is on). Release builds do not change. No assertion fires in the tests, nor in the 20 traces.
+**Ports:** the 14 assertions are back where HPHA has them, in Rust's debug builds and in Zig's `Debug` and
+`ReleaseSafe`. Rust's release builds and Zig's `ReleaseFast` do not change. No assertion fires in the tests, nor in the 20 traces.
 
 **Trace-visible:** No.
 
