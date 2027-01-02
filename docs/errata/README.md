@@ -594,7 +594,7 @@ lists, and made the same mistake visible: `querySize` went from 1.5 to 30 ns.
 
 ### E14 — the predecessor of the tree's smallest element
 
-**Status:** fixed, in [Unreleased]. Found 2027-01-02. Present in every release of both ports, v0.1.0 to
+**Status:** fixed, in [Unreleased] (PR #59). Found 2027-01-02. Present in every release of both ports, v0.1.0 to
 v0.3.2. Full account: [its write-up](E14-tree-assertions.md).
 
 **HPHA:** correct. `node_base::pred_or_succ` asserts that its climb never reaches the sentinel

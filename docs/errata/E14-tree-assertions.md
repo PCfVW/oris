@@ -1,6 +1,6 @@
 # E14: HPHA's tree assertions, back in both ports
 
-**Status:** implemented, 2027-01-02.
+**Status:** implemented 2027-01-02, in [Unreleased] (PR #59).
 
 Register entry: [E14](README.md#e14--the-predecessor-of-the-trees-smallest-element).
 
