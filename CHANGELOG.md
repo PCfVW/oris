@@ -361,7 +361,8 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
   corrupt the heap. If it was uninitialised, the read was undefined behaviour in Rust. Both ports
   now keep a table of their bucket pages (`PageSet`) and read nothing in the page. It takes a mapping
   of 64 KiB while small allocations use up to 256 MiB, and doubles with them. That mapping is not in
-  `allocated()`, and goes back to the OS with the last bucket page, at a `purge` or at the end. No
+  `allocated()`. It keeps the size of the peak, and goes back to the OS with the last bucket page, at a
+  `purge` or at the end. No
   state transition changes, and no record. The trace oracle carries an equivalent fix,
   `Cpp/oracle/errata/E6.patch`. A deliberate departure from HPHA, so it ships in a minor release.
 - **ERRATA E13: `orisnitsa` no longer walks a list of pages on each small `free` in release builds**

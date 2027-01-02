@@ -118,7 +118,8 @@ pub fn isHphaAlignment(alignment: usize) bool {
 /// - Every live pointer this instance has handed out belongs to exactly one of
 ///   `buckets`/`tree`, decided once at allocation time by
 ///   `bucket.isSmallAllocation` and re-derived on every later call via
-///   `Buckets.ptrInBucket` — never by a separate stored discriminant.
+///   `Buckets.ptrInBucket`, which looks the pointer's page up in the set of bucket
+///   pages. Nothing is stored with the block itself.
 /// - `buckets` and `tree` are otherwise fully independent: neither reads nor
 ///   mutates the other's state, matching HPHA's own `allocator` (whose
 ///   `bucket_*`/`tree_*` methods never call each other except through this
@@ -129,7 +130,8 @@ pub fn isHphaAlignment(alignment: usize) bool {
 /// pieces of its state bind to the instance's own address the moment it is first
 /// used: the self-linked sentinel of each `Bucket`'s page list, and the self-linked
 /// sentinel of the tree's free-block index (both lazily initialized — see
-/// `list.zig`'s lazy-sentinel-init doc). Under
+/// `list.zig`'s lazy-sentinel-init doc). The marker in each bucket page also comes from its
+/// bucket's address, but only the check of safe builds reads it. Under
 /// `config.debug` the record store adds two more: its book's page-list sentinel and
 /// its address index's tree sentinel (`spomen_book.zig`/`spomen_store.zig`).
 ///
@@ -230,9 +232,9 @@ pub fn Orisnitsa(comptime config: Config) type {
         /// allocation still live, then fails on a leak once everything else has been
         /// released (HPHA's destructor asserts). Pages that still hold a live block stay
         /// mapped. Zig has no `Drop`, so the owner **must** call this, exactly once, and not use
-        /// the instance afterwards: in the default build it would merely behave as after
-        /// `purge()`, but with `config.debug` the record store has been released, and neither
-        /// is a supported state. Without `config.debug` nothing is checked or printed.
+        /// the instance afterwards: the table of bucket pages has been released, so a small block
+        /// that leaked would be taken for a large one, and with `config.debug` the record store
+        /// has been released too. Without `config.debug` nothing is checked or printed.
         ///
         /// Order (debug): (1) if `records.len() > 0`, print to stderr a summary line, the
         /// first problem the audit finds and the report (head, one line per live record,
@@ -964,8 +966,6 @@ pub fn Orisnitsa(comptime config: Config) type {
             }
             // HPHA verifies the block (record present, guard intact) before touching it.
             if (config.debug) self.debugCheck(p);
-            // SAFETY: `p` is a live allocation this instance produced (this function's own
-            // contract), exactly what `ptrInBucket` requires.
             if (self.buckets.ptrInBucket(p)) {
                 const sz = bucket.clampSmallAllocation(config, size);
                 if (bucket.isSmallAllocation(config, sz)) {
@@ -1063,7 +1063,6 @@ pub fn Orisnitsa(comptime config: Config) type {
             }
             // HPHA verifies the block (record present, guard intact) before touching it.
             if (config.debug) self.debugCheck(p);
-            // SAFETY: `p` is a live allocation this instance produced.
             if (self.buckets.ptrInBucket(p)) {
                 const sz = bucket.clampSmallAllocation(config, size);
                 if (bucket.isSmallAllocation(config, sz) and alignment <= bucket.MAX_SMALL_ALLOCATION) {
@@ -1128,8 +1127,6 @@ pub fn Orisnitsa(comptime config: Config) type {
             const p = ptr orelse return 0;
             std.debug.assert(size > 0);
             if (config.debug) self.debugCheck(p);
-            // SAFETY: `p` is a live allocation this instance produced (this function's own
-            // contract).
             if (self.buckets.ptrInBucket(p)) {
                 const new_size = self.bucketResize(p);
                 if (config.debug) self.debugUpdate(@returnAddress(), p, new_size);
@@ -1153,8 +1150,6 @@ pub fn Orisnitsa(comptime config: Config) type {
         pub fn querySize(self: *Self, ptr: ?[*]u8) usize {
             self.debugAssertNotMoved();
             const p = ptr orelse return 0;
-            // SAFETY: `p` is a live allocation this instance produced (this function's own
-            // contract).
             if (self.buckets.ptrInBucket(p)) {
                 const page = bucket.ptrGetPage(p);
                 return guard.deflate(config, page.elemSize());
@@ -1182,8 +1177,6 @@ pub fn Orisnitsa(comptime config: Config) type {
             // *before* the reclaim, exactly HPHA's `debug_remove(ptr)`-then-
             // `bucket_free`/`tree_free` order. Detected corruption panics.
             if (config.debug) self.debugRemove(p, null);
-            // SAFETY: `p` is a live allocation this instance produced (this function's own
-            // contract).
             if (self.buckets.ptrInBucket(p)) {
                 self.buckets.free(p);
                 return;
@@ -1373,8 +1366,9 @@ pub fn Orisnitsa(comptime config: Config) type {
         ///
         /// Counts what HPHA counts: bucket pages and tree arenas. The table of bucket pages,
         /// which HPHA does not have, is not in it: 64 KiB while small allocations use up to
-        /// 256 MiB, twice that up to 512 MiB, and so on (`docs/errata/README.md` E6). Nor are
-        /// the allocation records of `config.debug`.
+        /// 256 MiB, twice that up to 512 MiB, and so on (`docs/errata/README.md` E6). It
+        /// keeps the size of the peak until a purge leaves no bucket page. Nor are the
+        /// allocation records of `config.debug`.
         pub fn allocated(self: *Self) usize {
             self.debugAssertNotMoved();
             return self.buckets.allocated() + self.tree.allocated();

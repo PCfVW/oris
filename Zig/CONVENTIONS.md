@@ -337,7 +337,8 @@ Rust port's annotation on the same loop.
 > tree-rotation count, same coalescing operations, same final RSS.
 >
 > (Scope: the allocator's own state, compared *before* teardown. Debug-only diagnostic storage —
-> record-book pages, callstack contents — is outside it, and so are rotation counts across `Drop` /
+> record-book pages, callstack contents — is outside it, and so are the table of bucket pages, which
+> HPHA does not have (`docs/errata/README.md` E6), and rotation counts across `Drop` /
 > `deinit`: `orisnik` releases memory by read-only walks, `orisnitsa` calls `purge`; only the final
 > result, every idle page released, is common. See the roadmap's scope note.)
 
@@ -559,7 +560,9 @@ shims. Contracts to keep:
   minimum-size-clamped size, so the caller's `orig_size` is clamped before the compare; a tree-path
   record holds the raw size (`allocAligned(5, 512)`, a tree-path `realloc(p, 5)`), so it is
   compared raw.
-- **OOM budgets.** Under `config.debug` the first record needs one extra `os.map` (the record
+- **OOM budgets.** In every build the first small allocation makes two maps: the table of bucket
+  pages, then the page. A `failMapAfter` budget that forgets the table refuses the bucket page where
+  the test means a later one, and the test can still pass. Under `config.debug` the first record needs one extra `os.map` (the record
   page), so a `failMapAfter(n)` budget written for the default build needs `n + 1`.
 
 **Debug-only state in an otherwise-shared struct** is declared as a field whose *type* depends

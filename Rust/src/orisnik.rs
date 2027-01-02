@@ -79,7 +79,8 @@ pub(crate) const fn is_hpha_alignment(alignment: usize) -> bool {
 /// - Every live pointer this instance has handed out belongs to exactly one of
 ///   `buckets`/`tree`, decided once at allocation time by
 ///   `bucket::is_small_allocation` and re-derived on every later call via
-///   `Buckets::ptr_in_bucket` — never by a separate stored discriminant.
+///   `Buckets::ptr_in_bucket`, which looks the pointer's page up in the set of bucket
+///   pages. Nothing is stored with the block itself.
 /// - `buckets` and `tree` are otherwise fully independent: neither reads nor mutates
 ///   the other's state, matching HPHA's own `allocator` (whose `bucket_*`/`tree_*`
 ///   methods never call each other except through this dispatch layer).
@@ -89,7 +90,8 @@ pub(crate) const fn is_hpha_alignment(alignment: usize) -> bool {
 /// pieces of its state bind to the instance's own address the moment it is first
 /// used: the self-linked sentinel of each `Bucket`'s page list, and the self-linked
 /// sentinel of the tree's free-block index (both lazily initialized — see
-/// `list.rs`'s "Lazy sentinel initialization" section).
+/// `list.rs`'s "Lazy sentinel initialization" section). The marker in each bucket page also
+/// comes from its bucket's address, but only the check of debug builds reads it.
 /// With `debug-allocator` the record store adds two more: its record book's page-list
 /// sentinel and its address index's tree sentinel (`spomen/book.rs`, `spomen/store.rs`).
 ///
@@ -1044,8 +1046,9 @@ impl Orisnik {
     ///
     /// Counts what HPHA counts: bucket pages and tree arenas. The table of bucket pages, which
     /// HPHA does not have, is not in it: 64 KiB while small allocations use up to 256 MiB,
-    /// twice that up to 512 MiB, and so on (`docs/errata/README.md` E6). Nor are the
-    /// allocation records of `debug-allocator`.
+    /// twice that up to 512 MiB, and so on (`docs/errata/README.md` E6). It keeps the size of
+    /// the peak until a purge leaves no bucket page. Nor are the allocation records of
+    /// `debug-allocator`.
     #[must_use]
     pub fn allocated(&self) -> usize {
         self.debug_assert_not_moved();
@@ -1147,8 +1150,9 @@ impl Drop for Orisnik {
     /// Deliberately **not** `self.purge()`: `drop` receives `&mut self`, protected for the
     /// whole call, and purging writes the free tree's and the page lists' sentinels through
     /// pointers derived long before — a foreign write to a protected tag, undefined behaviour
-    /// under Tree Borrows. The `release_idle_on_drop` teardowns only read the structures and
-    /// write nothing inside `self`; see `list.rs`'s "`Drop` and `&mut self`" section.
+    /// under Tree Borrows. The `release_idle_on_drop` teardowns only read the structures. The
+    /// one thing they write inside `self` is the emptied set of bucket pages, before their first
+    /// read, and no stored pointer refers to it; see `list.rs`'s "`Drop` and `&mut self`" section.
     fn drop(&mut self) {
         // The teardowns below walk structures whose sentinels bind to this instance's
         // address, so a *moved-then-dropped* value (used, then returned from a builder, say)

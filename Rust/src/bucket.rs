@@ -991,9 +991,14 @@ impl Buckets {
     /// `&mut self` is protected, so nothing inside `self` may be written through a pointer
     /// derived earlier). Pages still holding a live block are left mapped. Unlike `purge`
     /// it visits every page rather than stopping at the first full one: with no unlinking
-    /// there is no ordering assumption worth relying on. The table of the set of bucket pages
-    /// always goes back: nothing asks it anything after the drop.
+    /// there is no ordering assumption worth relying on.
+    ///
+    /// The table of the set of bucket pages always goes back: nothing asks it anything after
+    /// the drop. It goes first, because that writes the set's fields, which lie inside `self`:
+    /// a teardown writes there before it follows any stored pointer, or not at all (`list.rs`'s
+    /// "`Drop` and `&mut self`" section).
     pub(crate) fn release_idle_on_drop(&self) {
+        self.pages.release();
         for bucket in &self.buckets {
             let sentinel = bucket.pages.sentinel();
             // EXPLICIT: raw link-chase; the successor is latched before the current page
@@ -1023,7 +1028,6 @@ impl Buckets {
                 cur = next;
             }
         }
-        self.pages.release();
     }
 }
 

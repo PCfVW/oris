@@ -656,7 +656,7 @@ pub fn Buckets(comptime config: Config) type {
         /// `standing_at`. A program can hold these bytes in a large block
         /// (`docs/errata/README.md` E6). For tests.
         ///
-        /// `at` must be valid for `@sizeOf(Page)` bytes, and 8-aligned.
+        /// `at` must be valid for `@sizeOf(Page)` bytes, and 8-aligned; `bi` below `NUM_BUCKETS`.
         pub fn forgePage(self: *Self, at: [*]u8, standing_at: usize, bi: usize) void {
             comptime std.debug.assert(builtin.is_test);
             // ALIGN: 8-aligned by this function's contract.
@@ -668,6 +668,7 @@ pub fn Buckets(comptime config: Config) type {
                 .bucket_index = @intCast(bi),
                 .use_count = 0,
                 // CAST: usize -> u32, truncating the address as `initPageAt` does.
+                // INDEX: `bi < NUM_BUCKETS`, by this function's contract.
                 .marker = self.buckets[bi].marker() ^ @as(u32, @truncate(standing_at)),
             };
         }

@@ -87,8 +87,8 @@ would end its process with a panic); it stops after the report.
 
 - **`requested`** is the bytes you asked for **plus 16 guard bytes per block** — 24 + 16 = 40.
   (A request of 5 bytes counts 5 + 16 = 21, as in HPHA's debug build.)
-- **`allocated`** is what the allocator has mapped from the OS, in whole pages (64 KiB for the
-  small-block path).
+- **`allocated`** is what the allocator has mapped from the OS for your blocks, in whole pages (64 KiB
+  for the small-block path). Its own records, and its table of small-block pages, are not in it.
 
 The sources are [`Rust/examples/catch_an_overrun.rs`](../Rust/examples/catch_an_overrun.rs) and
 [`Zig/examples/catch_an_overrun.zig`](../Zig/examples/catch_an_overrun.zig). CI builds and

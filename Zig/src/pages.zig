@@ -126,7 +126,8 @@ pub const PageSet = struct {
         const number = pageNumber(address);
         std.debug.assert(address % os.PAGE_SIZE == 0 and number != EMPTY);
         std.debug.assert(2 * (self.len + 1) <= self.capacity);
-        std.debug.assert(!self.contains(address));
+        // `assert` evaluates its argument in every build (`docs/errata/README.md` E13).
+        if (std.debug.runtime_safety) std.debug.assert(!self.contains(address));
         const slots = self.slots orelse return;
         // INDEX: `find` returns a slot of the table.
         slots[find(slots, self.capacity, number)] = number;
@@ -135,7 +136,8 @@ pub const PageSet = struct {
 
     /// Removes the page that starts at `address`, which must be present.
     pub fn remove(self: *PageSet, address: usize) void {
-        std.debug.assert(self.contains(address));
+        // `assert` evaluates its argument in every build (`docs/errata/README.md` E13).
+        if (std.debug.runtime_safety) std.debug.assert(self.contains(address));
         const slots = self.slots orelse return;
         const capacity = self.capacity;
         var hole = find(slots, capacity, pageNumber(address));

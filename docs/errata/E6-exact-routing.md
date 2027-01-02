@@ -1,9 +1,9 @@
 # E6: telling a small block from a large one, exactly
 
-**Status:** implemented 2027-01-02, in [Unreleased]. This change fixes E6, and the last of the four reads
-of E12. The 2007 reference has both defects, and both ports reproduced them up to v0.3.2. The plan below
-was written before the code; [As implemented](#as-implemented) says what differs, and has the timings of
-the final code.
+**Status:** implemented 2027-01-02, in [Unreleased]. This change fixes E6, and the last place of E12
+(site 4 of [its write-up](E12-uninitialised-reads.md)). The 2007 reference has both defects, and both
+ports reproduced them up to v0.3.2. The plan below was written before the code; [As
+implemented](#as-implemented) says what differs, and has the timings of the final code.
 
 Register entries: [E6](README.md#e6--ptr_in_bucket-can-report-a-false-positive),
 [E12](README.md#e12--bytes-of-a-payload-are-read-before-anything-initialises-them).
@@ -139,6 +139,12 @@ mapping refused was the bucket page, and the tests still passed. Their budgets n
 **Checks of the tests.** With HPHA's routing put back, both tests of E6 fail in both ports, and the test
 of E12 is undefined behaviour under Miri. With a wrong comparison in the removal (`>` for `>=`), the tests
 of `PageSet` fail in both ports.
+
+**The review.** A fresh reader compared the code with HPHA and the two ports with each other, and ran a
+Python model of the set against a plain set. It found no wrong behaviour. It found that two `assert`s of
+`pages.zig` repeated E13, on a path that maps and unmaps pages; that `orisnik`'s `Drop` wrote the emptied
+set after walking the pages, against the rule of `list.rs` (it now does so first); and a dozen comments
+and sentences that were no longer true.
 
 **The risks:** (a) the oracle, rebuilt with both patches, writes the 20 records unchanged. (b) Giving the
 table back at each `purge` is within the noise. (c) is in the table below.

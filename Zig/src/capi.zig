@@ -168,8 +168,8 @@ export fn oris_purge(handle: *Orisnitsa) void {
     handle.purge();
 }
 
-/// Total bytes currently claimed from the OS across both allocation paths. Ports
-/// `allocator::allocated`.
+/// Total bytes currently claimed from the OS across both allocation paths: bucket pages
+/// and tree arenas, not the table of bucket pages. Ports `allocator::allocated`.
 ///
 /// `handle` must be live.
 export fn oris_allocated(handle: *Orisnitsa) usize {

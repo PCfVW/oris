@@ -526,7 +526,8 @@ Lowercase, no trailing period, include the offending value, wrap externals with 
 > tree-rotation count, same coalescing operations, same final RSS.
 
 (Scope: the allocator's own state, compared *before* teardown. Debug-only diagnostic storage —
-record-book pages, callstack contents — is outside it, and so are rotation counts across `Drop` /
+record-book pages, callstack contents — is outside it, and so are the table of bucket pages, which
+HPHA does not have (`docs/errata/README.md` E6), and rotation counts across `Drop` /
 `deinit`: `orisnik` releases memory by read-only walks, `orisnitsa` calls `purge`; only the final result,
 every idle page released, is common. See the roadmap's scope note.)
 

@@ -1,5 +1,5 @@
 diff --git a/hpha.h b/hpha.h
-index e73d3d8..42260b0 100644
+index e73d3d8..1568621 100644
 --- a/hpha.h
 +++ b/hpha.h
 @@ -1054,26 +1054,23 @@ class allocator {

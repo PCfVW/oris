@@ -247,8 +247,8 @@ pub unsafe extern "C" fn oris_purge(handle: *mut Orisnik) {
     orisnik.purge();
 }
 
-/// Total bytes currently claimed from the OS across both allocation paths. Ports
-/// `allocator::allocated`.
+/// Total bytes currently claimed from the OS across both allocation paths: bucket pages
+/// and tree arenas, not the table of bucket pages. Ports `allocator::allocated`.
 ///
 /// # Safety
 /// `handle` must be live.

@@ -39,8 +39,8 @@ which this source is undefined — E1/E2 (C4), E3 (C6), E4 (C7), E5 (C8), E7 (C5
 trace a replayer accepts, the oracle and the ports must agree exactly, and the corpus's 20
 traces do. E11 is the exception the other way: HPHA's behaviour there is defined, only wrong,
 so the corpus keeps the branch, and the oracle carries the ports' fix as a patch of its own
-(`Cpp/oracle/errata/`), so that the gate checks the fixed behaviour. It carries E6's too, which no
-trace can meet.
+(`Cpp/oracle/errata/`), so that the gate checks the fixed behaviour. It carries E6's too, though no
+trace can set that defect up.
 
 **The versioning policy depends on it.** [`ROADMAP.md`](../../ROADMAP.md#fidelity-fixes-are-patches)
 lets a fidelity fix ship as a patch when two conditions hold — the reference decides, and
@@ -276,10 +276,11 @@ The first two are now tests of both ports, which fail on the old routing.
 
 **Trace-visible:** No. A trace says nothing of what the program writes in its blocks, and no record of
 the corpus meets the defect. The oracle carries the fix all the same (`Cpp/oracle/errata/E6.patch`: a
-search of the page lists), so that a trace which met it would be judged by the right answer.
+search of the page lists), so that it follows the same rule as the ports.
 
 **What a user can see:** one more mapping, of 64 KiB while small allocations take up to 256 MiB, and
-doubling with them. It is not in `allocated()`, which counts what HPHA counts.
+doubling with them. It keeps the size of the peak until a purge leaves no bucket page. It is not in
+`allocated()`, which counts what HPHA counts.
 
 **Code:** `Rust/src/pages.rs`, `Zig/src/pages.zig`, `ptr_in_bucket` / `ptrInBucket`.
 
