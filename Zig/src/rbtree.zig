@@ -42,10 +42,10 @@
 //! (`link_into_chain`), this file writes a self-reference — the same sentinel value
 //! `isNil` already treats as "no real child", and, like `orisnik`'s null, never read
 //! as a real child by any operation here (`isNil` is only ever called on a *child of
-//! an attached node*, and a chained node is never anyone's child). Not a tracked
+//! an attached node*, and a chained node is never anyone's child). Only the
+//! assertions of `eraseCounted` read it, to check that it is still there. Not a tracked
 //! deviation from the cross-port invariant (which is about state *transitions*, not
-//! the bit-pattern of fields no operation ever reads) — but deterministic rather than
-//! `undefined` on principle, not merely as a style preference.
+//! the bit-pattern of fields no transition depends on).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -201,9 +201,9 @@ pub const NodeBase = extern struct {
         return this.colour() == .red;
     }
 
-    /// This node is chained onto an equal-key group but is not its tree-attached
-    /// representative. Ports `node_base::head()` — renamed to avoid confusion with
-    /// `list.zig`'s unrelated sentinel-head concept.
+    /// This node holds a tree position: it is alone with its key, or the tree-attached
+    /// representative of its equal-key group. Ports `node_base::head()` — renamed to avoid
+    /// confusion with `list.zig`'s unrelated sentinel-head concept.
     pub fn isAttached(this: *NodeBase) bool {
         return this.parentPtr() != null;
     }
@@ -286,6 +286,7 @@ pub const NodeBase = extern struct {
         const o = s.other();
         const ps = this.parentSide();
         const this_parent = this.parentPtr().?;
+        if (std.debug.runtime_safety) std.debug.assert(this_parent.child(ps) == this);
         const top = this.child(o);
         const top_s_child = top.child(s);
         this.setChild(o, top_s_child);
@@ -301,18 +302,30 @@ pub const NodeBase = extern struct {
 
     /// The tree-order predecessor (`s` = `.left`) or successor (`s` = `.right`) of
     /// `this`, walking the equal-key chain first (O(1) for duplicates) and falling
-    /// back to a genuine tree walk. May return the tree's sentinel (never dereferenced
-    /// as such by this function). Ports `node_base::pred_or_succ`.
+    /// back to a genuine tree walk. Returns the tree's sentinel after the last node of the
+    /// walk to the right. Ports `node_base::pred_or_succ`.
+    ///
+    /// The walk to the left has no such end: from its last node, the climb would go
+    /// through the sentinel, whose own side and parent are scratch, and never stop or
+    /// return some other node. HPHA forbids it with an assertion, as here
+    /// (`docs/errata/README.md` E14).
+    ///
+    /// `this` must be a live node of a tree. If `s` is `.left`, it must not be the last
+    /// node of the walk to the left: the smallest element if it has no duplicates, else
+    /// the one whose left neighbour is its group's tree-attached representative.
     pub fn predOrSucc(this: *NodeBase, s: Side) *NodeBase {
         const cur = this.neighbour(s);
         const cur_parent = cur.parentPtr() orelse return cur;
         const first_child = cur.child(s);
         if (first_child.isNil()) {
+            if (std.debug.runtime_safety) std.debug.assert(!cur.isNil());
             var c = cur;
             var xessor = cur_parent;
             // EXPLICIT: climb parents while `c` is a side-`s` child; `c`/`xessor` are
             // the state threaded up the tree, not expressible as an iterator.
             while (c.parentSide() == s) {
+                // Fails to the left of the smallest element, which no node comes before.
+                if (std.debug.runtime_safety) std.debug.assert(!xessor.isNil());
                 c = xessor;
                 xessor = xessor.parentPtr().?;
             }
@@ -390,8 +403,8 @@ pub const NodeBase = extern struct {
     /// `node` is being fully removed from the tree and `this` (its equal-key chain
     /// successor) is taking its place. Ports `node_base::switch_with`.
     ///
-    /// `this != node`. `node` must be live and attached. `node`'s children and parent
-    /// must be live.
+    /// `this` must be live, and `this != node`. `node` must be live and attached. `node`'s
+    /// children and parent must be live.
     fn switchWith(this: *NodeBase, node: *NodeBase) void {
         std.debug.assert(this != node);
         std.debug.assert(node.isAttached());
@@ -444,8 +457,8 @@ pub const NodeBase = extern struct {
         // `*mut NodeBase` can represent null); Zig's `children` field is a
         // non-optional `*NodeBase` and cannot. Self-reference instead — the same
         // sentinel value `isNil` already treats as "no real child" — rather than
-        // leaving these `undefined`. `children` on a chained node is provably never
-        // read by any operation in this file (see the module doc), so this is a
+        // leaving these `undefined`. Only `eraseCounted`'s assertions read `children` on
+        // a chained node (see the module doc), so this is a
         // hygiene improvement (no `undefined` reads, full parity with `orisnik`'s
         // explicit initialization), not a fix for an observed bug: the one RB-tree
         // trace divergence found during this port's oracle cross-validation (step 322
@@ -482,6 +495,7 @@ fn insertFixup(head: *NodeBase, node: *NodeBase) u32 {
     // state threaded up the tree, not expressible as an iterator.
     while (p.red()) {
         const pp = p.parentPtr().?;
+        if (std.debug.runtime_safety) std.debug.assert(pp != head);
         const s = p.parentSide();
         const o = s.other();
         const pp_right = pp.child(o);
@@ -536,13 +550,19 @@ fn eraseFixup(head: *NodeBase, node: *NodeBase) u32 {
         const s = cur.parentSide();
         const o = s.other();
         var w = p.child(o);
+        if (std.debug.runtime_safety) std.debug.assert(w != head);
         if (w.red()) {
+            if (std.debug.runtime_safety) {
+                std.debug.assert(!w.child(.left).red());
+                std.debug.assert(!w.child(.right).red());
+            }
             w.makeBlack();
             p.makeRed();
             w = w.child(s);
             p.rotate(s);
             rotations += 1;
         }
+        if (std.debug.runtime_safety) std.debug.assert(w != head);
         const w_left = w.child(.left);
         const w_right = w.child(.right);
         const w_left_black = !w_left.red();
@@ -560,7 +580,9 @@ fn eraseFixup(head: *NodeBase, node: *NodeBase) u32 {
                 w.rotate(o);
                 rotations += 1;
                 w = c;
+                if (std.debug.runtime_safety) std.debug.assert(w != head);
             }
+            if (std.debug.runtime_safety) std.debug.assert(w.child(o).red());
             w.setColour(p.colour());
             p.makeBlack();
             // Named `w_o_child2`, not `w_o_child` — `orisnik`'s `erase_fixup` reuses
@@ -690,6 +712,11 @@ pub fn IntrusiveMultiRbTree(comptime T: type) type {
                 if (!node_base.isAttached()) {
                     // Plain chain link, not the group's tree-attached representative:
                     // O(1) removal, no tree structure touched.
+                    // HPHA asserts null children; here they are self-references (`linkIntoChain`).
+                    if (std.debug.runtime_safety) {
+                        std.debug.assert(node_base.child(.left) == node_base);
+                        std.debug.assert(node_base.child(.right) == node_base);
+                    }
                     node_base.unlinkFromChain();
                     return .{ .kind = .link, .rotations = 0 };
                 }
@@ -699,6 +726,10 @@ pub fn IntrusiveMultiRbTree(comptime T: type) type {
                 const repl = node_base.neighbour(.right);
                 std.debug.assert(repl != head);
                 std.debug.assert(!repl.isAttached());
+                if (std.debug.runtime_safety) {
+                    std.debug.assert(repl.child(.left) == repl);
+                    std.debug.assert(repl.child(.right) == repl);
+                }
                 repl.switchWith(node_base);
                 // `node_base` is live and still chained (only its tree position was
                 // taken over above; the chain links are untouched until this call).
@@ -725,6 +756,7 @@ pub fn IntrusiveMultiRbTree(comptime T: type) type {
                 }
                 s = .right;
             }
+            if (std.debug.runtime_safety) std.debug.assert(repl.child(s.other()) == end);
             const red = repl.red();
             const repl_child = repl.child(s);
             // `repl` is live and attached (it is either `node_base` itself, or a
@@ -1199,6 +1231,56 @@ test "succ walks duplicates then tree order" {
     tree.erase(ten_a);
     tree.erase(ten_b);
     tree.erase(twenty);
+}
+
+// Nothing in the module walks to the left. From the sentinel, as HPHA's `--end()`, the walk
+// starts at the largest element; it visits each element once, in decreasing order.
+test "walking back visits every element once in decreasing order" {
+    const keys = [_]i32{ 50, 20, 70, 20, 10, 60, 10, 20, 90, 30, 90, 80, 40, 10 };
+    var tree: IntrusiveMultiRbTree(TestNode) = .init();
+    var nodes: [keys.len]TestNode = undefined;
+    for (&nodes, keys, 0..) |*node, key, id| {
+        node.* = .{ .key = key, .id = @intCast(id) };
+        tree.insert(node);
+    }
+    // Each round removes one element, so the tree takes many shapes.
+    for (0..nodes.len) |gone| {
+        var seen = [_]bool{false} ** keys.len;
+        var at = tree.headPtr();
+        var last: i32 = std.math.maxInt(i32);
+        for (gone..nodes.len) |_| {
+            at = at.predOrSucc(.left);
+            try testing.expect(at != tree.headPtr());
+            const typed: *TestNode = @fieldParentPtr("node", at);
+            try testing.expect(typed.key <= last);
+            try testing.expect(typed.id >= gone and !seen[typed.id]);
+            last = typed.key;
+            seen[typed.id] = true;
+        }
+        tree.erase(&nodes[gone]);
+    }
+}
+
+// `docs/errata/README.md` E14: `predOrSucc(.left)` on the smallest element fails an
+// assertion, which a Zig test cannot catch. This checks the two facts that make it fail:
+// the smallest element is a left child all the way up, and the climb ends on the sentinel.
+test "the climb from the smallest element reaches the sentinel" {
+    var tree: IntrusiveMultiRbTree(TestNode) = .init();
+    var nodes = [_]TestNode{
+        .{ .key = 10, .id = 0 },
+        .{ .key = 20, .id = 1 },
+        .{ .key = 30, .id = 2 },
+    };
+    for (&nodes) |*node| {
+        tree.insert(node);
+        var cur = &tree.minimum().?.node;
+        try testing.expect(cur.child(.left).isNil());
+        while (!cur.isNil()) {
+            try testing.expectEqual(Side.left, cur.parentSide());
+            cur = cur.parentPtr().?;
+        }
+        try testing.expectEqual(tree.headPtr(), cur);
+    }
 }
 
 test "next walks the equal-key chain and wraps" {

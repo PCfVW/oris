@@ -295,9 +295,10 @@ impl BlockHeader {
     ///
     /// # Safety
     /// `this` must be aligned and valid for writes of a `BlockHeader`, whatever bytes it holds.
-    /// It must lie inside `link`'s payload, and end at or before `link`'s physical
-    /// successor, at a distance that is a multiple of 4. `link` and that successor must be
-    /// live.
+    /// It must lie inside `link`'s payload, at a multiple of 4 from its start, and end at or
+    /// before `link`'s physical successor, again at a multiple of 4. `link` and that
+    /// successor must be live. `this` must also give access to the successor's header, which
+    /// is written through a pointer derived from it.
     pub(crate) unsafe fn link_after(this: *mut BlockHeader, link: *mut BlockHeader) {
         // SAFETY: `this` is valid for writes (this function's contract); writes one field.
         unsafe { BlockHeader::set_prev(this, link) };

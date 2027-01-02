@@ -59,8 +59,10 @@ the definition it concerns:
   `head.children[Right]` it makes on every call (twice in `insert_counted`, through `head_ptr`
   and `root`). The operations here take an initialized `head`; `initHead` performs that first
   touch's writes, for tools that start from an empty tree.
-- The Rust's `debug_assert!`s and their reads (`switch_with`'s `is_attached(node)` and
-  `this != node`, `erase_counted`'s `repl != head` and `is_attached(repl)`).
+- The Rust's `debug_assert!`s and their reads, which are HPHA's assertions: `rotate`'s on the link
+  from the parent, `pred_or_succ`'s two on the sentinel, `switch_with`'s two, `insert_fixup`'s one
+  and `erase_fixup`'s five (theorems in `Fixup.lean`, on the zipper model: `hpha_*`), and
+  `erase_counted`'s seven.
 - The rotation witness `tests::count_rotation`, which `rotate` calls in test builds.
 -/
 
@@ -179,7 +181,8 @@ def initHead (h : Heap) (head : Addr) : Heap :=
 `top`'s side-`s` child), then nine writes, in the Rust's order. When `top`'s side-`s` child is
 the sentinel, the second and third writes land on the sentinel's `parent` word (its scratch
 fields; `docs/heap-layer.md`, §1). Not modelled: the test builds' call to
-`tests::count_rotation`. Named `rotateAt`, not `rotate`, to keep it apart from the zipper's
+`tests::count_rotation`, and the `debug_assert!` that the parent's child on `this`'s side is
+`this`. Named `rotateAt`, not `rotate`, to keep it apart from the zipper's
 `Oris.RB.rotate` (`Fixup.lean`), which the refinement theorems below state their results with. -/
 def rotateAt (h : Heap) (this : Addr) (s : Side) : Heap :=
   let o := s.other
@@ -416,7 +419,7 @@ element with an equal key (`Chain`, no rotation) or attaching it as a red leaf a
 (`Node`). The fuel is this file's one departure from the Rust (see the module doc): `none` when it
 runs out, which fuel at least the tree's depth plus one rules out, on a tree with a black root
 (`insertCounted_refines`). Not modelled: `head_ptr`'s lazy-initialization test (the `head` here is
-initialized). -/
+initialized), and the `debug_assert!` of the fix-up. -/
 def insertCounted {α : Type _} (cmp : α → α → Ordering) (key : Addr → α) (fuel : Nat)
     (h : Heap) (head node : Addr) : Option (Heap × InsertKind × Nat) :=
   match insertDescent cmp key h head node fuel head (childAt h head .left) .left with
@@ -444,7 +447,9 @@ the tree is rebalanced if the spliced node was black (`Node`). The fuel is this 
 from the Rust (see the module doc): `none` when it runs out, which fuel at least the tree's depth
 rules out in the `Node` branch, given a located node, a black root and `EraseAtClean`
 (`eraseCounted_refines`). Not modelled: `head_ptr`'s lazy-initialization test, and the
-`debug_assert!`s on `repl != head` and `is_attached(repl)`. -/
+`debug_assert!`s: the seven here (`repl` is neither the sentinel nor attached; a chained node that
+is not attached has null children, twice; the node spliced out has one child at most), and the
+fix-up's five. -/
 def eraseCounted (fuel : Nat) (h : Heap) (head node : Addr) : Option (Heap × EraseKind × Nat) :=
   if chained h node then
     if !isAttached h node then some (unlinkFromChain h node, .link, 0)
@@ -542,7 +547,9 @@ def toExtreme (h : Heap) (o : Side) : Nat → Addr → Option Addr
 (`s = .right`) of `this`. It walks the equal-key chain first: the side-`s` neighbour `cur`, if
 its parent is null (a chained member that is not attached), is the answer. Otherwise, from
 `cur`, it climbs while `cur` is a side-`s` child if `cur`'s side-`s` child is nil, and descends
-to the other side's extreme of that child if not. The result may be the sentinel. -/
+to the other side's extreme of that child if not. To the right of the last node, the result is the
+sentinel. Not modelled: the two `debug_assert!`s, one of which stops the climb to the left of the
+smallest element (`docs/errata/README.md`, E14). -/
 def predOrSucc (fuel : Nat) (h : Heap) (this : Addr) (s : Side) : Option Addr :=
   let cur := neighbour h this s
   let curParent := parent h cur

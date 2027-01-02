@@ -58,7 +58,9 @@ The theorems are `Lean/Oris/RB/Fixup.lean`'s `hpha_*`.
 - **The 14 assertions**, where HPHA has them: `debug_assert!` in Rust, `std.debug.assert` in Zig. A
   release build does not change, nor does any state transition: no event, no record, no oracle patch.
   In Zig an assertion's argument is evaluated in `ReleaseFast` too ([E13](README.md)), so the machine
-  code is compared before and after.
+  code is compared before and after. MEASURED 2027-01-02: written plainly, the 14 change it, because
+  `ReleaseFast` lets the optimizer assume an assertion's condition. Inside `if (std.debug.runtime_safety)`,
+  the assembly of `capi.zig` is the same byte for byte, so that is how they are written.
 - **Not chosen**: answering with the sentinel. It would depart from HPHA, and add a test to the climb that
   `succ` runs in the allocator's searches.
 - **Contracts**, which were wrong or short: `pred_or_succ` (not to the left of the smallest element);
