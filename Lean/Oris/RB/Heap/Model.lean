@@ -44,7 +44,9 @@ in the other modules of `Oris/RB/Heap/` (overview: `Oris/RB/Heap.lean`).
   loop's doc repeats this. The searches `tree.rs` calls (`lowerBound`, `upperBound`,
   `predOrSucc`, added for the memory layer's step 2a) take fuel too: the tree's depth plus one for
   the two bounds (`lowerBound_spec`, `upperBound_spec`), its depth for `succ` (`succ_spec`), which
-  is `predOrSucc` to the right; its other side, which nothing here calls, has no theorem.
+  is `predOrSucc` to the right. Its other side, which nothing here calls, has one theorem: from the
+  smallest element, no fuel suffices (`pred_of_smallest_diverges`). `minOrMax` to the left takes the
+  tree's depth plus one (`minOrMax_spec`); to the right it has no theorem.
 - `erase_fixup`'s root comes in two readings: `eraseFixup` reads it once on entry, as the Rust
   does, and `eraseFixupHpha` re-reads it, as `Cpp/hpha.cpp` does (reading it before testing
   `cur`'s colour, where HPHA's `&&` short-circuits: a read, so no field changes). They return
@@ -562,6 +564,18 @@ def predOrSucc (fuel : Nat) (h : Heap) (this : Addr) (s : Side) : Option Addr :=
 /-- `rbtree.rs` `IntrusiveMultiRbTree::succ`: `pred_or_succ(node, Right)`; `some head` is the
 Rust's `None`. -/
 def succ (fuel : Nat) (h : Heap) (node : Addr) : Option Addr := predOrSucc fuel h node .right
+
+/-- `NodeBase::min_or_max`'s loop: while `cur` is not nil, remember it in `minmax` and step to its
+side-`s` child. -/
+def minOrMaxLoop (h : Heap) (s : Side) : Nat → Addr → Addr → Option Addr
+  | 0, _, _ => none
+  | fuel + 1, minmax, cur =>
+    if isNil h cur then some minmax else minOrMaxLoop h s fuel cur (childAt h cur s)
+
+/-- `NodeBase::min_or_max`: the side-`s` extreme of the subtree at `this`, or `this` itself if it is
+nil. `tree.rs` does not call it; `IntrusiveMultiRbTree::minimum` does, from the root. -/
+def minOrMax (fuel : Nat) (h : Heap) (this : Addr) (s : Side) : Option Addr :=
+  minOrMaxLoop h s fuel this this
 
 /-- `rbtree.rs` `next`: the next member of `node`'s equal-key chain, its right neighbour (`node`
 itself when it has no duplicates). -/

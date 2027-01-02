@@ -244,6 +244,9 @@ step 5 of `memory-layer.md`).
 - On any multi-tree, `lowerBound_spec` and `upperBound_spec`: `lower_bound` and `upper_bound`
   return the first node whose key is not below the one searched for, or is above it. `succ_spec`:
   `succ` returns the next node in order, the other members of a group before the tree's next node.
+  `minOrMax_spec`: `min_or_max`, to the left from the root, returns the first node.
+  `pred_of_smallest_diverges`: on a tree of one node, `pred_or_succ` to the left does not end,
+  whatever the fuel (`../../docs/errata/README.md`, E14; nothing in `orisnik` calls it that way).
 - `extract_spec`: from the invariant, `extract(size)` returns the cached block if it fits,
   otherwise a block of the smallest fitting size in the tree, now in hand; or `None`, and then no
   block of the cache or the tree fits. `extractAligned_spec`: the same for `extract_aligned`, where
