@@ -471,16 +471,20 @@ live block) is precisely the thing v0.2.0's leak detection exists to catch.
 
 **Status:** open (found 2027-01-02). Present in every release up to v0.3.2.
 
-**HPHA:** two places read bytes that belonged, or still belong, to the program:
+**HPHA:** three places read bytes that belonged, or still belong, to the program:
 
 1. `block_header::link_after` (`hpha.h`), called by `split_block` and `shift_block`, makes a header in
    the middle of a free block's payload. Its `next(...)` calls `size(size_t)`, which computes
    `(mSizeAndFlags & 3) | size`: it keeps two flag bits of a header that was never written.
-2. `ptr_in_bucket` reads a page's index and marker where a tree block's payload may be (E6).
+2. `tree_attach` casts a free block's payload to a `free_node` without constructing it. Its insertion
+   (`node_base::attach_to` or `link`) assigns `mParent`, and `ptr_bits::operator=` keeps the low two
+   bits of the old word.
+3. `ptr_in_bucket` reads a page's index and marker where a tree block's payload may be (E6).
 
 **Why it is wrong:** in Rust, reading an integer from uninitialised memory is undefined behaviour,
 and the padding of a struct is uninitialised even after the struct is written. No wrong result has
-been observed: the first read keeps bit 1 only, which nothing uses, since `set_unused` clears bit 0.
+been observed: the first read keeps bit 1 only, which nothing uses, since `set_unused` clears bit 0;
+the bits the second one keeps are both set just after.
 But the compiler may assume that such a read never happens, so nothing is guaranteed.
 
 **Reproducer** (Miri, `-Zmiri-strict-provenance -Zmiri-tree-borrows`, as a test in a copy of
@@ -490,20 +494,22 @@ But the compiler may assume that such a read never happens, so nothing is guaran
 |---|---|
 | `alloc(4096)`, fill, `free`, `alloc(992)` | undefined behaviour in `split_block` |
 | `alloc(4096)`, fill, `free`, `alloc_aligned(4000, 64)` | undefined behaviour in `shift_block` |
+| random operations on `Tree`, every payload uninitialised | undefined behaviour in `attach_to`, once the two above are fixed |
 | `alloc(70000)`, fill, `size` | undefined behaviour in `ptr_in_bucket` |
 | the first one, filled with initialised bytes | passes |
 
 Not run on the 2007 source, where C++ has no tool like Miri to show it, nor on `orisnitsa`, which has
-the same reads in `linkAfter` and `setSize`.
+the same reads in `linkAfter`, `setSize` and `setParentPtr`.
 
-**Ports:** both reproduce it. For the first, the planned fix is to write the new header before
-`link_after` reads it. Tried for `split_block` in a scratch copy: the first program then passes. The
-second has no fix as small, because the read is the routing itself. It goes with E6.
+**Ports:** both reproduce it. The fix planned for the first two is to write the whole word of the new
+header or node, and not to update it: [`E12-uninitialised-reads.md`](E12-uninitialised-reads.md). The
+third has no fix as small, because the read is the routing itself. It goes with E6.
 
-**Trace-visible:** **No** expected: no event or size depends on bit 1. To be checked with the fix.
+**Trace-visible:** **No** expected: no event, size or choice depends on the bits kept. To be checked with the fix.
 
-**Found by:** writing `split_block` in Verus, for a comparison with the Lean proofs. Verus refuses a
-read that is not proven initialised. Neither the Lean model, whose memory always holds a value, nor
+**Found by:** the first, writing `split_block` in Verus, for a comparison with the Lean proofs: Verus
+refuses a read that is not proven initialised. The second, looking for others of the same kind before
+fixing it, with random operations on uninitialised payloads under Miri. Neither the Lean model, whose memory always holds a value, nor
 the Miri tests, which never wrote padding, could show it.
 
 **Lean:** none. The model has no uninitialised memory.
@@ -521,7 +527,7 @@ the Miri tests, which never wrote padding, could show it.
 | E6 | HPHA's own comment. Its exact condition, and the call that asks twice: the Lean design note for the small-allocation path, and its review |
 | E10, withdrawn | Not a defect of HPHA. What was behind it was one of the ports, whose clamp had dropped a term; it was settled by compiling the 2007 source |
 | E11 | Writing the Lean design note for the large-allocation path: asking which callers reach a function, and what each assumes |
-| E12 | Writing the same code in Verus, to compare it with the Lean proofs |
+| E12 | Writing the same code in Verus, to compare it with the Lean proofs; then, before the fix, a search for reads of the same kind under Miri |
 
 No theorem found a defect by failing. Writing a model or a specification did: it makes one ask, of
 each call, what it relies on. The theorems then say exactly which inputs go wrong, and that a fix

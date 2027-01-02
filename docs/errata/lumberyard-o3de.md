@@ -17,7 +17,7 @@ nothing was run**. Versions read:
 | E5, copy of the whole slot | The same copy. An assertion was added before it, which reports the case where it is enabled |
 | E6, a tree pointer taken for a bucket one | **Hardened, and one failure fixed** (below) |
 | E11, alignment lost between buckets | **Fixed, in the way Oris fixed it**: `bucket_realloc_aligned` takes the bucket of the size rounded up to the alignment |
-| E12, reads before initialisation | **Unchanged**: `link_after`, `size(size_t)` and `split_block` are those of 2007 |
+| E12, reads before initialisation | **Unchanged**: `link_after`, `size(size_t)` and `split_block` are those of 2007. Their tree is another class, `AZStd::intrusive_multiset`, and its `setParent` keeps the old tag bits too |
 
 ## E11: two fixes that agree
 
