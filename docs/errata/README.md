@@ -5,7 +5,7 @@ The Oris ports are defined *relative to* the C++ in [`Cpp/`](../../Cpp/) (see
 ports knowingly differ from it a fact worth recording once, in one place, rather than
 leaving it distributed across code comments and release notes.
 
-This file is that register. It covers five distinct situations, which are easy to
+This file is that register. It covers six distinct situations, which are easy to
 conflate and shouldn't be:
 
 | | |
@@ -15,6 +15,7 @@ conflate and shouldn't be:
 | **[C. Unreachable](#c-defects-unreachable-through-the-ports-surface)** | HPHA is wrong; no Oris configuration can reach it |
 | **[D. Upstream's own](#d-upstreams-own-later-revisions)** | a later refactor by the author, after the source in `Cpp/` (see E9's correction) |
 | **[E. Open](#e-open-defects)** | HPHA is wrong, the ports still reproduce it, at least in part, and a fix is planned |
+| **[F. A port's own](#f-defects-of-a-port-alone)** | HPHA is right; one port was wrong, in a way worth recording |
 
 Provenance and licensing live in [`Cpp/NOTICE.md`](../../Cpp/NOTICE.md); this file is only about
 behaviour.
@@ -38,7 +39,8 @@ which this source is undefined — E1/E2 (C4), E3 (C6), E4 (C7), E5 (C8), E7 (C5
 trace a replayer accepts, the oracle and the ports must agree exactly, and the corpus's 20
 traces do. E11 is the exception the other way: HPHA's behaviour there is defined, only wrong,
 so the corpus keeps the branch, and the oracle carries the ports' fix as a patch of its own
-(`Cpp/oracle/errata/`), so that the gate checks the fixed behaviour.
+(`Cpp/oracle/errata/`), so that the gate checks the fixed behaviour. It carries E6's too, which no
+trace can meet.
 
 **The versioning policy depends on it.** [`ROADMAP.md`](../../ROADMAP.md#fidelity-fixes-are-patches)
 lets a fidelity fix ship as a patch when two conditions hold — the reference decides, and
@@ -229,6 +231,122 @@ HPHA, and it changes the bucket of some requests that already returned an aligne
 
 ---
 
+### E6 — `ptr_in_bucket` can report a false positive
+
+**Status:** fixed, in [Unreleased], with the last read of E12. Preserved on purpose in every release
+up to v0.3.2.
+
+**HPHA:** `ptr_in_bucket` recovers a candidate `page` by rounding the pointer down to
+`PAGE_SIZE`, reads a bucket index and marker out of whatever bytes sit there, and trusts
+the marker check. For a non-bucket pointer those bytes are not a `page` at all. HPHA's
+own comment acknowledges this, and its `#ifndef NDEBUG` build adds an exhaustive scan of
+the candidate bucket's page list to catch disagreement.
+
+**Why it is wrong:** the program can hold those bytes in its own large block, by accident or not.
+Its `free`, `realloc`, `resize` or `size` then takes the bucket path, for a block of the tree.
+
+**Why it was preserved until now:** the marker check *is* the dispatch mechanism of HPHA, and an entry
+here said that replacing it would change how every call routes. It does not: an exact answer differs
+only where HPHA's is wrong.
+
+**Ports:** both keep the addresses of their bucket pages in a small hash table, `PageSet`, and look
+the pointer's page up in it. Nothing in the page is read. The page keeps its marker, for HPHA's layout
+and for the check of debug builds, which compares the table with every bucket's list of pages.
+The alternatives, what they cost and the design are in
+[`E6-exact-routing.md`](E6-exact-routing.md).
+
+**When HPHA's answer is wrong (2027-01-02).** Found while writing the design note for the Lean proofs of the
+small-allocation path, and by its review:
+
+- *The program can cause it alone.* In an arena of several pages, the bytes read can lie inside a live
+  block. A program that writes a page's marker at the right place in its own 200,000-byte block gets
+  a `size` of 8 (measured on `orisnik` 0.3.2). For random data the chance is 32 in 2^48 per call.
+- *One call can ask twice.* `realloc_aligned`, for a pointer that `alignment` does not divide, calls
+  `size`, copies, then calls `free`. The copy can put the bytes in place between the two, and the
+  `free` then takes the wrong path: the new block is written to, and the old one is never freed
+  (measured, same version).
+- *By hand, not proven:* a pointer in the last page of its arena is never mistaken, so a program
+  whose requests, alignment included, stay at or below 65,488 bytes cannot meet this defect.
+- *The read itself can be undefined behaviour in Rust*, when those bytes are not initialised: E12.
+
+The first two are now tests of both ports, which fail on the old routing.
+
+**In Lumberyard and O3DE:** the marker went from 32 to 64 bits, and O3DE fixed a related failure in
+2022: [`lumberyard-o3de.md`](lumberyard-o3de.md).
+
+**Trace-visible:** No. A trace says nothing of what the program writes in its blocks, and no record of
+the corpus meets the defect. The oracle carries the fix all the same (`Cpp/oracle/errata/E6.patch`: a
+search of the page lists), so that a trace which met it would be judged by the right answer.
+
+**What a user can see:** one more mapping, of 64 KiB while small allocations take up to 256 MiB, and
+doubling with them. It is not in `allocated()`, which counts what HPHA counts.
+
+**Code:** `Rust/src/pages.rs`, `Zig/src/pages.zig`, `ptr_in_bucket` / `ptrInBucket`.
+
+### E12 — bytes of a payload are read before anything initialises them
+
+**Status:** fixed, in [Unreleased]: the first two places in PR #57, the third with E6. Found 2027-01-02. Present in
+every release up to v0.3.2.
+
+**HPHA:** three places read bytes that belonged, or still belong, to the program:
+
+1. `block_header::link_after` (`hpha.h`), called by `split_block` and `shift_block`, makes a header
+   in the middle of a block's payload: a free block's, or the program's own when a `realloc` shrinks
+   it. Its `next(...)` calls `size(size_t)`, which computes `(mSizeAndFlags & 3) | size`: it keeps
+   two flag bits of a header that was never written.
+2. `tree_attach` casts a free block's payload to a `free_node` without constructing it. Its insertion
+   (`node_base::attach_to` or `link`) assigns `mParent`, and `ptr_bits::operator=` keeps the low two
+   bits of the old word.
+3. `ptr_in_bucket` reads a page's index and marker where a tree block's payload may be (E6).
+
+**Why it is wrong:** in Rust, reading an integer from uninitialised memory is undefined behaviour,
+and the padding of a struct is uninitialised even after the struct is written. No wrong result has
+been observed: the first read keeps bit 1 only, which nothing uses, since `set_unused` clears bit 0;
+the bits the second one keeps are both set just after. But the compiler may assume that such a read
+never happens, so nothing is guaranteed.
+
+**Reproducer** (Miri, `-Zmiri-strict-provenance -Zmiri-tree-borrows`, as a test in a copy of
+`orisnik` 0.3.2). "Filled" means with values of `#[repr(C)] struct Padded(u64, u8)`, whose last 7
+bytes are padding; "filled, padding first", of `#[repr(C)] struct Lead(u8, u64)`, as the word read in a
+tree node falls on the first half of a 16-byte value:
+
+| Program | Result |
+|---|---|
+| `alloc(4096)`, fill, `free`, `alloc(992)` | undefined behaviour in `split_block` |
+| `alloc(4096)`, fill, `free`, `alloc_aligned(4000, 64)` | undefined behaviour in `shift_block` |
+| three blocks of 512 bytes with used blocks between them, the first filled, padding first; the three freed in turn | undefined behaviour in `attach_to` |
+| the same, the second filled, padding first | undefined behaviour in `link_into_chain` |
+| these two, filled with `Padded` | pass: the word read is a `u64` |
+| `alloc(70000)`, fill, `size` | undefined behaviour in `ptr_in_bucket` |
+| the first one, filled with initialised bytes | passes |
+
+Not run on the 2007 source, nor on `orisnitsa`, which had the same reads, in `linkAfter` (through
+`setSize`) and in `attachTo` and `linkIntoChain` (through `setParentPtr`).
+
+**Ports:** both write the whole word of the new header or node (`init_next` and `init_parent` in
+`orisnik`, `initNext` and `initParent` in `orisnitsa`), and no longer update it. The plan, the search
+for other reads and the checks are in [`E12-uninitialised-reads.md`](E12-uninitialised-reads.md). The
+third read was the routing itself. It is gone with E6's fix: the routing reads no byte of the page.
+
+**Trace-visible:** **No.** No event, size or choice depends on the bits kept, and every record of the
+corpus is unchanged. The oracle keeps HPHA's code for the first two; for the third it has `E6.patch`.
+
+**Found by:** the first, writing `split_block` in Verus, for a comparison with the Lean proofs: Verus
+refuses a read that is not proven initialised. The second, looking for others of the same kind before
+fixing it, with random operations on uninitialised payloads under Miri. Neither the Lean model, whose
+memory always holds a value, nor the Miri tests, which never wrote padding, could show it.
+
+**Lean:** the model has no uninitialised memory, so it can state neither the defect nor its absence. It
+can state something weaker: what a function leaves does not depend on what the new header or node held.
+For `link_after` that is what the fix gives (`linkAfter_congr`): it is false of HPHA's, which keeps old
+bits. For a tree node it was true before the fix (`attachTo_congr`, `linkIntoChain_congr`): HPHA reads
+two old bits and then overwrites both. So these two theorems do not show that the tree's read is
+gone; Miri does, on the runs it makes.
+
+**Code:** `BlockHeader::init_next`, `NodeBase::init_parent`, `PageSet` and their tests, and the same in Zig.
+
+**In Lumberyard and O3DE:** unchanged in both: [`lumberyard-o3de.md`](lumberyard-o3de.md).
+
 ### E10 — under `DEBUG_ALLOCATOR`, a sized `free` of a sub-minimum allocation asserts
 
 **Status: withdrawn (2026-11-15) — see the correction note below: the defect this entry describes does not exist. HPHA's clamp accounts for the memory guard, and in a debug build it leaves `alloc(5)`'s size at 5. The ports' clamp did not, which is where the 8 came from; they now port HPHA's clamp exactly.**
@@ -304,43 +422,6 @@ the trace corpus, which the oracle and both replayers run without the debug allo
 
 
 ## B. Defects the ports preserve
-
-### E6 — `ptr_in_bucket` can report a false positive
-
-**HPHA:** `ptr_in_bucket` recovers a candidate `page` by rounding the pointer down to
-`PAGE_SIZE`, reads a bucket index and marker out of whatever bytes sit there, and trusts
-the marker check. For a non-bucket pointer those bytes are not a `page` at all. HPHA's
-own comment acknowledges this, and its `#ifndef NDEBUG` build adds an exhaustive scan of
-the candidate bucket's page list to catch disagreement.
-
-**Why it is preserved:** the marker check *is* the dispatch mechanism; replacing it would
-change how every `free`/`realloc`/`size` call routes, which is exactly what the
-cross-port invariant counts. Both ports reproduce it, including the debug-only exhaustive
-cross-check.
-
-One addition, in v0.1.1: the ports' cross-check now distinguishes the two directions. A
-false positive is this inherited risk. A false *negative* is not inherited — it means the
-owning allocator instance was moved after first use (see `Orisnik`'s
-`# Address stability`), which is a different bug with a different fix.
-
-**More on this entry (2027-01-02).** Found while writing the design note for the Lean proofs of the
-small-allocation path, and by its review:
-
-- *The program can cause it alone.* In an arena of several pages, the bytes read can lie inside a live
-  block. A program that writes a page's marker at the right place in its own 200,000-byte block gets
-  a `size` of 8 (measured on `orisnik` 0.3.2). For random data the chance is 32 in 2^48 per call.
-- *One call can ask twice.* `realloc_aligned`, for a pointer that `alignment` does not divide, calls
-  `size`, copies, then calls `free`. The copy can put the bytes in place between the two, and the
-  `free` then takes the wrong path: the new block is written to, and the old one is never freed
-  (measured, same version).
-- *By hand, not yet proven:* a pointer in the last page of its arena is never mistaken, so a program
-  whose requests, alignment included, stay at or below 65,488 bytes cannot meet this defect.
-- *The read itself can be undefined behaviour in Rust*, when those bytes are not initialised: E12.
-
-**In Lumberyard and O3DE:** the marker went from 32 to 64 bits, and O3DE fixed a related failure in
-2022: [`lumberyard-o3de.md`](lumberyard-o3de.md).
-
-**Trace-visible:** No — preserved exactly.
 
 ### E7 — `resize(ptr, 0)` asserts rather than answering
 
@@ -467,69 +548,48 @@ live block) is precisely the thing v0.2.0's leak detection exists to catch.
 
 ## E. Open defects
 
-### E12 — bytes of a payload are read before anything initialises them
+None today.
 
-**Status:** the first two places fixed, in [Unreleased]; the third open. Found 2027-01-02. Present in
-every release up to v0.3.2.
+---
 
-**HPHA:** three places read bytes that belonged, or still belong, to the program:
+## F. Defects of a port alone
 
-1. `block_header::link_after` (`hpha.h`), called by `split_block` and `shift_block`, makes a header
-   in the middle of a block's payload: a free block's, or the program's own when a `realloc` shrinks
-   it. Its `next(...)` calls `size(size_t)`, which computes `(mSizeAndFlags & 3) | size`: it keeps
-   two flag bits of a header that was never written.
-2. `tree_attach` casts a free block's payload to a `free_node` without constructing it. Its insertion
-   (`node_base::attach_to` or `link`) assigns `mParent`, and `ptr_bits::operator=` keeps the low two
-   bits of the old word.
-3. `ptr_in_bucket` reads a page's index and marker where a tree block's payload may be (E6).
+### E13 — `orisnitsa` ran HPHA's debug scan in release builds
 
-**Why it is wrong:** in Rust, reading an integer from uninitialised memory is undefined behaviour,
-and the padding of a struct is uninitialised even after the struct is written. No wrong result has
-been observed: the first read keeps bit 1 only, which nothing uses, since `set_unused` clears bit 0;
-the bits the second one keeps are both set just after. But the compiler may assume that such a read
-never happens, so nothing is guaranteed.
+**Status:** fixed, in [Unreleased]. Found 2027-01-02. Present in every release of `orisnitsa` up to
+v0.3.2. `orisnik` never had it.
 
-**Reproducer** (Miri, `-Zmiri-strict-provenance -Zmiri-tree-borrows`, as a test in a copy of
-`orisnik` 0.3.2). "Filled" means with values of `#[repr(C)] struct Padded(u64, u8)`, whose last 7
-bytes are padding; "filled, padding first", of `#[repr(C)] struct Lead(u8, u64)`, as the word read in a
-tree node falls on the first half of a 16-byte value:
+**HPHA:** correct. `ptr_in_bucket` checks its answer with a walk over the bucket's list of pages, inside
+`#ifndef NDEBUG`.
 
-| Program | Result |
+**The port:** `ptrInBucket` wrote that check as `std.debug.assert(result == bucket.pages.contains(...))`.
+In Zig, `assert` is an ordinary function: in `ReleaseFast` it checks nothing, but its argument is still
+evaluated, unless the compiler can show that it has no effect. Here it did not. So each `free`,
+`realloc`, `resize` and `querySize` of a small block walked the list of its bucket's pages, up to its
+own, in the builds meant to be fast. In Rust, `debug_assert!` does not evaluate its argument in a
+release build.
+
+**Reproducer** (MEASURED 2027-01-02, `ReleaseFast`, Ryzen 9 5950X, Windows 11): allocate 400,000 blocks
+of 64 bytes, which takes 391 pages, then free them in random order.
+
+| | Time per `free` |
 |---|---|
-| `alloc(4096)`, fill, `free`, `alloc(992)` | undefined behaviour in `split_block` |
-| `alloc(4096)`, fill, `free`, `alloc_aligned(4000, 64)` | undefined behaviour in `shift_block` |
-| three blocks of 512 bytes with used blocks between them, the first filled, padding first; the three freed in turn | undefined behaviour in `attach_to` |
-| the same, the second filled, padding first | undefined behaviour in `link_into_chain` |
-| these two, filled with `Padded` | pass: the word read is a `u64` |
-| `alloc(70000)`, fill, `size` | undefined behaviour in `ptr_in_bucket` |
-| the first one, filled with initialised bytes | passes |
+| v0.3.2 | 1,941 ns |
+| v0.3.2 with the walk put behind `if (std.debug.runtime_safety)` | 10 ns |
 
-Not run on the 2007 source, nor on `orisnitsa`, which had the same reads, in `linkAfter` (through
-`setSize`) and in `attachTo` and `linkIntoChain` (through `setParentPtr`).
+No result was wrong, and no test could fail. With one page in the bucket the walk costs about half a
+nanosecond, and on the `planner` and `parser` traces it is within the noise: that is why the
+benchmarks of v0.3.0 did not show it.
 
-**Ports:** both write the whole word of the new header or node (`init_next` and `init_parent` in
-`orisnik`, `initNext` and `initParent` in `orisnitsa`), and no longer update it. The plan, the search
-for other reads and the checks are in [`E12-uninitialised-reads.md`](E12-uninitialised-reads.md). Both
-still have the third read. It has no fix as small, because it is the routing itself: it goes with E6.
+**Ports:** the check is now inside `if (std.debug.runtime_safety)`. Every other `assert` of `orisnitsa`'s
+default build was read: none calls anything that loops.
 
-**Trace-visible:** **No.** No event, size or choice depends on the bits kept, and every record of the
-corpus is unchanged. The oracle keeps HPHA's code here.
+**Trace-visible:** No.
 
-**Found by:** the first, writing `split_block` in Verus, for a comparison with the Lean proofs: Verus
-refuses a read that is not proven initialised. The second, looking for others of the same kind before
-fixing it, with random operations on uninitialised payloads under Miri. Neither the Lean model, whose
-memory always holds a value, nor the Miri tests, which never wrote padding, could show it.
+**Found by:** timing the fix of E6 on the Zig port before building on it. The new check walks all 32
+lists, and made the same mistake visible: `querySize` went from 1.5 to 30 ns.
 
-**Lean:** the model has no uninitialised memory, so it can state neither the defect nor its absence. It
-can state something weaker: what a function leaves does not depend on what the new header or node held.
-For `link_after` that is what the fix gives (`linkAfter_congr`): it is false of HPHA's, which keeps old
-bits. For a tree node it was true before the fix (`attachTo_congr`, `linkIntoChain_congr`): HPHA reads
-two old bits and then overwrites both. So these two theorems do not show that the tree's read is
-gone; Miri does, on the runs it makes.
-
-**Code:** `BlockHeader::init_next`, `NodeBase::init_parent` and their tests, and the same in Zig.
-
-**In Lumberyard and O3DE:** unchanged in both: [`lumberyard-o3de.md`](lumberyard-o3de.md).
+**Code:** `Buckets.ptrInBucket`, and the rule in `Zig/CONVENTIONS.md`, *`assert` and Safety Checks*.
 
 ---
 
@@ -539,10 +599,11 @@ gone; Miri does, on the runs it makes.
 |---|---|
 | E1, E2, E3, E4 | The audit of 2026-08-29 |
 | E5 | The port itself (v0.1.0) |
-| E6 | HPHA's own comment. Its exact condition, and the call that asks twice: the Lean design note for the small-allocation path, and its review |
+| E6 | HPHA's own comment. When its answer is wrong, and the call that asks twice: the Lean design note for the small-allocation path, and its review |
 | E10, withdrawn | Not a defect of HPHA. What was behind it was one of the ports, whose clamp had dropped a term; it was settled by compiling the 2007 source |
 | E11 | Writing the Lean design note for the large-allocation path: asking which callers reach a function, and what each assumes |
 | E12 | Writing the same code in Verus, to compare it with the Lean proofs; then, before the fix, a search for reads of the same kind under Miri |
+| E13 | Timing the fix of E6 on the Zig port, before building on it |
 
 No theorem found a defect by failing. Writing a model or a specification did: it makes one ask, of
 each call, what it relies on. The theorems then say exactly which inputs go wrong, and that a fix

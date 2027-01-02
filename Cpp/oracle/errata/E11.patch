@@ -1,8 +1,8 @@
 diff --git a/hpha.h b/hpha.h
-index e73d3d8..be7f939 100644
+index 42260b0..4f065a3 100644
 --- a/hpha.h
 +++ b/hpha.h
-@@ -1363,7 +1363,19 @@ public:
+@@ -1360,7 +1360,19 @@ public:
  		if (ptr_in_bucket(ptr)) {
  			size = clamp_small_allocation(size);
  			if (is_small_allocation(size) && alignment <= MAX_SMALL_ALLOCATION) {

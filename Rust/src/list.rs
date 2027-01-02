@@ -234,8 +234,8 @@ impl<T: ListNode> IntrusiveList<T> {
     /// Whether `target` (a candidate node's own link pointer) is currently linked
     /// into this list — an `O(n)` exhaustive scan, never on any hot path. Exists
     /// for [`crate::bucket::Buckets::ptr_in_bucket`]'s debug-only verification of
-    /// its own fast-path marker check, mirroring HPHA's `ptr_in_bucket`'s own
-    /// `#ifndef NDEBUG` exhaustive-search assertion.
+    /// its answer, mirroring HPHA's `ptr_in_bucket`'s own `#ifndef NDEBUG`
+    /// exhaustive-search assertion.
     #[must_use]
     pub(crate) fn contains(&self, target: *mut ListLink) -> bool {
         let sentinel = self.sentinel();

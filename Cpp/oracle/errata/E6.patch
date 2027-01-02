@@ -1,0 +1,43 @@
+diff --git a/hpha.h b/hpha.h
+index e73d3d8..42260b0 100644
+--- a/hpha.h
++++ b/hpha.h
+@@ -1054,26 +1054,23 @@ class allocator {
+ 	}
+ 
+ 	bool ptr_in_bucket(void* ptr) const {
+-		bool result = false;
+-		page* p = ptr_get_page(ptr);
+-		unsigned bi = p->bucket_index();
+-		if (bi < NUM_BUCKETS) {
+-			result = p->check_marker(mBuckets[bi].marker());
+-			// there's a minimal chance the marker check is not sufficient
+-			// due to random data that happens to match the marker
+-			// the exhaustive search below will catch this case 
+-			// and that will indicate that more secure measures are needed
+-			#ifndef NDEBUG
++		// ERRATA E6 (Oris, docs/errata/README.md): reading a bucket index and a marker at the
++		// end of the pointer's page can be wrong for a large block, whose own data may lie
++		// there. Look for the page in the buckets' lists instead, without reading it, as
++		// HPHA's own check of debug builds does. The ports keep a table of the bucket pages,
++		// which gives the same answer without the walk.
++		const page* p = ptr_get_page(ptr);
++		for (unsigned bi = 0; bi < NUM_BUCKETS; bi++) {
+ 			#ifdef MULTITHREADED
+ 			mutex::scoped lock(mBuckets[bi].get_lock());
+ 			#endif
+ 			const page* pe = mBuckets[bi].page_list_end();
+-			const page* pb = mBuckets[bi].page_list_begin();
+-			for (; pb != pe && pb != p; pb = pb->next()) {}
+-			assert(result == (pb == p));
+-			#endif
++			for (const page* pb = mBuckets[bi].page_list_begin(); pb != pe; pb = pb->next()) {
++				if (pb == p)
++					return true;
++			}
+ 		}
+-		return result;
++		return false;
+ 	}
+ 
+ 	// block header is where the large allocator stores its book-keeping information

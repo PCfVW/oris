@@ -28,8 +28,9 @@ Rust's order, calling `Mem/Tree.lean`'s functions where the Rust calls `Tree`'s.
 
 ## Departures
 
-- **The bucket path and `ptr_in_bucket` are inputs**, not computed: `ptr_in_bucket` reads the
-  page header below the pointer, which the bucket path's model (its own tier) will hold.
+- **The bucket path and `ptr_in_bucket` are inputs**, not computed: `ptr_in_bucket` looks the
+  pointer's page up in the table of bucket pages (`pages.rs`; it reads nothing of the tree's
+  memory), which the bucket path's model (its own tier) will hold.
 - **`orisnik`'s payload writes that touch a bucket are not modelled, nor is `calloc`'s zeroing**:
   the copies of the bucket-to-tree `realloc` and `realloc_aligned`, and that of `realloc_aligned`'s
   misaligned path unless both allocations are the tree's. No tree line depends on them. Where such a

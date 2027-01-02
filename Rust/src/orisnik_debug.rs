@@ -4,7 +4,7 @@
 //! called by [`Orisnik`]'s public methods at the points HPHA's own `alloc`/
 //! `realloc`/`resize`/`free`/`purge` call them (`Cpp/hpha.h:1264-1440`). The one deliberate
 //! addition is a `debug_check` at the top of `realloc_aligned`'s misaligned-move branch (HPHA
-//! verifies only later, inside `free`): that branch reads the block's page marker or header
+//! verifies only later, inside `free`): that branch reads the block's page or block header
 //! before anything else, so a foreign pointer must be rejected first. It changes no state, so
 //! it costs no parity; both ports carry it. With the feature
 //! off, `orisnik.rs` supplies no-op versions instead, so no call site carries a `cfg`.
@@ -750,9 +750,10 @@ mod tests {
 
     #[test]
     fn a_record_store_out_of_memory_frees_the_block_and_returns_none() {
-        // First map serves the bucket page; the second (the record page) is refused.
+        // The first two maps serve the table of bucket pages and the bucket page; the third
+        // (the record page) is refused.
         let orisnik = Orisnik::new();
-        let refusal = test_vm::fail_map_after(1);
+        let refusal = test_vm::fail_map_after(2);
         assert!(orisnik.alloc(24).is_none());
         drop(refusal);
         assert_eq!(orisnik.records.len(), 0);
@@ -1245,9 +1246,9 @@ mod tests {
         free(&orisnik, ptr);
         orisnik.purge();
         // The purge released the (now empty) record page, so the next allocation needs a
-        // fresh map for it; refusing the second map (the first serves the bucket page)
-        // makes that observable.
-        let refusal = test_vm::fail_map_after(1);
+        // fresh map for it; refusing the third map (the first two serve the table of bucket
+        // pages and the bucket page) makes that observable.
+        let refusal = test_vm::fail_map_after(2);
         assert!(orisnik.alloc(24).is_none());
         drop(refusal);
         let ptr = alloc(&orisnik, 24);
@@ -1259,7 +1260,9 @@ mod tests {
     fn a_record_store_out_of_memory_frees_every_kind_of_block() {
         let orisnik = Orisnik::new();
         for kind in 0..4 {
-            let refusal = test_vm::fail_map_after(1);
+            // The record page is the map refused. Before it, the tree path maps an arena, and
+            // the bucket path the table of bucket pages and a page.
+            let refusal = test_vm::fail_map_after(if kind < 2 { 1 } else { 2 });
             let refused = match kind {
                 0 => orisnik.alloc(5000),
                 1 => orisnik.alloc_aligned(5000, 128),

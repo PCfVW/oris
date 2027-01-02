@@ -109,6 +109,7 @@ pub mod letopis;
 mod list;
 mod orisnik;
 mod os;
+mod pages;
 // Two independent consumers, neither the plain shipped library: `spomen`'s guard-byte
 // ramp (see that module's doc), gated on the feature like `spomen` itself; and
 // `orisnik.rs`'s own `#[cfg(test)]` stress workload, which needs it in every test

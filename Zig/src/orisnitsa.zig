@@ -109,9 +109,10 @@ pub fn isHphaAlignment(alignment: usize) bool {
 
 /// The top-level allocator instance: dispatches every request between the bucket
 /// path (`Buckets`, sizes at most `bucket.MAX_SMALL_ALLOCATION`) and the tree path
-/// (`Tree`, everything larger), deciding which one owns any given pointer the same
-/// way HPHA does — `Buckets.ptrInBucket`'s page-marker check, re-derived on every
-/// call rather than cached anywhere. Ports `allocator`.
+/// (`Tree`, everything larger), deciding which one owns any given pointer by
+/// `Buckets.ptrInBucket`, asked on every call. Ports `allocator`, except that the answer
+/// comes from a set of the bucket pages rather than from bytes of the pointer's page
+/// (`docs/errata/README.md` E6).
 ///
 /// # Invariants
 /// - Every live pointer this instance has handed out belongs to exactly one of
@@ -124,22 +125,19 @@ pub fn isHphaAlignment(alignment: usize) bool {
 ///   dispatch layer).
 ///
 /// # Address stability
-/// **An `Orisnitsa` must not be moved once it has served its first request.** Three
+/// **An `Orisnitsa` must not be moved once it has served its first request.** Two
 /// pieces of its state bind to the instance's own address the moment it is first
-/// used: the self-linked sentinel of each `Bucket`'s page list, the self-linked
+/// used: the self-linked sentinel of each `Bucket`'s page list, and the self-linked
 /// sentinel of the tree's free-block index (both lazily initialized — see
-/// `list.zig`'s lazy-sentinel-init doc), and the per-bucket page marker that
-/// `Buckets.ptrInBucket` re-derives on every `free`/`realloc`/`querySize` call to
-/// decide whether a pointer belongs to the bucket or the tree path. Under
+/// `list.zig`'s lazy-sentinel-init doc). Under
 /// `config.debug` the record store adds two more: its book's page-list sentinel and
 /// its address index's tree sentinel (`spomen_book.zig`/`spomen_store.zig`).
 ///
 /// Copying the value out of its original storage — `var b = a;`, returning it by
 /// value from a helper, appending it to an `ArrayList` — leaves all of them pointing at
-/// the old address. The sentinels then dangle, and every marker mismatches, so
-/// `ptrInBucket` starts answering `false` for genuine bucket pointers and `free`
-/// hands them to the tree path, which reads a block header out of a bucket slot's
-/// neighbouring bytes. This is the same implicit constraint HPHA's C++ `allocator`
+/// the old address. The sentinels then dangle: the next operation that walks or splices a
+/// list writes where the instance used to be, and links free blocks and pages to it. This is
+/// the same implicit constraint HPHA's C++ `allocator`
 /// already carries (it defines no move constructor).
 ///
 /// Declare it in final position and pass a pointer to it from there — the
@@ -272,10 +270,11 @@ pub fn Orisnitsa(comptime config: Config) type {
             return leaked;
         }
 
-        /// The release half of `deinitReturningLeaks`: all idle memory, then the record
-        /// store.
+        /// The release half of `deinitReturningLeaks`: all idle memory, the table of bucket
+        /// pages, then the record store.
         fn releaseAfterTeardown(self: *Self) void {
             self.purge();
+            self.buckets.deinit();
             if (config.debug) self.records.deinit();
         }
 
@@ -298,9 +297,9 @@ pub fn Orisnitsa(comptime config: Config) type {
                 self.origin = here;
             } else {
                 // "this Orisnitsa has been moved since its first use — its intrusive
-                //  list/tree sentinels and every bucket page marker still refer to the
-                //  old address, so bucket/tree dispatch is now silently wrong. See the
-                //  type's Address stability doc section."
+                //  list/tree sentinels still refer to the old address, so its page lists
+                //  and its free tree are corrupt. See the type's Address stability doc
+                //  section."
                 std.debug.assert(self.origin == here);
             }
         }
@@ -465,7 +464,7 @@ pub fn Orisnitsa(comptime config: Config) type {
         // methods below at the points HPHA's own `alloc`/`realloc`/`resize`/
         // `free`/`purge` call them (`Cpp/hpha.h:1264-1440`), except one deliberate,
         // state-neutral strengthening: `reallocAligned`'s misaligned-move branch runs
-        // `debugCheck` *first*, before it reads the block's page marker/header (HPHA
+        // `debugCheck` *first*, before it reads the block's page or block header (HPHA
         // verifies only later, inside `free`). Every call site is inside
         // an `if (config.debug)` branch, so for `Orisnitsa(.{})` none of these bodies is
         // ever analyzed and no `records`/counter field exists.
@@ -1044,7 +1043,7 @@ pub fn Orisnitsa(comptime config: Config) type {
                 // moving.
                 //
                 // Verify the block before reading anything from it (`querySize`
-                // below reads its page marker or block header). HPHA checks only
+                // below reads its page or block header). HPHA checks only
                 // later, inside `free`; checking here is a deliberate,
                 // state-neutral strengthening (it changes no bucket/tree/record
                 // state), so it costs no cross-port parity and catches a foreign
@@ -1193,7 +1192,7 @@ pub fn Orisnitsa(comptime config: Config) type {
             self.tree.free(p);
         }
 
-        /// Frees `ptr`, given its original request size — skips the page-marker
+        /// Frees `ptr`, given its original request size — skips the bucket-page
         /// dispatch `free` needs, at the cost of the caller supplying `orig_size`
         /// exactly. `ptr == null` is a no-op. Ports `allocator::free(void*,
         /// size_t)`.
@@ -1371,6 +1370,11 @@ pub fn Orisnitsa(comptime config: Config) type {
 
         /// Total bytes currently claimed from the OS across both paths. Ports
         /// `allocator::allocated`.
+        ///
+        /// Counts what HPHA counts: bucket pages and tree arenas. The table of bucket pages,
+        /// which HPHA does not have, is not in it: 64 KiB while small allocations use up to
+        /// 256 MiB, twice that up to 512 MiB, and so on (`docs/errata/README.md` E6). Nor are
+        /// the allocation records of `config.debug`.
         pub fn allocated(self: *Self) usize {
             self.debugAssertNotMoved();
             return self.buckets.allocated() + self.tree.allocated();
@@ -2136,12 +2140,13 @@ test "a failed realloc leaves the original allocation and record intact" {
 }
 
 test "a record store out of memory frees the block and returns null" {
-    // The first map serves the bucket page; the second (the record page) is refused.
+    // The first two maps serve the table of bucket pages and the bucket page; the third (the
+    // record page) is refused.
     var orisnitsa: Orisnitsa(debug_config) = .init();
     var failed = false;
     defer finishDebug(&orisnitsa, &failed);
     errdefer failed = true;
-    os.test_vm.failMapAfter(1);
+    os.test_vm.failMapAfter(2);
     defer os.test_vm.clearFailure();
     try testing.expect(orisnitsa.alloc(24) == null);
     os.test_vm.clearFailure();
@@ -2367,7 +2372,7 @@ test "every public operation runs exactly its hooks (dispatch wiring)" {
     // The misaligned move of `reallocAligned`: a fresh aligned allocation and a free of
     // the old block — one add, one remove — preceded by one check, a deliberate
     // state-neutral strengthening over HPHA (which verifies only later, in `free`) so the
-    // block is verified before `querySize` reads its page marker/header.
+    // block is verified before `querySize` reads its page or block header.
     const filler = o.alloc(24) orelse return error.TestUnexpectedResult;
     const odd = try allocMisaligned(&o);
     o.stats = .{};
@@ -2447,8 +2452,9 @@ test "the record-store OOM path also frees an aligned block" {
     var failed = false;
     defer finishDebug(&o, &failed);
     errdefer failed = true;
-    // Bucket path: the first map serves the page, the second (the record page) fails.
-    os.test_vm.failMapAfter(1);
+    // Bucket path: the first two maps serve the table of bucket pages and the page, the third
+    // (the record page) fails.
+    os.test_vm.failMapAfter(2);
     defer os.test_vm.clearFailure();
     try testing.expect(o.allocAligned(24, 32) == null);
     os.test_vm.clearFailure();
@@ -3351,12 +3357,12 @@ test "realloc that hits OOM keeps the original allocation" {
     // allocation live** — the caller still owns it. Losing the old block on the OOM
     // path would be a leak at best and a use-after-free at worst.
     var orisnitsa: Orisnitsa(.{}) = .init();
-    // One page for the bucket allocation, then refuse: growing onto the tree path
-    // needs a second, larger mapping.
-    os.test_vm.failMapAfter(1);
+    // One map for the table of bucket pages and one for the bucket page, then refuse:
+    // growing onto the tree path needs a third, larger mapping.
+    os.test_vm.failMapAfter(2);
     defer os.test_vm.clearFailure();
 
-    const ptr = orisnitsa.alloc(64) orelse return error.TestUnexpectedResult; // "first map is budgeted"
+    const ptr = orisnitsa.alloc(64) orelse return error.TestUnexpectedResult; // "these maps are budgeted"
     @memset(ptr[0..64], 0x5A);
 
     try testing.expect(orisnitsa.realloc(ptr, bucket.MAX_SMALL_ALLOCATION + 4096) == null);
@@ -3365,6 +3371,76 @@ test "realloc that hits OOM keeps the original allocation" {
     try testing.expect(std.mem.allEqual(u8, ptr[0..64], 0x5A));
     try testing.expectEqual(@as(usize, 64), orisnitsa.querySize(ptr));
     orisnitsa.free(ptr);
+}
+
+// ---- E6: a large block whose bytes stand where a bucket page has its header ----
+
+/// The address of the `Page`-sized bytes at the end of the page that holds `address`.
+fn pageEnd(address: usize) usize {
+    return address / os.PAGE_SIZE * os.PAGE_SIZE + os.PAGE_SIZE - @sizeOf(bucket.Page);
+}
+
+/// Makes HPHA's test take `blk`, a block of `size` bytes, for a 16-byte one.
+fn forgeInto(o: anytype, blk: [*]u8, size: usize) !void {
+    const start = @intFromPtr(blk);
+    const offset = pageEnd(start) - start;
+    try testing.expect(offset + @sizeOf(bucket.Page) <= size);
+    o.buckets.forgePage(blk + offset, start + offset, 1);
+    try testing.expect(o.buckets.hphaPtrInBucket(blk));
+}
+
+test "a large block that looks like a bucket page is still large" {
+    // `docs/errata/README.md` E6.
+    inline for ([_]spomen.Config{ .{}, debug_config }) |config| {
+        const size = 200_000;
+        var o: Orisnitsa(config) = .init();
+        defer o.deinit();
+        const small = o.alloc(16) orelse return error.TestUnexpectedResult;
+        var blk = o.alloc(size) orelse return error.TestUnexpectedResult;
+        try forgeInto(&o, blk, size);
+        try testing.expect(o.querySize(blk) >= size);
+        try testing.expect(o.resize(blk, size) >= size);
+        blk = o.realloc(blk, 2 * size) orelse return error.TestUnexpectedResult;
+        try forgeInto(&o, blk, size);
+        blk = o.reallocAligned(blk, size, 1 << 15) orelse return error.TestUnexpectedResult;
+        try forgeInto(&o, blk, size);
+        o.free(blk);
+        o.free(small);
+        o.purge();
+        // "every block went back where it came from"
+        try testing.expectEqual(@as(usize, 0), o.allocated());
+    }
+}
+
+test "the copy of a realloc cannot change the answer" {
+    // `docs/errata/README.md` E6: `reallocAligned` asks twice, and its own copy can put the
+    // bytes in place between the two questions. HPHA's `free` then takes the bucket path.
+    inline for ([_]spomen.Config{ .{}, debug_config }) |config| {
+        const size = 40_000;
+        const alignment = 4096;
+        var o: Orisnitsa(config) = .init();
+        defer o.deinit();
+        // One arena of several pages, so that the two blocks stand one after the other.
+        o.free(o.alloc(300_000) orelse return error.TestUnexpectedResult);
+        const old = o.alloc(size) orelse return error.TestUnexpectedResult;
+        // "the call must take the copying branch"
+        try testing.expect(@intFromPtr(old) % alignment != 0);
+        // Where the new block will be: the same request, made and undone.
+        const new = o.allocAligned(size, alignment) orelse return error.TestUnexpectedResult;
+        const end = pageEnd(@intFromPtr(old));
+        o.free(new);
+        try testing.expect(@intFromPtr(new) <= end);
+        const offset = end - @intFromPtr(new);
+        try testing.expect(offset + @sizeOf(bucket.Page) <= size);
+        o.buckets.forgePage(old + offset, end, 1);
+        const moved = o.reallocAligned(old, size, alignment) orelse return error.TestUnexpectedResult;
+        try testing.expectEqual(new, moved);
+        try testing.expect(o.buckets.hphaPtrInBucket(old));
+        o.free(moved);
+        o.purge();
+        // "the old block was freed, by the right path"
+        try testing.expectEqual(@as(usize, 0), o.allocated());
+    }
 }
 
 // ---- F9: a randomized stress workload (docs/audits/2026-08-29-pre-v0.2.0-audit.md) ----

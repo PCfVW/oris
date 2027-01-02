@@ -134,7 +134,7 @@ fn Impl(comptime O: type) type {
 
         /// `VTable.free`.
         fn freeImpl(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
-            // Deliberately routes through `Orisnitsa.free` (the page-marker/block-header
+            // Deliberately routes through `Orisnitsa.free` (the bucket-page/block-header
             // dispatch), not the `freeWithSize*` shortcuts: those require `orig_size` to
             // be the pointer's *original* allocation size, an invariant this vtable's
             // own contract does not provide — `memory.len` here only matches the

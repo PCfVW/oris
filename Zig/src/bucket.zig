@@ -14,7 +14,8 @@
 //! into the mapping) — `ptrGetPage` recovers it from any payload pointer with one
 //! alignment step. A `Bucket` owns the (possibly-empty, possibly-full) list of pages
 //! serving one size class; `Buckets` owns all 32 size classes plus the running
-//! allocated-byte counter (`allocator::mTotalAllocatedSizeBuckets`).
+//! allocated-byte counter (`allocator::mTotalAllocatedSizeBuckets`), and the set of all
+//! bucket pages (`pages.zig`), by which a pointer is known to be a slot of one.
 //!
 //! # `&self` vs `*Self`
 //! `orisnik`'s `Buckets`/`Bucket` methods all take `&self` and wrap the running
@@ -34,10 +35,12 @@
 //! for the general shape of this issue, where the field and its accessor genuinely
 //! needed the same name and one had to change.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const align_helpers = @import("align.zig");
 const guard = @import("guard.zig");
 const list = @import("list.zig");
+const PageSet = @import("pages.zig").PageSet;
 const os = @import("os.zig");
 const spomen = @import("spomen.zig");
 const letopis_event = @import("letopis_event.zig");
@@ -140,8 +143,9 @@ pub const FreeLink = extern struct {
 ///   mapping — `ptrGetPage` depends on this.
 /// - `free_list` is `null` exactly when every slot in the page is allocated
 ///   (`isFull`).
-/// - `marker` lets `Buckets.ptrInBucket` distinguish a bucket pointer from a tree
-///   pointer without a discriminant bit — see `Bucket.marker`.
+/// - `marker` names the owning bucket (see `Bucket.marker`). HPHA tells a bucket pointer from
+///   a tree pointer by it; here only the debug check behind `Buckets.ptrInBucket` reads it.
+///   It stays because this layout, HPHA's, fixes how many slots a page has.
 pub const Page = extern struct {
     /// This page's membership in its `Bucket`'s page list. Byte offset 0, 8-byte
     /// aligned there (required by `IntrusiveList`; every `Page` position is itself
@@ -443,6 +447,10 @@ pub fn Buckets(comptime config: Config) type {
         /// A plain field, not `orisnik`'s `Cell<usize>` — see the module doc's "`&self`
         /// vs `*Self`" section.
         allocated_bytes: usize = 0,
+        /// The address of every page in `buckets`' lists, and nothing else: what
+        /// `ptrInBucket` answers from. Its own table is not in `allocated_bytes`, and has no
+        /// transition event: HPHA has no such table (see `pages.zig`).
+        pages: PageSet = .{},
         /// Where this path's transition events go (`letopis`; empty unless a replay
         /// installed a log). `void` unless `config.trace`.
         tap: if (config.trace) letopis_event.Tap else void = if (config.trace) .{} else {},
@@ -458,21 +466,31 @@ pub fn Buckets(comptime config: Config) type {
             return self.allocated_bytes;
         }
 
-        /// Maps one fresh `PAGE_SIZE` OS page. Ports `allocator::bucket_system_alloc`.
+        /// Maps one fresh `PAGE_SIZE` OS page and adds it to the set of bucket pages. Ports
+        /// `allocator::bucket_system_alloc`.
+        ///
+        /// Null if the OS refuses the page, or a larger table for the set; then no page was
+        /// mapped and the set holds what it held.
         fn systemAlloc(self: *Self) ?[*]u8 {
+            if (!self.pages.reserve()) return null;
             const ptr = os.map(os.PAGE_SIZE) orelse return null;
+            // PROVENANCE: address read for its value only, to name the page.
+            self.pages.insert(@intFromPtr(ptr));
             self.allocated_bytes += os.PAGE_SIZE;
             // PROVENANCE: address read for its value only, to name the mapping.
             if (config.trace) self.tap.emit(.{ .map = .{ .kind = .bucket, .base = @intFromPtr(ptr), .bytes = os.PAGE_SIZE } });
             return ptr;
         }
 
-        /// Returns one `PAGE_SIZE` OS page. Ports `allocator::bucket_system_free`.
+        /// Removes one `PAGE_SIZE` OS page from the set of bucket pages and returns it. Ports
+        /// `allocator::bucket_system_free`.
         ///
         /// `ptr` must be a still-live result of `systemAlloc` on `self`.
         fn systemFree(self: *Self, ptr: [*]u8) void {
             // PROVENANCE: as in `systemAlloc`.
             if (config.trace) self.tap.emit(.{ .unmap = .{ .base = @intFromPtr(ptr), .bytes = os.PAGE_SIZE } });
+            // PROVENANCE: address read for its value only, to name the page.
+            self.pages.remove(@intFromPtr(ptr));
             os.unmap(ptr, os.PAGE_SIZE);
             self.allocated_bytes -= os.PAGE_SIZE;
         }
@@ -585,7 +603,7 @@ pub fn Buckets(comptime config: Config) type {
         }
 
         /// Frees a bucket-path allocation given its original bucket index directly
-        /// (skipping the page-marker recovery `free` needs) — used when the caller
+        /// (skipping `free`'s read of the page's own) — used when the caller
         /// already knows the exact original size/alignment. Ports
         /// `allocator::bucket_free_direct`.
         ///
@@ -610,51 +628,71 @@ pub fn Buckets(comptime config: Config) type {
             }
         }
 
-        /// Whether `ptr` is a live bucket-path allocation from this instance — the
-        /// page-marker sanity check the pointer-only `free`/`realloc`/`size`
-        /// overloads rely on to dispatch between the bucket and tree paths. Ports
+        /// Whether `ptr`, a live allocation of this instance, is a bucket-path one — what the
+        /// pointer-only `free`/`realloc`/`size` overloads dispatch on. Ports
         /// `allocator::ptr_in_bucket`.
         ///
-        /// The marker check alone has a documented, HPHA-inherited false-positive
-        /// risk: for a non-bucket pointer, the position `ptrGetPage` computes is not
-        /// really a `Page`, so `bucket_index`/`marker` are just whatever bytes happen
-        /// to sit there — bytes that can, on rare occasion, coincidentally read as a
-        /// small valid-looking index whose recomputed marker matches (not
-        /// hypothetical: it is exactly how a same-page tree allocation can
-        /// occasionally alias a bucket page's marker layout, since both live inside
-        /// `PAGE_SIZE`-sized, `PAGE_SIZE`-aligned OS mappings). HPHA's own
-        /// `ptr_in_bucket` acknowledges this in a comment and compensates with a
-        /// debug-only exhaustive scan of the candidate bucket's real page list,
-        /// asserting the fast path agrees; ported below as a `std.debug.assert` (an
-        /// always-on check would violate this port's hot-path-never-panics rule for a
-        /// check the *release* build — like HPHA's own release build — intentionally
-        /// still skips, relying on the marker check alone once it has been
-        /// debug-verified in test/CI builds).
-        ///
-        /// `ptr` must be a pointer this instance is being asked to classify (i.e.
-        /// either a genuine live allocation from this instance, bucket or tree path,
-        /// or a caller bug being defended against — this function must not be called
-        /// with an arbitrary, unrelated pointer, since `ptrGetPage` unconditionally
-        /// reads memory at a computed offset from it).
+        /// Deliberate deviation from HPHA (`docs/errata/README.md` E6): HPHA reads a bucket
+        /// index and a marker at the end of the pointer's page, and trusts them if they
+        /// match. For a large block, the program's own data can be there: it can match, and
+        /// it may never have been initialised (E12). This port looks the page up in the set of
+        /// its bucket pages (`PageSet`): the answer is exact, and no byte of the page is read.
+        /// Safe builds compare it with every bucket's page list; HPHA's `#ifndef NDEBUG` scan
+        /// looks at the list of the one bucket those bytes name.
         pub fn ptrInBucket(self: *Self, ptr: [*]u8) bool {
-            const page = ptrGetPage(ptr);
-            // `page` is live per this function's contract (every allocation this
-            // instance could have produced has a live Page at this computed
-            // position, whether or not `ptr` truly is a bucket allocation).
-            const bi = page.bucketIndex();
-            if (bi >= NUM_BUCKETS) return false;
-            const bucket = &self.buckets[bi];
-            const mrk = bucket.marker();
-            const result = page.checkMarker(mrk);
-            // "ptrInBucket's marker check disagreed with an exhaustive page-list scan.
-            //  Two causes are possible. A false positive (marker says yes, scan says no)
-            //  is the known, HPHA-inherited one this function's own doc describes. A
-            //  false *negative* (marker says no, scan says yes) is not: it means every
-            //  marker in this bucket was seeded from a different address than the one
-            //  `Bucket.marker` reports now — i.e. the owning `Orisnitsa` has been moved
-            //  since its first use. See `Orisnitsa`'s Address stability doc section."
-            std.debug.assert(result == bucket.pages.contains(&page.link));
+            // PROVENANCE: address read for its value only, to name the page.
+            const result = self.pages.contains(@intFromPtr(ptr));
+            // `assert` evaluates its argument in every build, `ReleaseFast` included, and this
+            // one walks the page lists: hence the test around it (`docs/errata/README.md` E13).
+            if (std.debug.runtime_safety) {
+                // "the set of bucket pages disagrees with the page lists and their markers"
+                std.debug.assert(result == self.listsHoldPageOf(ptr));
+            }
             return result;
+        }
+
+        /// Writes at `at` what makes HPHA's `ptr_in_bucket` take a page for a bucket's: the
+        /// index and the marker of bucket `bi`, as they would be in a `Page` at address
+        /// `standing_at`. A program can hold these bytes in a large block
+        /// (`docs/errata/README.md` E6). For tests.
+        ///
+        /// `at` must be valid for `@sizeOf(Page)` bytes, and 8-aligned.
+        pub fn forgePage(self: *Self, at: [*]u8, standing_at: usize, bi: usize) void {
+            comptime std.debug.assert(builtin.is_test);
+            // ALIGN: 8-aligned by this function's contract.
+            // SAFETY: valid for a `Page` by this function's contract.
+            const page: *Page = @ptrCast(@alignCast(at));
+            page.* = .{
+                .free_list = null,
+                // CAST: usize -> u16, a bucket index (below 32), @intCast checked.
+                .bucket_index = @intCast(bi),
+                .use_count = 0,
+                // CAST: usize -> u32, truncating the address as `initPageAt` does.
+                .marker = self.buckets[bi].marker() ^ @as(u32, @truncate(standing_at)),
+            };
+        }
+
+        /// HPHA's own test of a page: index in range, and that bucket's marker. What
+        /// `ptrInBucket` answered from up to v0.3.2. For tests: the last `@sizeOf(Page)` bytes
+        /// of `ptr`'s page must be mapped and initialised.
+        pub fn hphaPtrInBucket(self: *Self, ptr: [*]u8) bool {
+            comptime std.debug.assert(builtin.is_test);
+            const page = ptrGetPage(ptr);
+            const bi = page.bucketIndex();
+            return bi < NUM_BUCKETS and page.checkMarker(self.buckets[bi].marker());
+        }
+
+        /// Whether one of the page lists holds the page of `ptr`, with that bucket's marker:
+        /// the exhaustive check behind `ptrInBucket`'s `assert`, never on a release path.
+        /// Reads only pages that a list holds.
+        fn listsHoldPageOf(self: *Self, ptr: [*]u8) bool {
+            // The result may be no `Page` at all: it is compared, not read, until a list is
+            // found to hold it.
+            const page = ptrGetPage(ptr);
+            for (&self.buckets) |*bucket| {
+                if (bucket.pages.contains(&page.link) and page.checkMarker(bucket.marker())) return true;
+            }
+            return false;
         }
 
         /// Returns every page with zero live allocations back to the OS. Ports
@@ -669,6 +707,9 @@ pub fn Buckets(comptime config: Config) type {
         /// partially-used one. v0.1.0 broke out of the loop on the first non-empty page
         /// and so left those unreclaimed; see
         /// `docs/audits/2026-08-29-pre-v0.2.0-audit.md`.
+        ///
+        /// When no page is left, the table of the set of bucket pages goes back too, so that
+        /// an allocator with nothing allocated keeps nothing mapped after a purge.
         pub fn purge(self: *Self) void {
             for (&self.buckets) |*bucket| {
                 const sentinel = bucket.pages.sentinel();
@@ -714,6 +755,14 @@ pub fn Buckets(comptime config: Config) type {
                     cur = next;
                 }
             }
+            if (self.pages.isEmpty()) self.pages.release();
+        }
+
+        /// The end of the teardown, after the last `purge`: returns the table of the set of
+        /// bucket pages even if pages with a live block stay mapped. `ptrInBucket` must not be
+        /// asked anything afterwards.
+        pub fn deinit(self: *Self) void {
+            self.pages.release();
         }
     };
 }
@@ -869,6 +918,59 @@ test "Buckets.allocDirect grows and serves from the same page" {
     buckets.freeDirect(b, bi);
     buckets.purge();
     try testing.expectEqual(@as(usize, 0), buckets.allocated());
+}
+
+test "a refused page or table fails the allocation and claims nothing" {
+    defer os.test_vm.clearFailure();
+    const before = os.test_vm.liveMappings();
+    var buckets: Buckets(.{}) = .init();
+    for ([_]usize{ 0, 1 }) |budget| {
+        // With a budget of 1, the first table maps and the page is refused.
+        os.test_vm.failMapAfter(budget);
+        try testing.expect(buckets.allocDirect(0) == null);
+        try testing.expectEqual(@as(usize, 0), buckets.allocated());
+        try testing.expectEqual(before + @as(isize, @intCast(budget)), os.test_vm.liveMappings());
+    }
+    os.test_vm.clearFailure();
+    // Fill the table to its limit with made-up pages: the next one needs a larger table. They
+    // are the last of the address space, which no program is given.
+    for (1..os.PAGE_SIZE / @sizeOf(usize) / 2 + 1) |back| {
+        try testing.expect(buckets.pages.reserve());
+        buckets.pages.insert(0 -% back * os.PAGE_SIZE);
+    }
+    for ([_]usize{ 0, 1 }) |budget| {
+        os.test_vm.failMapAfter(budget);
+        try testing.expect(buckets.allocDirect(0) == null);
+        try testing.expectEqual(@as(usize, 0), buckets.allocated());
+        try testing.expectEqual(before + 1, os.test_vm.liveMappings());
+    }
+    os.test_vm.clearFailure();
+    const ptr = buckets.allocDirect(0) orelse return error.TestUnexpectedResult; // "the OS answers again"
+    try testing.expect(buckets.ptrInBucket(ptr));
+    buckets.freeDirect(ptr, 0);
+    buckets.purge();
+    try testing.expectEqual(@as(usize, 0), buckets.allocated());
+    // The made-up pages are still in the set, so the purge kept its table.
+    buckets.deinit();
+    try testing.expectEqual(before, os.test_vm.liveMappings());
+}
+
+test "a purge that leaves no page returns the table too" {
+    const before = os.test_vm.liveMappings();
+    var buckets: Buckets(.{}) = .init();
+    for (0..2) |_| {
+        const kept = buckets.allocDirect(3) orelse return error.TestUnexpectedResult; // "OS map failed"
+        const freed = buckets.allocDirect(4) orelse return error.TestUnexpectedResult; // "OS map failed"
+        try testing.expectEqual(before + 3, os.test_vm.liveMappings());
+        buckets.freeDirect(freed, 4);
+        buckets.purge();
+        // One page left, so the table stays, and still knows it.
+        try testing.expectEqual(before + 2, os.test_vm.liveMappings());
+        try testing.expect(buckets.ptrInBucket(kept));
+        buckets.freeDirect(kept, 3);
+        buckets.purge();
+        try testing.expectEqual(before, os.test_vm.liveMappings());
+    }
 }
 
 test "Buckets.free recovers the bucket index from the page" {

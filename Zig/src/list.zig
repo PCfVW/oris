@@ -124,9 +124,8 @@ pub fn IntrusiveList(comptime T: type) type {
 
         /// Whether `target` (a candidate node's own link pointer) is currently linked
         /// into this list — an `O(n)` exhaustive scan, never on any hot path. Exists
-        /// for the bucket allocator's debug-only verification of its own fast-path
-        /// page-marker check, mirroring HPHA's `ptr_in_bucket`'s own `#ifndef NDEBUG`
-        /// exhaustive-search assertion (see `bucket.zig`, once written).
+        /// for `bucket.zig`'s debug-only verification of `ptrInBucket`'s answer, mirroring
+        /// HPHA's `ptr_in_bucket`'s own `#ifndef NDEBUG` exhaustive-search assertion.
         pub fn contains(self: *Self, target: *ListLink) bool {
             const s = self.headPtr();
             var cur: *ListLink = s;

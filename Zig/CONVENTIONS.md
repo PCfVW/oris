@@ -378,9 +378,12 @@ HPHA's `DEBUG_ALLOCATOR` mode becomes, in Zig, a layered scheme:
 - **`std.debug.assert`** for cheap structural invariants checked on every operation in `Debug`
   /`ReleaseSafe` and compiled out in `ReleaseFast`: "freed block was marked allocated",
   "coalesced size equals sum of parts", "returned class ≥ requested size". These are the
-  runtime enforcement of each struct's documented invariants. (`std.debug.assert` is itself
-  elided in `ReleaseFast`, so it is the correct tool for hot-path invariants — never a bare
-  `if (!cond) unreachable` that you intend to keep in release.)
+  runtime enforcement of each struct's documented invariants. (`std.debug.assert` checks
+  nothing in `ReleaseFast`, so it is the correct tool for hot-path invariants — never a bare
+  `if (!cond) unreachable` that you intend to keep in release.) **Its argument is still
+  evaluated there**: `assert` is an ordinary function, unlike Rust's `debug_assert!`. The
+  compiler removes a comparison or a field read; do not count on it for a call that loops. Put
+  such a check inside `if (std.debug.runtime_safety)` (`docs/errata/README.md` E13).
 - **The Zig runtime safety checks** (bounds, overflow, alignment, `undefined` access) provide a
   second, free layer in `Debug`/`ReleaseSafe`; the `// INDEX:`/`// CAST:`/`// ALIGN:`
   annotations are the proofs that the same code is correct once `ReleaseFast` turns those off.
@@ -496,7 +499,7 @@ shims. Contracts to keep:
 
 - **Order and semantics mirror `orisnik`'s `orisnik_debug.rs` 1:1, and HPHA's call points except
   one check.** That exception is deliberate and state-neutral: `reallocAligned`'s misaligned-move
-  branch runs `debugCheck` *first*, before `querySize` reads the block's page marker/header (HPHA
+  branch runs `debugCheck` *first*, before `querySize` reads the block's page or block header (HPHA
   verifies only later, inside `free`). It changes no bucket/tree/record state, so it costs no
   cross-port parity. The wiring test pins it (`checks = 1, adds = 1, removes = 1`). `debugRemove` verifies, poisons
   at the *recorded* size, retires the record, then decrements the counters; `debugReplace` with a

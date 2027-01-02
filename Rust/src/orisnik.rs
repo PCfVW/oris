@@ -70,9 +70,10 @@ pub(crate) const fn is_hpha_alignment(alignment: usize) -> bool {
 
 /// The top-level allocator instance: dispatches every request between the bucket
 /// path (`Buckets`, sizes at most `MAX_SMALL_ALLOCATION`) and the tree path
-/// (`Tree`, everything larger), deciding which one owns any given pointer the same
-/// way HPHA does — `Buckets::ptr_in_bucket`'s page-marker check, re-derived on every
-/// call rather than cached anywhere. Ports `allocator`.
+/// (`Tree`, everything larger), deciding which one owns any given pointer by
+/// `Buckets::ptr_in_bucket`, asked on every call. Ports `allocator`, except that the answer
+/// comes from a set of the bucket pages rather than from bytes of the pointer's page
+/// (`docs/errata/README.md` E6).
 ///
 /// # Invariants
 /// - Every live pointer this instance has handed out belongs to exactly one of
@@ -84,21 +85,18 @@ pub(crate) const fn is_hpha_alignment(alignment: usize) -> bool {
 ///   methods never call each other except through this dispatch layer).
 ///
 /// # Address stability
-/// **An `Orisnik` must not be moved once it has served its first request.** Three
+/// **An `Orisnik` must not be moved once it has served its first request.** Two
 /// pieces of its state bind to the instance's own address the moment it is first
-/// used: the self-linked sentinel of each `Bucket`'s page list, the self-linked
+/// used: the self-linked sentinel of each `Bucket`'s page list, and the self-linked
 /// sentinel of the tree's free-block index (both lazily initialized — see
-/// `list.rs`'s "Lazy sentinel initialization" section), and the per-bucket page
-/// marker that `Buckets::ptr_in_bucket` re-derives on every `free`/`realloc`/`size`
-/// call to decide whether a pointer belongs to the bucket or the tree path.
+/// `list.rs`'s "Lazy sentinel initialization" section).
 /// With `debug-allocator` the record store adds two more: its record book's page-list
 /// sentinel and its address index's tree sentinel (`spomen/book.rs`, `spomen/store.rs`).
 ///
 /// Moving the value — `let b = a;`, pushing it into a `Vec`, returning it by value
-/// from a builder — leaves all three pointing at the old address. The sentinels then
-/// dangle, and every marker mismatches, so `ptr_in_bucket` starts answering `false`
-/// for genuine bucket pointers and `free` hands them to the tree path, which reads a
-/// block header out of a bucket slot's neighbouring bytes. This is the same implicit
+/// from a builder — leaves them all pointing at the old address. The sentinels then
+/// dangle: the next operation that walks or splices a list writes where the instance used
+/// to be, and links free blocks and pages to it. This is the same implicit
 /// constraint HPHA's C++ `allocator` already carries (it defines no move
 /// constructor); Rust simply makes moving a value the default, so it is stated here.
 ///
@@ -321,8 +319,8 @@ impl Orisnik {
                 debug_assert_eq!(
                     latched, here,
                     "this Orisnik has been moved since its first use — its intrusive \
-                     list/tree sentinels and every bucket page marker still refer to \
-                     the old address, so bucket/tree dispatch is now silently wrong. \
+                     list/tree sentinels still refer to the old address, so its page \
+                     lists and its free tree are corrupt. \
                      See the type's `# Address stability` doc section."
                 );
             }
@@ -598,9 +596,7 @@ impl Orisnik {
         }
         // HPHA verifies the block (record present, guard intact) before touching it.
         self.debug_check(ptr);
-        // SAFETY: `ptr` is a live allocation this instance produced (this
-        // function's own contract), exactly what `ptr_in_bucket` requires.
-        if unsafe { self.buckets.ptr_in_bucket(ptr) } {
+        if self.buckets.ptr_in_bucket(ptr) {
             let size = bucket::clamp_small_allocation(size);
             if bucket::is_small_allocation(size) {
                 // SAFETY: `ptr` is a live bucket-path allocation (just confirmed).
@@ -678,8 +674,8 @@ impl Orisnik {
             // all rely on it already doing so (bucket slots inherit their page's
             // alignment; the tree path shifts only within a block's own span), so
             // there is no way to reach the requested alignment without moving.
-            // Verify the block before reading anything from it (`size` below reads its page
-            // marker or block header). HPHA checks only later, in `free`; checking here is
+            // Verify the block before reading anything from it (`size` below reads its page or
+            // block header). HPHA checks only later, in `free`; checking here is
             // state-neutral, so it costs no parity and catches a foreign pointer before any read.
             self.debug_check(ptr);
             let new_ptr = self.alloc_aligned(size, alignment)?;
@@ -702,8 +698,7 @@ impl Orisnik {
         }
         // HPHA verifies the block (record present, guard intact) before touching it.
         self.debug_check(ptr);
-        // SAFETY: `ptr` is a live allocation this instance produced.
-        if unsafe { self.buckets.ptr_in_bucket(ptr) } {
+        if self.buckets.ptr_in_bucket(ptr) {
             let size = bucket::clamp_small_allocation(size);
             if bucket::is_small_allocation(size) && alignment <= MAX_SMALL_ALLOCATION {
                 // Deliberate deviation from HPHA (`docs/errata/README.md` E11): HPHA
@@ -777,9 +772,7 @@ impl Orisnik {
         };
         debug_assert!(size > 0);
         self.debug_check(ptr);
-        // SAFETY: `ptr` is a live allocation this instance produced (this
-        // function's own contract).
-        if unsafe { self.buckets.ptr_in_bucket(ptr) } {
+        if self.buckets.ptr_in_bucket(ptr) {
             // SAFETY: `ptr` is a live bucket-path allocation.
             let new_size = unsafe { self.bucket_resize(ptr) };
             self.debug_update(ptr, new_size);
@@ -802,9 +795,7 @@ impl Orisnik {
         let Some(ptr) = ptr else {
             return 0;
         };
-        // SAFETY: `ptr` is a live allocation this instance produced (this
-        // function's own contract).
-        if unsafe { self.buckets.ptr_in_bucket(ptr) } {
+        if self.buckets.ptr_in_bucket(ptr) {
             // SAFETY: `ptr` is a live bucket-path allocation.
             let page = unsafe { bucket::ptr_get_page(ptr.as_ptr()) };
             // SAFETY: `page` is live.
@@ -835,9 +826,7 @@ impl Orisnik {
             return;
         };
         self.debug_remove(ptr, None);
-        // SAFETY: `ptr` is a live allocation this instance produced (this
-        // function's own contract).
-        if unsafe { self.buckets.ptr_in_bucket(ptr) } {
+        if self.buckets.ptr_in_bucket(ptr) {
             // SAFETY: `ptr` is a live bucket-path allocation.
             unsafe { self.buckets.free(ptr) };
             return;
@@ -846,7 +835,7 @@ impl Orisnik {
         unsafe { self.tree.free(ptr) };
     }
 
-    /// Frees `ptr`, given its original request size — skips the page-marker
+    /// Frees `ptr`, given its original request size — skips the bucket-page
     /// dispatch [`Orisnik::free`] needs, at the cost of the caller supplying
     /// `orig_size` exactly. `ptr == None` is a no-op. Ports
     /// `allocator::free(void*, size_t)`.
@@ -1052,6 +1041,11 @@ impl Orisnik {
 
     /// Total bytes currently claimed from the OS across both paths. Ports
     /// `allocator::allocated`.
+    ///
+    /// Counts what HPHA counts: bucket pages and tree arenas. The table of bucket pages, which
+    /// HPHA does not have, is not in it: 64 KiB while small allocations use up to 256 MiB,
+    /// twice that up to 512 MiB, and so on (`docs/errata/README.md` E6). Nor are the
+    /// allocation records of `debug-allocator`.
     #[must_use]
     pub fn allocated(&self) -> usize {
         self.debug_assert_not_moved();
@@ -2347,16 +2341,16 @@ mod tests {
     #[test]
     fn realloc_that_hits_oom_keeps_the_original_allocation() {
         let orisnik = Orisnik::new();
-        // One page for the bucket allocation (plus, under `debug-allocator`, one for the
-        // allocation-record store), then refuse: growing onto the tree path needs another,
-        // larger mapping.
+        // One map for the table of bucket pages and one for the bucket page (plus, under
+        // `debug-allocator`, one for the allocation-record store), then refuse: growing onto
+        // the tree path needs another, larger mapping.
         let budget = if cfg!(feature = "debug-allocator") {
-            2
+            3
         } else {
-            1
+            2
         };
         let _guard = crate::os::test_vm::fail_map_after(budget);
-        let ptr = orisnik.alloc(64).expect("first map is budgeted");
+        let ptr = orisnik.alloc(64).expect("these maps are budgeted");
         // SAFETY: `ptr` is a live allocation of at least 64 bytes.
         unsafe { ptr.as_ptr().write_bytes(0x5A, 64) };
 
@@ -2381,6 +2375,127 @@ mod tests {
             0,
             "purge must reclaim every page this test used"
         );
+    }
+
+    // ---- E6 and E12: a large block whose bytes stand where a bucket page has its header ---
+
+    /// The address of the `Page`-sized bytes at the end of the page that holds `address`.
+    fn page_end(address: usize) -> usize {
+        address / crate::os::PAGE_SIZE * crate::os::PAGE_SIZE + crate::os::PAGE_SIZE
+            - size_of::<bucket::Page>()
+    }
+
+    /// `docs/errata/README.md` E6: HPHA's test takes this block for a 16-byte one.
+    #[test]
+    fn a_large_block_that_looks_like_a_bucket_page_is_still_large() {
+        const SIZE: usize = 200_000;
+        let orisnik = Orisnik::new();
+        let small = take(&orisnik, 16);
+        let forge = |block: NonNull<u8>| {
+            let start = block.addr().get();
+            let offset = page_end(start) - start;
+            assert!(offset + size_of::<bucket::Page>() <= SIZE);
+            // SAFETY: the bytes lie in `block`, by the assertion.
+            let at = unsafe { block.add(offset) };
+            // SAFETY: as above; `at` is 8-aligned, as every page end is.
+            unsafe { orisnik.buckets.forge_page(at, at.addr().get(), 1) };
+            // SAFETY: the page's last bytes were just written.
+            assert!(unsafe { orisnik.buckets.hpha_ptr_in_bucket(block) });
+        };
+        let block = take(&orisnik, SIZE);
+        forge(block);
+        // SAFETY: `block` is a live allocation of `orisnik`.
+        assert!(unsafe { orisnik.size(Some(block)) } >= SIZE);
+        // SAFETY: as above.
+        assert!(unsafe { orisnik.resize(Some(block), SIZE) } >= SIZE);
+        // SAFETY: as above; `block` is not used again.
+        let block = unsafe { orisnik.realloc(Some(block), 2 * SIZE) }.expect("OS map failed");
+        forge(block);
+        // SAFETY: `block` is a live allocation of `orisnik`, not used again.
+        let block = unsafe { orisnik.realloc_aligned(Some(block), SIZE, 1 << 15) };
+        let block = block.expect("OS map failed");
+        forge(block);
+        give(&orisnik, block);
+        give(&orisnik, small);
+        orisnik.purge();
+        assert_eq!(
+            orisnik.allocated(),
+            0,
+            "every block went back where it came from"
+        );
+    }
+
+    /// `docs/errata/README.md` E6: `realloc_aligned` asks twice, and its own copy can put the
+    /// bytes in place between the two questions. HPHA's `free` then takes the bucket path.
+    #[test]
+    fn the_copy_of_a_realloc_cannot_change_the_answer() {
+        const SIZE: usize = 40_000;
+        const ALIGNMENT: usize = 4096;
+        let orisnik = Orisnik::new();
+        // One arena of several pages, so that the two blocks stand one after the other.
+        let room = take(&orisnik, 300_000);
+        give(&orisnik, room);
+        let old = take(&orisnik, SIZE);
+        assert_ne!(
+            old.addr().get() % ALIGNMENT,
+            0,
+            "the call must take the copying branch"
+        );
+        // Where the new block will be: the same request, made and undone.
+        let new = orisnik.alloc_aligned(SIZE, ALIGNMENT).expect("fits");
+        let (new_at, end) = (new.addr().get(), page_end(old.addr().get()));
+        give(&orisnik, new);
+        assert!(new_at <= end && end - new_at + size_of::<bucket::Page>() <= SIZE);
+        // SAFETY: `old` has `SIZE` bytes, by the assertion.
+        let at = unsafe { old.add(end - new_at) };
+        // SAFETY: as above; both addresses are 8-aligned, so `at` is.
+        unsafe { orisnik.buckets.forge_page(at, end, 1) };
+        // SAFETY: `old` is a live allocation of `orisnik`, not freed or used again.
+        let moved = unsafe { orisnik.realloc_aligned(Some(old), SIZE, ALIGNMENT) };
+        let moved = moved.expect("fits");
+        assert_eq!(moved.addr().get(), new_at);
+        // SAFETY: `end` lies in the new block, where the copy just wrote.
+        assert!(unsafe { orisnik.buckets.hpha_ptr_in_bucket(old) });
+        give(&orisnik, moved);
+        orisnik.purge();
+        assert_eq!(
+            orisnik.allocated(),
+            0,
+            "the old block was freed, by the right path"
+        );
+    }
+
+    /// `docs/errata/README.md` E12: no question about a large block reads its bytes. Only Miri
+    /// sees the difference.
+    #[test]
+    fn routing_never_reads_an_uninitialised_payload() {
+        use core::mem::MaybeUninit;
+        const SIZE: usize = 70_000;
+        let dirty = |block: NonNull<u8>| {
+            for word in 0..SIZE / size_of::<u64>() {
+                // SAFETY: the word lies in the `SIZE` bytes of `block`.
+                let at = unsafe { block.cast::<MaybeUninit<u64>>().add(word) };
+                // SAFETY: as above; a payload is 8-aligned at least.
+                unsafe { at.write(MaybeUninit::uninit()) };
+            }
+        };
+        let orisnik = Orisnik::new();
+        let block = take(&orisnik, SIZE);
+        dirty(block);
+        // SAFETY: `block` is a live allocation of `orisnik`.
+        assert!(unsafe { orisnik.size(Some(block)) } >= SIZE);
+        // SAFETY: as above.
+        assert!(unsafe { orisnik.resize(Some(block), SIZE) } >= SIZE);
+        // SAFETY: as above; `block` is not used again.
+        let block = unsafe { orisnik.realloc(Some(block), SIZE + 8) }.expect("OS map failed");
+        dirty(block);
+        // SAFETY: as above.
+        let block = unsafe { orisnik.realloc_aligned(Some(block), SIZE, 4096) };
+        let block = block.expect("OS map failed");
+        dirty(block);
+        give(&orisnik, block);
+        orisnik.purge();
+        assert_eq!(orisnik.allocated(), 0);
     }
 
     /// F5's correctness premise, pinned: `free_with_size_aligned`'s zero-alignment
@@ -2590,6 +2705,11 @@ mod tests {
         give(&orisnik, large);
         #[cfg(feature = "debug-allocator")]
         let record_pages = orisnik.records.page_bases();
+        let (table, table_bytes) = orisnik
+            .buckets
+            .page_set()
+            .table()
+            .expect("one page is mapped");
         let moved = Box::new(orisnik);
         // A `debug_assertions` build panics on the tripwire; a release build returns
         // silently. Neither may hang, abort, or unmap anything.
@@ -2600,11 +2720,12 @@ mod tests {
         let extra = 0;
         assert_eq!(
             mappings(),
-            before + 2 + extra,
+            before + 3 + extra,
             "the stale walk must not run"
         );
         release_mapping_of(small, crate::os::PAGE_SIZE);
         release_mapping_of(large, crate::os::PAGE_SIZE);
+        release_mapping_of(table, table_bytes);
         #[cfg(feature = "debug-allocator")]
         for base in record_pages {
             // SAFETY: `base` is a record-book page mapping the moved book leaked.

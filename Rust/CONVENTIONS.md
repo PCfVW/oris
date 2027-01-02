@@ -593,7 +593,7 @@ is compiled for `any(test, feature = "debug-allocator")`.
 The `spomen` hooks (`debug_add`/`debug_remove`/`debug_replace`/`debug_update`/`debug_check`/
 `debug_purge`, `Rust/src/orisnik_debug.rs`) mirror HPHA's own and are called by `Orisnik`'s
 *public* methods at the points HPHA calls them (plus one deliberate extra `debug_check`, in
-`realloc_aligned`'s misaligned-move branch, so a foreign pointer is caught before its page marker
+`realloc_aligned`'s misaligned-move branch, so a foreign pointer is caught before its page
 or block header is read; it changes no state); without the feature `orisnik.rs`
 supplies `#[inline]` no-op stand-ins, so no call site carries a `cfg`. Three rules follow
 from how they behave:
