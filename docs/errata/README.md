@@ -14,7 +14,7 @@ conflate and shouldn't be:
 | **[B. Preserved](#b-defects-the-ports-preserve)** | HPHA is wrong; the ports reproduce it on purpose |
 | **[C. Unreachable](#c-defects-unreachable-through-the-ports-surface)** | HPHA is wrong; no Oris configuration can reach it |
 | **[D. Upstream's own](#d-upstreams-own-later-revisions)** | a later refactor by the author, after the source in `Cpp/` (see E9's correction) |
-| **[E. Open](#e-open-defects)** | HPHA is wrong, the ports still reproduce it, and a fix is planned |
+| **[E. Open](#e-open-defects)** | HPHA is wrong, the ports still reproduce it, at least in part, and a fix is planned |
 
 Provenance and licensing live in [`Cpp/NOTICE.md`](../../Cpp/NOTICE.md); this file is only about
 behaviour.
@@ -469,7 +469,8 @@ live block) is precisely the thing v0.2.0's leak detection exists to catch.
 
 ### E12 — bytes of a payload are read before anything initialises them
 
-**Status:** open (found 2027-01-02). Present in every release up to v0.3.2.
+**Status:** the first two places fixed, in [Unreleased]; the third open. Found 2027-01-02. Present in
+every release up to v0.3.2.
 
 **HPHA:** three places read bytes that belonged, or still belong, to the program:
 
@@ -484,8 +485,8 @@ live block) is precisely the thing v0.2.0's leak detection exists to catch.
 **Why it is wrong:** in Rust, reading an integer from uninitialised memory is undefined behaviour,
 and the padding of a struct is uninitialised even after the struct is written. No wrong result has
 been observed: the first read keeps bit 1 only, which nothing uses, since `set_unused` clears bit 0;
-the bits the second one keeps are both set just after.
-But the compiler may assume that such a read never happens, so nothing is guaranteed.
+the bits the second one keeps are both set just after. But the compiler may assume that such a read
+never happens, so nothing is guaranteed.
 
 **Reproducer** (Miri, `-Zmiri-strict-provenance -Zmiri-tree-borrows`, as a test in a copy of
 `orisnik` 0.3.2), with `#[repr(C)] struct Padded(u64, u8)` filling the whole block:
@@ -494,25 +495,32 @@ But the compiler may assume that such a read never happens, so nothing is guaran
 |---|---|
 | `alloc(4096)`, fill, `free`, `alloc(992)` | undefined behaviour in `split_block` |
 | `alloc(4096)`, fill, `free`, `alloc_aligned(4000, 64)` | undefined behaviour in `shift_block` |
-| random operations on `Tree`, every payload uninitialised | undefined behaviour in `attach_to`, once the two above are fixed |
+| three blocks of 512 bytes, the first filled, freed in turn | undefined behaviour in `attach_to` |
+| the same, the second filled | undefined behaviour in `link_into_chain` |
 | `alloc(70000)`, fill, `size` | undefined behaviour in `ptr_in_bucket` |
 | the first one, filled with initialised bytes | passes |
 
 Not run on the 2007 source, where C++ has no tool like Miri to show it, nor on `orisnitsa`, which has
 the same reads in `linkAfter`, `setSize` and `setParentPtr`.
 
-**Ports:** both reproduce it. The fix planned for the first two is to write the whole word of the new
-header or node, and not to update it: [`E12-uninitialised-reads.md`](E12-uninitialised-reads.md). The
-third has no fix as small, because the read is the routing itself. It goes with E6.
+**Ports:** both write the whole word of the new header or node (`init_next` and `init_parent` in
+`orisnik`, `initNext` and `initParent` in `orisnitsa`), and no longer update it. The plan, the search
+for other reads and the checks are in [`E12-uninitialised-reads.md`](E12-uninitialised-reads.md). Both
+still have the third read. It has no fix as small, because it is the routing itself: it goes with E6.
 
-**Trace-visible:** **No** expected: no event, size or choice depends on the bits kept. To be checked with the fix.
+**Trace-visible:** **No.** No event, size or choice depends on the bits kept, and every record of the
+corpus is unchanged. The oracle keeps HPHA's code here.
 
 **Found by:** the first, writing `split_block` in Verus, for a comparison with the Lean proofs: Verus
 refuses a read that is not proven initialised. The second, looking for others of the same kind before
-fixing it, with random operations on uninitialised payloads under Miri. Neither the Lean model, whose memory always holds a value, nor
-the Miri tests, which never wrote padding, could show it.
+fixing it, with random operations on uninitialised payloads under Miri. Neither the Lean model, whose
+memory always holds a value, nor the Miri tests, which never wrote padding, could show it.
 
-**Lean:** none. The model has no uninitialised memory.
+**Lean:** the model has no uninitialised memory, so it cannot state the defect. It states what the fix
+gives: `linkAfter_congr`, `attachTo_congr` and `linkIntoChain_congr` prove that what these functions
+leave does not depend on what the new header or node held.
+
+**Code:** `BlockHeader::init_next`, `NodeBase::init_parent` and their tests, and the same in Zig.
 
 **In Lumberyard and O3DE:** unchanged in both: [`lumberyard-o3de.md`](lumberyard-o3de.md).
 
