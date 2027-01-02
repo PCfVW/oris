@@ -15,7 +15,7 @@ conflate and shouldn't be:
 | **[C. Unreachable](#c-defects-unreachable-through-the-ports-surface)** | HPHA is wrong; no Oris configuration can reach it |
 | **[D. Upstream's own](#d-upstreams-own-later-revisions)** | a later refactor by the author, after the source in `Cpp/` (see E9's correction) |
 | **[E. Open](#e-open-defects)** | HPHA is wrong, the ports still reproduce it, at least in part, and a fix is planned |
-| **[F. A port's own](#f-defects-of-a-port-alone)** | HPHA is right; one port was wrong, in a way worth recording |
+| **[F. The ports' own](#f-defects-of-the-ports-alone)** | HPHA is right; one port, or both, was wrong, in a way worth recording |
 
 Provenance and licensing live in [`Cpp/NOTICE.md`](../../Cpp/NOTICE.md); this file is only about
 behaviour.
@@ -553,7 +553,7 @@ None today.
 
 ---
 
-## F. Defects of a port alone
+## F. Defects of the ports alone
 
 ### E13 — `orisnitsa` ran HPHA's debug scan in release builds
 
@@ -592,6 +592,36 @@ lists, and made the same mistake visible: `querySize` went from 1.5 to 30 ns.
 
 **Code:** `Buckets.ptrInBucket`, and the rule in `Zig/CONVENTIONS.md`, *`assert` and Safety Checks*.
 
+### E14 — the predecessor of the tree's smallest element
+
+**Status:** fixed, in [Unreleased] (PR #59). Found 2027-01-02. Present in every release of both ports, v0.1.0 to
+v0.3.2. Full account: [its write-up](E14-tree-assertions.md).
+
+**HPHA:** correct. `node_base::pred_or_succ` asserts that its climb never reaches the sentinel
+(`assert(!xessor->nil())`), which forbids asking for the predecessor of the smallest element.
+
+**The ports:** both lost the assertion, and documented that the sentinel may be returned. The call never
+ends, or returns a node that is not a predecessor. Nothing in Oris makes it, so no program was
+affected. It was one of 14 assertions of HPHA's tree that both ports had lost, of 18 (the write-up says
+what the count leaves out).
+
+**Reproducer** (MEASURED 2027-01-02 on `orisnik`, debug build, before the fix): insert 10 in an empty tree
+and ask `pred_or_succ` for the element to its left. No answer after 10 s. With 10, 20 and 30 inserted in order,
+it returns a node. `orisnitsa` has the same code; the call was not run there.
+
+**Ports:** the 14 assertions are back where HPHA has them, in Rust's debug builds and in Zig's `Debug` and
+`ReleaseSafe`. Rust's release builds and Zig's `ReleaseFast` do not change. No assertion fires in the tests, nor in the 20 traces.
+
+**Trace-visible:** No.
+
+**Found by:** a language model, given the Lean model and asked to write the Rust. It noted that the climb
+does not stop at the sentinel. HPHA's assertion was then found by comparing with the source.
+
+**Code:** `NodeBase::pred_or_succ`, `NodeBase.predOrSucc`.
+
+**Lean:** `pred_of_smallest_diverges` (`Lean/Oris/RB/Heap/Search.lean`): on a tree of one node, no
+number of steps is enough.
+
 ---
 
 ## How they were found
@@ -605,6 +635,7 @@ lists, and made the same mistake visible: `querySize` went from 1.5 to 30 ns.
 | E11 | Writing the Lean design note for the large-allocation path: asking which callers reach a function, and what each assumes |
 | E12 | Writing the same code in Verus, to compare it with the Lean proofs; then, before the fix, a search for reads of the same kind under Miri |
 | E13 | Timing the fix of E6 on the Zig port, before building on it |
+| E14 | A language model, given the Lean model and asked to write the Rust |
 
 No theorem found a defect by failing. Writing a model or a specification did: it makes one ask, of
 each call, what it relies on. The theorems then say exactly which inputs go wrong, and that a fix

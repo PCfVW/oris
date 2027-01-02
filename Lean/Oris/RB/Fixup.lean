@@ -32,17 +32,17 @@ case's doc quotes the Rust statements it performs.
   unreachable (they all assume a valid tree with a black root, `Path.Balanced black`), with two
   exceptions, both reachable: the `paint`/`setBlack`/`setRed` item, which changes nothing (it
   would write black over black), and the last item. The complete list:
-  * `insFix`, a red parent with no grandparent (a red root): the Rust would take the sentinel for
-    the grandparent and rotate it; the model stops. HPHA asserts `pp != &mHead`;
-    `hpha_grandparent_not_sentinel_left` and `_right` prove it cannot happen.
+  * `insFix`, a red parent with no grandparent (a red root): the Rust, in a release build, would
+    take the sentinel for the grandparent and rotate it; the model stops. HPHA asserts
+    `pp != &mHead`; `hpha_grandparent_not_sentinel_left` and `_right` prove it cannot happen.
   * `rotate` without the child that comes up: the Rust precondition fails; the model is the
     identity. No separate theorem states that this never happens: every rotation the proofs
     reason about (`insFix_balanced`, `stage2L_balanced`, `stage2R_balanced`) is applied to a
     subtree whose shape the proof has just established.
   * `stage2L`/`stage2R`, a `nil` sibling (HPHA asserts `w != &mHead`;
     `hpha_sibling_not_sentinel_left` and `_right` prove it cannot happen at the loop top, and
-    `hpha_sibling_after_case1_not_sentinel_left` and `_right` after the first case): the Rust
-    would read the sentinel's links; the model goes on as in the second case.
+    `hpha_sibling_after_case1_not_sentinel_left` and `_right` after the first case): the Rust,
+    in a release build, would read the sentinel's links; the model goes on as in the second case.
   * `eraseAt` on `nil` (the descent found no node, a case `erase` does not call it in), or with a
     leftmost node that is `nil` (impossible: `leftmost_node`): the model returns the tree with an
     empty hole and no rotation.
@@ -735,7 +735,7 @@ theorem stage2R_balanced {pc : RBColor} {pp : Path α} {y : α} {w x : RBNode α
 /-! ### HPHA's `erase_fixup` assertions, as theorems
 
 `Cpp/hpha.cpp`'s `erase_fixup` asserts three facts, in five `assert` statements (the first fact
-at three sites), that the Rust neither checks nor proves. Each is a theorem here, under the
+at three sites), that the Rust checks in debug builds only. Each is a theorem here, under the
 invariant `delFix` runs with (`cur`'s hole has black-height `n + 1`, `cur` itself one less):
 
 | HPHA | Theorems (`_left`/`_right`) |

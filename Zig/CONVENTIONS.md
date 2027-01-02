@@ -384,7 +384,10 @@ HPHA's `DEBUG_ALLOCATOR` mode becomes, in Zig, a layered scheme:
   `if (!cond) unreachable` that you intend to keep in release.) **Its argument is still
   evaluated there**: `assert` is an ordinary function, unlike Rust's `debug_assert!`. The
   compiler removes a comparison or a field read; do not count on it for a call that loops. Put
-  such a check inside `if (std.debug.runtime_safety)` (`docs/errata/README.md` E13).
+  such a check inside `if (std.debug.runtime_safety)` (`docs/errata/README.md` E13). Even a field
+  read counts: in `ReleaseFast` a false `assert` is `unreachable`, so the optimizer assumes the
+  condition and may generate other code. Put an assertion there too when a release build must
+  not change (`docs/errata/README.md` E14).
 - **The Zig runtime safety checks** (bounds, overflow, alignment, `undefined` access) provide a
   second, free layer in `Debug`/`ReleaseSafe`; the `// INDEX:`/`// CAST:`/`// ALIGN:`
   annotations are the proofs that the same code is correct once `ReleaseFast` turns those off.

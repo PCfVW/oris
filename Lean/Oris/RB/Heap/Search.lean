@@ -14,6 +14,10 @@ and comparison, with the fuel that suffices.
   below `k`, or is above `k`. Fuel: the tree's depth plus one.
 - **The walk** (`succ_spec`): `succ` returns the next node of the walk, duplicates included, or the
   sentinel after the last. Fuel: the tree's depth. `next_spec`: `next` stays in the group.
+- **The smallest element** (`minOrMax_spec`): from the root, `min_or_max` to the left returns the
+  first node of the walk, or the sentinel. Fuel: the tree's depth plus one. Before that node, there
+  is nothing to return: on some tree of one node, `pred_or_succ` to the left does not end
+  (`pred_of_smallest_diverges`; `docs/errata/README.md` E14).
 - **What they need**: the order and the keys of the groups for the bounds
   (`lowerBound_spec_needs_ordered`, `lowerBound_spec_needs_keyed`, and the same two for
   `upperBound_spec`), a sentinel that is not null for `succ` (`succ_spec_needs_headNotNull`).
@@ -394,6 +398,48 @@ theorem next_spec {α : Type _} {cmp : α → α → Ordering} [Std.TransCmp cmp
   exact ⟨stored_of_mem ha hn,
     Std.TransCmp.eq_trans (hk.ring ha hn) (Std.OrientedCmp.eq_symm (hk.ring ha hx))⟩
 
+/-- `min_or_max`'s loop to the left ends at the subtree's first node, or keeps `best` if the subtree
+is empty. -/
+private theorem minOrMaxLoop_eq (hnil : isNil h head = true) :
+    ∀ {t : RBNode Addr} {fuel : Nat} {best a p : Addr} {s : Side},
+      Rep h head a p s t → t.depth < fuel →
+      minOrMaxLoop h .left fuel best a = some (t.toList.headD best) := by
+  intro t
+  induction t with
+  | nil =>
+    intro fuel best a p s hr hf
+    obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    cases hr
+    simp [minOrMaxLoop, hnil]
+  | node c l v r ihl _ =>
+    intro fuel best a p s hr hf
+    obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    have hv := hr.node_inv
+    obtain rfl := hv.eq
+    have ha : a ≠ head := by cases hr with | node ha => exact ha
+    simp only [RBNode.depth] at hf
+    have := ihl (best := a) hv.left (show l.depth < f by omega)
+    simp only [minOrMaxLoop, hr.isNil_false ha, childAt, Bool.false_eq_true, ite_false, this]
+    cases h : l.toList <;> simp [h]
+
+/-- **`min_or_max` to the left finds the first node of the walk**, from the root, or the sentinel if
+the tree is empty. The fuel is the tree's depth plus one: the loop tests the nil child too. -/
+theorem minOrMax_spec (hT : Tree h head t) (g : Addr → List Addr) {fuel : Nat}
+    (hf : t.depth < fuel) :
+    minOrMax fuel h (childAt h head .left) .left = some ((inOrder t g).headD head) := by
+  have hnil : isNil h head = true := by simp [isNil, childAt, hT.2.1]
+  have h1 := minOrMaxLoop_eq (best := childAt h head .left) hnil hT.1 hf
+  have h2 : t.toList.headD (childAt h head .left) = (inOrder t g).headD head := by
+    cases hl : t.toList with
+    | cons a l => simp [inOrder, hl]
+    | nil =>
+      have e : ∀ {a : Addr}, Rep h head a head .left .nil → a = head := by
+        intro a hr; cases hr; rfl
+      cases t with
+      | nil => simpa [inOrder, childAt] using e hT.1
+      | node => simp at hl
+  rw [← h2]; exact h1
+
 end Walk
 
 /-! ## Each hypothesis is needed
@@ -515,6 +561,34 @@ theorem succ_spec_needs_headNotNull : ∃ (fuel : Nat) (h : Heap) (head x : Addr
       by decide⟩, .alone fun a ha => ?_, by decide, by decide, by decide, by decide⟩
   obtain rfl : a = 2 := by simpa using ha
   decide
+
+/-! ## Before the smallest element (E14) -/
+
+/-- What `insert_counted` leaves of an empty tree, the sentinel at 1, when it inserts the node 2. -/
+private def oneNode : Heap :=
+  ((insertCounted compare id 1 (initHead (fun _ => {}) 1) 1 2).map (·.1)).getD fun _ => {}
+
+/-- **`pred_or_succ` to the left of the smallest element may not end**: on the tree that one
+insertion makes, it does not, whatever the fuel. The climb reaches the sentinel, whose own side and
+parent still hold what `head_ptr` wrote, left and itself. In the Rust, a `debug_assert!`, not
+modelled, stops the climb there (`docs/errata/README.md`, E14). In other trees, a rotation or an
+erasure may have written the sentinel's two fields, and the climb may end on a node. -/
+theorem pred_of_smallest_diverges : ∃ (h : Heap) (head x : Addr) (t : RBNode Addr)
+    (g : Addr → List Addr), Tree h head t ∧ Groups h head t g ∧ head ≠ null ∧ inOrder t g = [x] ∧
+      ∀ fuel, predOrSucc fuel h x .left = none := by
+  refine ⟨oneNode, 1, 2, .node .black .nil 2 .nil, fun _ => [],
+    ⟨.node (by decide) (by decide) (by decide) (by decide) (by decide) .nil .nil, by decide,
+      by decide⟩, .alone fun a ha => ?_, by decide, by decide, fun fuel => ?_⟩
+  · obtain rfl : a = 2 := by simpa using ha
+    decide
+  · have loop : ∀ fuel, climb oneNode .left fuel 1 1 = none := by
+      intro fuel
+      induction fuel with
+      | zero => rfl
+      | succ fuel ih => exact ih
+    cases fuel with
+    | zero => rfl
+    | succ fuel => exact loop fuel
 
 end Heap
 end Oris.RB

@@ -192,10 +192,11 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
    alone, with `cur` a real node, and the colours are read through it (`Rep.red_eq`), so the theorem
    holds for every located input, valid red-black tree or not, with one more hypothesis: the tree's
    root is black (`rootColour path ≠ some .red`). Without it, a red parent at the root sends the
-   Rust into its black-uncle branch at the sentinel, where `insFix` stops (`Fixup.lean`'s red-root
-   departure). The first fuel theorem, `insertFixup_refines_depth`, asks for fuel at least the
-   starting tree's `RBNode.depth` (its height in edges plus one, as §2 planned); the proof needs
-   only the hole's depth plus one. The proof's tools: `Located.up_left`/`_right` and
+   Rust, in a release build, into its black-uncle branch at the sentinel, where `insFix` stops
+   (`Fixup.lean`'s red-root departure). The first fuel theorem, `insertFixup_refines_depth`, asks
+   for fuel at least the starting tree's `RBNode.depth` (its height in edges plus one, as §2
+   planned); the proof needs only the hole's depth plus one. The proof's
+   tools: `Located.up_left`/`_right` and
    `down_left`/`_right` (moving along the path), `Located.paint` (`set_colour`), `rotateAt_red` and
    `Tree.makeBlack_root` (the final `make_black` is the zipper's `setBlack`); since the audit of
    2026-11-21, also one lemma per branch of the loop (`insertFixupLoop_red_uncle`,
@@ -211,11 +212,12 @@ Each theorem uses the ones before it. The steps of §5 that prove them are given
    the path is not empty.
 
    **Unlike theorem 3, this one cannot hold for every located input** (found by the audit of
-   2026-11-21, readiness R1). On an unbalanced tree where a black `cur` has an empty sibling,
-   the heap model, like the Rust, takes the sentinel as the sibling `w` and its second case paints
-   it red, which `Tree` forbids; `delFix` takes its documented departure there (`stage2L`/`stage2R`
-   return `none` on a `nil` sibling). **Decided** (2026-11-21): `Fixup.lean` defines a predicate
-   `DelFixClean path x`, by the same recursion as `delFix`, true when `delFix` never reaches its
+   2026-11-21, readiness R1). On an unbalanced tree where a black `cur` has an empty sibling, the
+   heap model, like the Rust in a release build, takes the sentinel as the sibling `w` and its
+   second case paints it red, which `Tree` forbids; `delFix` takes its documented departure there
+   (`stage2L`/`stage2R` return `none` on a `nil` sibling). **Decided** (2026-11-21): `Fixup.lean`
+   defines a predicate `DelFixClean path x`, by the same recursion as `delFix`, true when `delFix`
+   never reaches its
    nil-sibling departure, and proves it from the invariant of `delFix_balanced_aux` (reusing
    `hpha_sibling_not_sentinel_*` and `hpha_sibling_after_case1_not_sentinel_*`). The heap theorem
    takes `DelFixClean path x` as a hypothesis, which keeps black heights out of the heap layer, and

@@ -27,6 +27,7 @@ memory's laws (`LawfulWordMem`), so they hold for every representation.
 - `linkAfter_reads`: what `BlockHeader::link_after`'s four writes leave in the three headers
   it touches, the measurement §12 asked for, first, of reads after `set_next`'s
   read-modify-write.
+- `linkAfter_word`: what `link_after` leaves in the new header's whole `size_and_flags` word.
 - `unlink_frame`, `linkAfter_frame`: every word but the ones `BlockHeader::unlink` and
   `link_after` write reads as before; `hdr_of_rd` turns that into a header's fields.
 - `linkAfter_congr`: what `link_after` leaves does not depend on what the new header's words held;
@@ -390,9 +391,35 @@ theorem linkAfter_frame (m : σ) (this link : Addr)
   unfold setNext setSize initNext setPrev sfAddr
   rw [rd_wr_of_ne h4, rd_wr_of_ne h3, rd_wr_of_ne h2, rd_wr_of_ne h1]
 
+/-- **The new header's `size_and_flags` word after `BlockHeader::link_after`**: the distance from
+`this`'s payload to `link`'s old `next`, a multiple of 4, so both flag bits are clear:
+`linkAfter_reads` says it of the used bit only. Its conditions, but for `hl4`. -/
+theorem linkAfter_word (m : σ) (this link : Addr)
+    (hl : link + 16 ≤ this) (hn : this + 16 ≤ next m link)
+    (hn4 : (next m link - (this + 16)) % 4 = 0) (hlt : next m link < 2^64) :
+    (rd (linkAfter m this link) (sfAddr this)).toNat = next m link - (this + 16) := by
+  unfold linkAfter
+  generalize hnx : next m link = nx at *
+  have hnx1 : next (setPrev m this link) link = nx := by
+    rw [next_setPrev (by dsimp only [Addr] at *; omega), hnx]
+  have hthis : next (initNext (setPrev m this link) this nx) this = nx :=
+    next_initNext_self _ _ hn hn4 hlt
+  have hpthis : prev (setPrev (initNext (setPrev m this link) this nx) nx this) this = link := by
+    rw [prev_setPrev_ne (by dsimp only [Addr] at *; omega),
+      prev_initNext (by dsimp only [Addr] at *; omega),
+      prev_setPrev_self _ _ (by dsimp only [Addr] at *; omega)]
+  simp only [hnx1, hthis, hpthis]
+  have h1 : this + 8 ≠ link + 8 := by dsimp only [Addr] at *; omega
+  have h2 : this + 8 ≠ nx := by dsimp only [Addr] at *; omega
+  unfold setNext setSize initNext setPrev sfAddr
+  rw [rd_wr_of_ne h1, rd_wr_of_ne h2, LawfulWordMem.rd_wr_self, BitVec.toNat_ofNat, mem_eq]
+  dsimp only [Addr] at *
+  exact Nat.mod_eq_of_lt (by omega)
+
 /-- **`BlockHeader::link_after` does not depend on what the new header held**: from two memories
-that agree on every word but `this`'s two, it leaves the same memory, wherever the headers are. In
-the code, those two words were the program's bytes. This is false of HPHA's `link_after`, whose
+that agree on every word but `this`'s two, it leaves the same memory, wherever the headers are, even
+if they overlap (`this = link + 8`), which the Rust's contract excludes. In the code, those two
+words were the program's bytes. This is false of HPHA's `link_after`, whose
 `set_next` keeps the old flag bits (`used_setNext_self`; `docs/errata/README.md` E12). It says that
 the result does not depend on those words, not that they are never read: the model's memory always
 holds a value, so a read of an uninitialised word cannot be stated. -/

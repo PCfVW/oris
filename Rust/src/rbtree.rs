@@ -259,9 +259,9 @@ impl NodeBase {
         unsafe { NodeBase::colour(this) == Colour::Red }
     }
 
-    /// This node is chained onto an equal-key group but is not its tree-attached
-    /// representative. Ports `node_base::head()` — renamed to avoid confusion with
-    /// `list.rs`'s unrelated sentinel-head concept.
+    /// This node holds a tree position: it is alone with its key, or the tree-attached
+    /// representative of its equal-key group. Ports `node_base::head()` — renamed to avoid
+    /// confusion with `list.rs`'s unrelated sentinel-head concept.
     ///
     /// # Safety
     /// `this` must be live.
@@ -394,6 +394,8 @@ impl NodeBase {
         let ps = unsafe { NodeBase::parent_side(this) };
         // SAFETY: forwarded from this function's own contract.
         let this_parent = unsafe { NodeBase::parent(this) };
+        // SAFETY: `this_parent` is live (this function's precondition).
+        debug_assert!(unsafe { NodeBase::child(this_parent, ps) } == this);
         // SAFETY: forwarded from this function's own contract.
         let top = unsafe { NodeBase::child(this, o) };
         // SAFETY: `top` is live (this function's precondition: a non-nil child).
@@ -420,12 +422,19 @@ impl NodeBase {
 
     /// The tree-order predecessor (`s` = [`Side::Left`]) or successor (`s` =
     /// [`Side::Right`]) of `this`, walking the equal-key chain first (O(1) for
-    /// duplicates) and falling back to a genuine tree walk. May return the tree's
-    /// sentinel (never dereferenced as such by this function). Ports
-    /// `node_base::pred_or_succ`.
+    /// duplicates) and falling back to a genuine tree walk. Returns the tree's sentinel
+    /// after the last node of the walk to the right. Ports `node_base::pred_or_succ`.
+    ///
+    /// The walk to the left has no such end: from its last node, the climb would go
+    /// through the sentinel, whose own side and parent are scratch, and never stop or
+    /// return a node that is not a predecessor. HPHA forbids it with an assertion, as here
+    /// (`docs/errata/README.md` E14).
     ///
     /// # Safety
-    /// `this` must be live.
+    /// `this` must be a live node of a tree. If `s` is [`Side::Left`], it must not be the
+    /// last node of the walk to the left: the smallest element if it has no duplicates,
+    /// else the one whose left neighbour is its group's tree-attached representative. To the
+    /// left, `this` may also be the sentinel of a tree that is not empty: the walk starts there.
     #[must_use]
     pub(crate) unsafe fn pred_or_succ(this: *mut NodeBase, s: Side) -> *mut NodeBase {
         // SAFETY: forwarded from this function's own contract.
@@ -439,6 +448,8 @@ impl NodeBase {
         let first_child = unsafe { NodeBase::child(cur, s) };
         // SAFETY: `first_child` is live (a live node's child is always live, nil or not).
         if unsafe { NodeBase::is_nil(first_child) } {
+            // SAFETY: `cur` is live.
+            debug_assert!(!unsafe { NodeBase::is_nil(cur) });
             let mut cur = cur;
             let mut xessor = cur_parent;
             // EXPLICIT: climb parents while `cur` is a side-`s` child; `cur`/`xessor`
@@ -448,6 +459,11 @@ impl NodeBase {
                 if unsafe { NodeBase::parent_side(cur) } != s {
                     break;
                 }
+                debug_assert!(
+                    // SAFETY: `xessor` is live (see below).
+                    !unsafe { NodeBase::is_nil(xessor) },
+                    "no node comes before the smallest element"
+                );
                 cur = xessor;
                 // SAFETY: `xessor` is live (this loop's own invariant, re-established
                 // below on every iteration; true on entry since `cur_parent` is live).
@@ -553,8 +569,8 @@ impl NodeBase {
     /// successor) is taking its place. Ports `node_base::switch_with`.
     ///
     /// # Safety
-    /// `this != node`. `node` must be live and attached. `node`'s children and parent
-    /// must be live.
+    /// `this` must be live, and `this != node`. `node` must be live and attached. `node`'s
+    /// children and parent must be live.
     pub(crate) unsafe fn switch_with(this: *mut NodeBase, node: *mut NodeBase) {
         debug_assert!(this != node);
         // SAFETY: forwarded from this function's own contract.
@@ -660,6 +676,7 @@ unsafe fn insert_fixup(head: *mut NodeBase, node: *mut NodeBase) -> u32 {
     while unsafe { NodeBase::red(p) } {
         // SAFETY: `p` is live (just read as red above).
         let pp = unsafe { NodeBase::parent(p) };
+        debug_assert!(pp != head);
         // SAFETY: `p` is live.
         let s = unsafe { NodeBase::parent_side(p) };
         let o = s.other();
@@ -739,8 +756,21 @@ unsafe fn erase_fixup(head: *mut NodeBase, node: *mut NodeBase) -> u32 {
         let o = s.other();
         // SAFETY: `p` is live.
         let mut w = unsafe { NodeBase::child(p, o) };
+        debug_assert!(w != head);
         // SAFETY: `w` is live.
         if unsafe { NodeBase::red(w) } {
+            debug_assert!({
+                // SAFETY: `w` is live.
+                let left = unsafe { NodeBase::child(w, Side::Left) };
+                // SAFETY: `left` is live (a live node's child is always live, nil or not).
+                !unsafe { NodeBase::red(left) }
+            });
+            debug_assert!({
+                // SAFETY: `w` is live.
+                let right = unsafe { NodeBase::child(w, Side::Right) };
+                // SAFETY: `right` is live (a live node's child is always live, nil or not).
+                !unsafe { NodeBase::red(right) }
+            });
             // SAFETY: `w` is live.
             unsafe { NodeBase::make_black(w) };
             // SAFETY: `p` is live.
@@ -751,6 +781,7 @@ unsafe fn erase_fixup(head: *mut NodeBase, node: *mut NodeBase) -> u32 {
             unsafe { NodeBase::rotate(p, s) };
             rotations += 1;
         }
+        debug_assert!(w != head);
         // SAFETY: `w` is live.
         let w_left = unsafe { NodeBase::child(w, Side::Left) };
         // SAFETY: `w` is live.
@@ -779,7 +810,14 @@ unsafe fn erase_fixup(head: *mut NodeBase, node: *mut NodeBase) -> u32 {
                 unsafe { NodeBase::rotate(w, o) };
                 rotations += 1;
                 w = c;
+                debug_assert!(w != head);
             }
+            debug_assert!({
+                // SAFETY: `w` is live.
+                let far = unsafe { NodeBase::child(w, o) };
+                // SAFETY: `far` is live (a live node's child is always live, nil or not).
+                unsafe { NodeBase::red(far) }
+            });
             // SAFETY: `p` is live.
             let p_colour = unsafe { NodeBase::colour(p) };
             // SAFETY: `w` is live.
@@ -983,6 +1021,10 @@ impl<T: RbNode> IntrusiveMultiRbTree<T> {
             if !unsafe { NodeBase::is_attached(node_base) } {
                 // Plain chain link, not the group's tree-attached representative:
                 // O(1) removal, no tree structure touched.
+                // SAFETY: `node_base` is live.
+                debug_assert!(unsafe { NodeBase::child(node_base, Side::Left) }.is_null());
+                // SAFETY: `node_base` is live.
+                debug_assert!(unsafe { NodeBase::child(node_base, Side::Right) }.is_null());
                 // SAFETY: `node_base` is live and chained (just checked above).
                 unsafe { NodeBase::unlink_from_chain(node_base) };
                 return (EraseKind::Link, 0);
@@ -994,6 +1036,10 @@ impl<T: RbNode> IntrusiveMultiRbTree<T> {
             debug_assert!(repl != head);
             // SAFETY: `repl` is live (a live node's neighbour is always live).
             debug_assert!(!unsafe { NodeBase::is_attached(repl) });
+            // SAFETY: `repl` is live.
+            debug_assert!(unsafe { NodeBase::child(repl, Side::Left) }.is_null());
+            // SAFETY: `repl` is live.
+            debug_assert!(unsafe { NodeBase::child(repl, Side::Right) }.is_null());
             // SAFETY: `repl` is live; `node_base` is live and attached.
             unsafe { NodeBase::switch_with(repl, node_base) };
             // SAFETY: `node_base` is live and still chained (only its tree position
@@ -1024,6 +1070,8 @@ impl<T: RbNode> IntrusiveMultiRbTree<T> {
             }
             s = Side::Right;
         }
+        // SAFETY: `repl` is live.
+        debug_assert!(unsafe { NodeBase::child(repl, s.other()) } == end);
         // SAFETY: `repl` is live.
         let red = unsafe { NodeBase::red(repl) };
         // SAFETY: `repl` is live.
@@ -1787,6 +1835,87 @@ mod tests {
         unsafe { drop_boxed(ten_b) };
         // SAFETY: `twenty` was erased from `tree` above and is not referenced again.
         unsafe { drop_boxed(twenty) };
+    }
+
+    /// A node that lives on the test's stack, for a test that ends in a panic: nothing leaks.
+    #[cfg(debug_assertions)]
+    fn on_stack(key: i32) -> TestNode {
+        TestNode {
+            base: NodeBase::UNLINKED,
+            key,
+            id: 0,
+        }
+    }
+
+    /// The node `pred_or_succ` gives to the left of `node`.
+    fn pred(node: *mut NodeBase) -> *mut NodeBase {
+        // SAFETY: every caller passes a live node of a tree, or the sentinel of one that is
+        // not empty. Only the two tests of E14 ask from the smallest element, where the
+        // assertion stops the call.
+        unsafe { NodeBase::pred_or_succ(node, Side::Left) }
+    }
+
+    /// Nothing in the crate walks to the left. From the sentinel, as HPHA's `--end()`, the
+    /// walk starts at the largest element; it visits each element once, in decreasing order.
+    #[test]
+    fn walking_back_visits_every_element_once_in_decreasing_order() {
+        let tree: IntrusiveMultiRbTree<TestNode> = IntrusiveMultiRbTree::new();
+        let keys = [50, 20, 70, 20, 10, 60, 10, 20, 90, 30, 90, 80, 40, 10];
+        let nodes: Vec<_> = (0..).zip(keys).map(|(id, k)| boxed(k, id)).collect();
+        for &node in &nodes {
+            tree.insert(node);
+        }
+        // Each round removes one element, so the tree takes many shapes.
+        for (gone, &erased) in nodes.iter().enumerate() {
+            let live = nodes.get(gone..).expect("gone is an index of nodes");
+            let mut at = tree.head_ptr();
+            let mut seen = Vec::new();
+            for _ in live {
+                at = pred(at);
+                assert_ne!(at, tree.head_ptr());
+                seen.push(NonNull::new(at).expect("live").cast::<TestNode>());
+            }
+            assert!(seen.is_sorted_by_key(|&n| core::cmp::Reverse(key_of(n))));
+            // SAFETY: `at` is the last node visited, live.
+            let before_last = unsafe { NodeBase::neighbour(at, Side::Left) };
+            // The last node is the one `pred_or_succ`'s contract names.
+            // SAFETY: a live node's neighbour is live.
+            assert!(unsafe { NodeBase::is_attached(before_last) });
+            seen.sort_unstable();
+            let mut all = live.to_vec();
+            all.sort_unstable();
+            assert_eq!(seen, all);
+            tree.erase(erased);
+            // SAFETY: `erased` was just erased from `tree`, and no later round has it.
+            unsafe { drop_boxed(erased) };
+        }
+    }
+
+    /// `docs/errata/README.md` E14: without the assertion, this call never ends.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "no node comes before the smallest element")]
+    fn no_predecessor_of_the_only_element() {
+        let tree: IntrusiveMultiRbTree<TestNode> = IntrusiveMultiRbTree::new();
+        let mut only = on_stack(10);
+        let only = NonNull::from(&mut only);
+        tree.insert(only);
+        let _ = pred(TestNode::node(only).as_ptr());
+    }
+
+    /// `docs/errata/README.md` E14: without the assertion, this call returns a node. The
+    /// rotation has written the sentinel's own side and parent.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "no node comes before the smallest element")]
+    fn no_predecessor_of_the_smallest_of_three() {
+        let tree: IntrusiveMultiRbTree<TestNode> = IntrusiveMultiRbTree::new();
+        let (mut a, mut b, mut c) = (on_stack(10), on_stack(20), on_stack(30));
+        let smallest = NonNull::from(&mut a);
+        tree.insert(smallest);
+        tree.insert(NonNull::from(&mut b));
+        tree.insert(NonNull::from(&mut c));
+        let _ = pred(TestNode::node(smallest).as_ptr());
     }
 
     #[test]

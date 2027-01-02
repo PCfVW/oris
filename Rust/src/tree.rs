@@ -110,7 +110,9 @@ unsafe fn split_block(bl: *mut BlockHeader, size: usize) {
     let new_bl = split_point.cast::<BlockHeader>();
     // SAFETY: `new_bl` is aligned, and its whole header fits in `bl`'s own payload, which
     // has `SPLIT_REMAINDER_MIN` bytes left there (this function's contract), a multiple of 4
-    // from its end since both sizes are; `bl` and its successor are live.
+    // from its start and from its end since both sizes are; `bl` and its successor are live.
+    // `new_bl` derives from `bl`, as the pointer `BlockHeader::next(bl)` gives to that
+    // successor does, so it gives access to it too.
     unsafe { BlockHeader::link_after(new_bl, bl) };
     // SAFETY: `new_bl` is live (just linked above).
     unsafe { BlockHeader::set_unused(new_bl) };
@@ -147,7 +149,10 @@ unsafe fn shift_block(bl: *mut BlockHeader, offs: usize) -> *mut BlockHeader {
     // SAFETY: `bl` (the shifted position) is aligned, and its whole header fits before the
     // old successor, since `offs` is at most the old block's size, at a multiple of 4 from
     // it (this function's contract). It lies in the payload of `prev`, which is live and
-    // took over the old block's span in the unlink above; so is that successor.
+    // took over the old block's span in the unlink above, at a multiple of 4 from its start
+    // since every block size and `offs` are; the successor is live too. `bl` derives from the
+    // old position, as the pointer `BlockHeader::next` gave there to that successor does, so
+    // it gives access to it too.
     unsafe { BlockHeader::link_after(bl, prev) };
     // SAFETY: `bl` is live.
     unsafe { BlockHeader::set_unused(bl) };

@@ -219,9 +219,9 @@ pub const BlockHeader = extern struct {
     /// end up clear (see `initNext`).
     ///
     /// `this` must be valid for writes of a `BlockHeader`, whatever bytes it holds. It
-    /// must lie inside `link`'s payload, and end at or before `link`'s physical
-    /// successor, at a distance that is a multiple of 4. `link` and that successor must
-    /// be live.
+    /// must lie inside `link`'s payload, at a multiple of 4 from its start, and end at or
+    /// before `link`'s physical successor, again at a multiple of 4. `link` and that
+    /// successor must be live.
     pub fn linkAfter(this: *BlockHeader, link: *BlockHeader) void {
         this.prev = link;
         const link_next = link.next();
