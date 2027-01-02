@@ -1,6 +1,6 @@
 # E12: bytes of a payload are read before anything initialises them
 
-**Status:** fixed, in [Unreleased]: sites 1 to 3 in PR #57, and site 4 with E6
+**Status:** fixed, in [Unreleased]: sites 1 to 3 in PR #57, and site 4 with E6, in PR #58
 ([`E6-exact-routing.md`](E6-exact-routing.md)). What follows is about sites 1 to 3. Found 2027-01-02, while writing
 `split_block` in Verus to compare it with the Lean proofs. The 2007 reference has the defect, and
 both ports reproduced it up to v0.3.2. The plan below was written before the code; [As

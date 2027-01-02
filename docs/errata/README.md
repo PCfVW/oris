@@ -233,7 +233,7 @@ HPHA, and it changes the bucket of some requests that already returned an aligne
 
 ### E6 — `ptr_in_bucket` can report a false positive
 
-**Status:** fixed, in [Unreleased], with the last read of E12. Preserved on purpose in every release
+**Status:** fixed, in [Unreleased] (PR #58), with the last read of E12. Preserved on purpose in every release
 up to v0.3.2.
 
 **HPHA:** `ptr_in_bucket` recovers a candidate `page` by rounding the pointer down to
@@ -286,7 +286,7 @@ doubling with them. It keeps the size of the peak until a purge leaves no bucket
 
 ### E12 — bytes of a payload are read before anything initialises them
 
-**Status:** fixed, in [Unreleased]: the first two places in PR #57, the third with E6. Found 2027-01-02. Present in
+**Status:** fixed, in [Unreleased]: the first two places in PR #57, the third with E6 in PR #58. Found 2027-01-02. Present in
 every release up to v0.3.2.
 
 **HPHA:** three places read bytes that belonged, or still belong, to the program:
@@ -557,7 +557,7 @@ None today.
 
 ### E13 — `orisnitsa` ran HPHA's debug scan in release builds
 
-**Status:** fixed, in [Unreleased]. Found 2027-01-02. Present in every release of `orisnitsa` up to
+**Status:** fixed, in [Unreleased] (PR #58). Found 2027-01-02. Present in every release of `orisnitsa` up to
 v0.3.2. `orisnik` never had it.
 
 **HPHA:** correct. `ptr_in_bucket` checks its answer with a walk over the bucket's list of pages, inside

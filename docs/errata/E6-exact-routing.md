@@ -1,6 +1,6 @@
 # E6: telling a small block from a large one, exactly
 
-**Status:** implemented 2027-01-02, in [Unreleased]. This change fixes E6, and the last place of E12
+**Status:** implemented 2027-01-02, in [Unreleased] (PR #58). This change fixes E6, and the last place of E12
 (site 4 of [its write-up](E12-uninitialised-reads.md)). The 2007 reference has both defects, and both
 ports reproduced them up to v0.3.2. The plan below was written before the code; [As
 implemented](#as-implemented) says what differs, and has the timings of the final code.
