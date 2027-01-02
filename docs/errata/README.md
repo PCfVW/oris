@@ -549,7 +549,7 @@ live block) is precisely the thing v0.2.0's leak detection exists to catch.
 
 ## E. Open defects
 
-[E14](#e14--the-predecessor-of-the-trees-smallest-element), a defect of the ports, is being fixed.
+None today.
 
 ---
 
@@ -594,15 +594,32 @@ lists, and made the same mistake visible: `querySize` went from 1.5 to 30 ns.
 
 ### E14 — the predecessor of the tree's smallest element
 
-**Status:** open, found 2027-01-02. The fix is planned in [its write-up](E14-tree-assertions.md).
+**Status:** fixed, in [Unreleased]. Found 2027-01-02. Present in every release of both ports, v0.1.0 to
+v0.3.2. Full account: [its write-up](E14-tree-assertions.md).
 
 **HPHA:** correct. `node_base::pred_or_succ` asserts that its climb never reaches the sentinel
 (`assert(!xessor->nil())`), which forbids asking for the predecessor of the smallest element.
 
-**The ports:** both lost the assertion, and document that the sentinel may be returned. The call never
-ends, or returns a node that is not a predecessor. Nothing in Oris makes it.
+**The ports:** both lost the assertion, and documented that the sentinel may be returned. The call never
+ends, or returns a node that is not a predecessor. Nothing in Oris makes it, so no program was
+affected. It was one of 14 assertions of HPHA's tree code that both ports had lost, of 18.
+
+**Reproducer** (MEASURED 2027-01-02 on `orisnik`, debug build, before the fix): insert 10 in an empty tree
+and ask `pred_or_succ` for the element to its left. No answer after 10 s. With 10, 20 and 30 inserted in order,
+it returns a node. `orisnitsa` has the same code; the call was not run there.
+
+**Ports:** the 14 assertions are back where HPHA has them, in debug builds (Zig: wherever runtime safety
+is on). Release builds do not change. No assertion fires in the tests, nor in the 20 traces.
 
 **Trace-visible:** No.
+
+**Found by:** a language model, given the Lean model and asked to write the Rust. It noted that the climb
+does not stop at the sentinel. HPHA's assertion was then found by comparing with the source.
+
+**Code:** `NodeBase::pred_or_succ`, `NodeBase.predOrSucc`.
+
+**Lean:** `pred_of_smallest_diverges` (`Lean/Oris/RB/Heap/Search.lean`): on a tree of one node, no
+number of steps is enough.
 
 ---
 
@@ -617,6 +634,7 @@ ends, or returns a node that is not a predecessor. Nothing in Oris makes it.
 | E11 | Writing the Lean design note for the large-allocation path: asking which callers reach a function, and what each assumes |
 | E12 | Writing the same code in Verus, to compare it with the Lean proofs; then, before the fix, a search for reads of the same kind under Miri |
 | E13 | Timing the fix of E6 on the Zig port, before building on it |
+| E14 | A language model, given the Lean model and asked to write the Rust |
 
 No theorem found a defect by failing. Writing a model or a specification did: it makes one ask, of
 each call, what it relies on. The theorems then say exactly which inputs go wrong, and that a fix

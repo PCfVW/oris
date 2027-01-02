@@ -74,7 +74,7 @@ how the models are compared with the Rust code.
   key, and after it no element left compares equal to the key (`erase_unique`).
 
 **HPHA's assertions, as theorems.** HPHA asserts four facts, at six sites, that the ports
-neither check nor prove; each site is a theorem (each with a `_left` and a `_right` form):
+check in debug builds only; each site is a theorem (each with a `_left` and a `_right` form):
 
 - `insert_fixup`, `pp != &mHead`: under a red parent there is a grandparent
   (`hpha_grandparent_not_sentinel`);

@@ -1,6 +1,6 @@
 # E14: HPHA's tree assertions, back in both ports
 
-**Status:** planned, 2027-01-02.
+**Status:** implemented, 2027-01-02.
 
 Register entry: [E14](README.md#e14--the-predecessor-of-the-trees-smallest-element).
 
@@ -90,6 +90,20 @@ The theorems are `Lean/Oris/RB/Fixup.lean`'s `hpha_*`.
 - In both ports, a walk from the largest element back to the smallest is the walk forward, reversed, with equal keys and
   after removals. No test used the left side before.
 - Every gate of the three `CLAUDE.md` files, full Miri included, and the 20 traces on both ports.
+
+## As implemented
+
+- No assertion fired: in the tests of both ports, nor on the 20 traces in debug builds.
+- **Zig, `runtime_safety`.** Every one of the 14 is inside `if (std.debug.runtime_safety)`, for the reason measured
+  above. The 4 kept until now are plain `assert`s, as before.
+- **Zig, the chained nodes.** Their children cannot be null (the field's type excludes it); `linkIntoChain`
+  makes them point to the node itself, and the assertions check that.
+- **The walk back.** A new test in each port walks from the largest element to the smallest, after each of 14
+  removals, with equal keys. It checks that each element comes once, in decreasing order. The plan said "the walk
+  forward, reversed": within a group of equal keys, that is not so, since both directions follow the ring.
+- **The contract of `pred_or_succ`** names one node, the last of the walk to the left. With equal keys, that is not
+  the group's representative but a member of its ring.
+- **Lean.** `minOrMax_spec`, `pred_of_smallest_diverges` and `linkAfter_word`.
 
 ## Not in this change
 

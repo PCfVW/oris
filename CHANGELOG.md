@@ -369,6 +369,13 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
   (`docs/errata/README.md`). The check of `ptrInBucket` was the argument of a `std.debug.assert`, which
   Zig evaluates in every build. With 391 pages in one bucket, a `free` took 1.9 microseconds; it takes
   10 nanoseconds. `orisnik` never had this.
+- **ERRATA E14: HPHA's assertions on the tree are back in both ports**
+  (`docs/errata/E14-tree-assertions.md`). Both had lost 14 of the 18. One of them forbids asking for the
+  element before the smallest one: without it, `pred_or_succ` never ended, or returned a node that is
+  not a predecessor. Nothing in Oris asks, so no program was affected. They run in debug builds only:
+  release builds do not change, nor does any state transition or record. In Lean, `minOrMax_spec` covers
+  `min_or_max`, which had no model, `pred_of_smallest_diverges` states the defect, and `linkAfter_word`
+  says that a new block header has both flag bits clear.
 
 ## [0.3.2] - 2026-11-15
 

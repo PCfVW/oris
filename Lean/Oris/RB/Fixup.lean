@@ -735,7 +735,7 @@ theorem stage2R_balanced {pc : RBColor} {pp : Path α} {y : α} {w x : RBNode α
 /-! ### HPHA's `erase_fixup` assertions, as theorems
 
 `Cpp/hpha.cpp`'s `erase_fixup` asserts three facts, in five `assert` statements (the first fact
-at three sites), that the Rust neither checks nor proves. Each is a theorem here, under the
+at three sites), that the Rust checks in debug builds only. Each is a theorem here, under the
 invariant `delFix` runs with (`cur`'s hole has black-height `n + 1`, `cur` itself one less):
 
 | HPHA | Theorems (`_left`/`_right`) |
