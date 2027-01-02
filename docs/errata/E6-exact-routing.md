@@ -151,7 +151,8 @@ table back at each `purge` is within the noise. (c) is in the table below.
 
 **Timings of the final code.** MEASURED 2027-01-02, Ryzen 9 5950X, Windows 11, against the code of v0.3.2
 with E12's first fix, as the median of 6 runs for the traces, 13 for the rest on `orisnik` and 6 on
-`orisnitsa`. "Again" is the old code measured twice.
+`orisnitsa`. "Again" is the old code measured twice. These runs came before the consistency pass, which
+then moved one call in `orisnik`'s `Drop` and put two checks of `orisnitsa` out of release builds.
 
 | | `orisnik` | again | `orisnitsa` | again |
 |---|---|---|---|---|
@@ -168,5 +169,19 @@ with E12's first fix, as the median of 6 runs for the traces, 13 for the rest on
 | mapping one bucket page and giving it back | +2.3 % | +1.3 % | +4.6 % | -0.5 % |
 
 `orisnitsa` gains where the old code ran the check of E13. Some of these figures move between runs: by
-the best run instead of the median, `parser` on `orisnik` is +7.3 %, and `planner` is -0.9 %. Not measured
-on the final code: Linux, macOS, and resident memory.
+the best run instead of the median, `parser` on `orisnik` is +7.3 %, and `planner` is -0.9 %.
+
+The same under Linux, in WSL 2 on the same machine, on the code after the consistency pass. Medians of 19
+runs on `orisnitsa` and 20 on `orisnik` for the traces, 9 and 10 for the rest:
+
+| | `orisnik` | again | `orisnitsa` | again |
+|---|---|---|---|---|
+| `parser` | +4.6 % | -0.1 % | +4.1 % | +0.3 % |
+| `planner` | +3.6 % | +0.4 % | +4.9 % | +0.1 % |
+| `synthetic-small` | +0.8 % | +1.0 % | +0.2 % | +0.4 % |
+| `alloc` then `free` of 64 bytes, repeated | +18.4 % (4.3 to 5.0 ns) | -0.5 % | -5.0 % (4.2 to 4.0 ns) | -0.6 % |
+| `size` of one large block, repeated | -12.9 % | -0.5 % | -28.3 % | +0.3 % |
+| mapping one bucket page and giving it back | +5.7 % | -0.3 % | +5.5 % | 0.0 % |
+
+The four longer traces ran only 3 times there. The old code measured twice differed by up to 10 %, so
+those runs say nothing about a cost of a few percent. Not measured: macOS, and resident memory.
