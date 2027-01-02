@@ -50,7 +50,7 @@ unsafe impl GlobalAlloc for Orisnik {
 
     unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
         self.mark_used_as_global();
-        // Deliberately routes through `Orisnik::free` (the page-marker/block-header
+        // Deliberately routes through `Orisnik::free` (the bucket-page/block-header
         // dispatch), not the `free_with_size*` shortcuts: those require `orig_size`
         // to be the pointer's *original* allocation size, an invariant
         // `GlobalAlloc`'s own contract does not provide — `layout` here is only

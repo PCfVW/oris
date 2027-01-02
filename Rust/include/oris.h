@@ -93,7 +93,9 @@ void oris_free_with_size_aligned(OrisAllocator *handle, void *ptr,
 /* Returns every fully-unused page/arena to the OS. */
 void oris_purge(OrisAllocator *handle);
 
-/* Total bytes currently claimed from the OS across both allocation paths. */
+/* Total bytes currently claimed from the OS across both allocation paths: the
+ * pages and arenas that hold allocations, not the allocator's own table of
+ * small-allocation pages. */
 size_t oris_allocated(OrisAllocator *handle);
 
 #ifdef __cplusplus

@@ -51,7 +51,10 @@ gate:
 
 The invariant covers the allocator's own state. Debug-only diagnostic storage (the record-book
 pages, callstack contents) is outside it: record size and page capacity differ between the
-ports, and a Rust instance used through `GlobalAlloc` records no callstack. Rotation counts across
+ports, and a Rust instance used through `GlobalAlloc` records no callstack. The table of bucket pages
+(`pages.rs`, `pages.zig`; `docs/errata/README.md` E6) is outside it too: HPHA has none, so it has no
+trace event and is not counted in `allocated()`. Both ports keep the same one, so a change to it in one
+is mirrored in the other. Rotation counts across
 `Drop`/`deinit` are not comparable either (`orisnik` releases memory by read-only walks, `orisnitsa`
 calls `purge`): compare state before teardown. See `ROADMAP.md`'s scope note.
 

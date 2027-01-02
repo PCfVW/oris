@@ -88,7 +88,7 @@ unsafe impl Allocator for Orisnik {
             // free.
             return;
         }
-        // Deliberately routes through `Orisnik::free` (the page-marker/block-header
+        // Deliberately routes through `Orisnik::free` (the bucket-page/block-header
         // dispatch), not the `free_with_size*` shortcuts: those require `orig_size`
         // to be the pointer's *original* allocation size, an invariant `Allocator`'s
         // own contract does not provide — `layout` here only matches the block's

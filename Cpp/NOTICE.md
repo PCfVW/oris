@@ -76,5 +76,6 @@ files in this directory stay exactly as received; see [`oracle/README.md`](oracl
 The oracle is therefore HPHA plus the fixes the ports make where this source is wrong but
 defined, and only those: each is a patch of its own in [`oracle/errata/`](oracle/errata/),
 named after its entry in [`docs/errata/README.md`](../docs/errata/README.md) and applied in
-order after `letopis.patch`. The first is `E11.patch`: an aligned `realloc` that moves a bucket
+order after `letopis.patch`. There are two. `E6.patch`: a pointer is a small block's if its page is in
+a bucket's list of pages, not if bytes at the end of that page match. `E11.patch`: an aligned `realloc` that moves a bucket
 block moves it to the bucket `alloc(size, alignment)` would pick, so that it stays aligned.

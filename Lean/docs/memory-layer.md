@@ -679,7 +679,7 @@ the record opened with `map b`. When the model maps an arena, the OS answers wit
 the id on the entry's `map t` line, or with an unused base when there is none, so a map the
 record lacks shows as a mismatch. The bucket path's answers are the record's results.
 
-**Departures** (of `Route.lean`): the bucket path and `ptr_in_bucket`'s page read are inputs;
+**Departures** (of `Route.lean`): the bucket path and `ptr_in_bucket`'s answer are inputs;
 `orisnik`'s own payload copies and `calloc`'s zeroing are not modelled (step 6b); the
 `debug-allocator` build (its guard bytes and hooks) is out.
 

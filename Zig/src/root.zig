@@ -90,6 +90,7 @@ pub const letopis = @import("letopis.zig");
 const align_helpers = @import("align.zig");
 const tag = @import("tag.zig");
 const os = @import("os.zig");
+const pages = @import("pages.zig");
 const list = @import("list.zig");
 const rbtree = @import("rbtree.zig");
 const block = @import("block.zig");
@@ -136,6 +137,7 @@ test {
     std.testing.refAllDecls(align_helpers);
     std.testing.refAllDecls(tag);
     std.testing.refAllDecls(os);
+    std.testing.refAllDecls(pages);
     std.testing.refAllDecls(list);
     std.testing.refAllDecls(rbtree);
     std.testing.refAllDecls(block);

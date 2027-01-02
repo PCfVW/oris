@@ -526,7 +526,8 @@ Lowercase, no trailing period, include the offending value, wrap externals with 
 > tree-rotation count, same coalescing operations, same final RSS.
 
 (Scope: the allocator's own state, compared *before* teardown. Debug-only diagnostic storage —
-record-book pages, callstack contents — is outside it, and so are rotation counts across `Drop` /
+record-book pages, callstack contents — is outside it, and so are the table of bucket pages, which
+HPHA does not have (`docs/errata/README.md` E6), and rotation counts across `Drop` /
 `deinit`: `orisnik` releases memory by read-only walks, `orisnitsa` calls `purge`; only the final result,
 every idle page released, is common. See the roadmap's scope note.)
 
@@ -593,7 +594,7 @@ is compiled for `any(test, feature = "debug-allocator")`.
 The `spomen` hooks (`debug_add`/`debug_remove`/`debug_replace`/`debug_update`/`debug_check`/
 `debug_purge`, `Rust/src/orisnik_debug.rs`) mirror HPHA's own and are called by `Orisnik`'s
 *public* methods at the points HPHA calls them (plus one deliberate extra `debug_check`, in
-`realloc_aligned`'s misaligned-move branch, so a foreign pointer is caught before its page marker
+`realloc_aligned`'s misaligned-move branch, so a foreign pointer is caught before its page
 or block header is read; it changes no state); without the feature `orisnik.rs`
 supplies `#[inline]` no-op stand-ins, so no call site carries a `cfg`. Three rules follow
 from how they behave:

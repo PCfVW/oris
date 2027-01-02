@@ -182,8 +182,10 @@ They do, without touching `../hpha.h`/`../hpha.cpp`:
   the reference do what the ports do where `../../docs/errata/README.md`'s entry `E<n>`
   records a fix to a defined but wrong behaviour, so that the trace gate checks the fixed
   behaviour on all three implementations rather than leaving the branch out of the corpus.
-  Each is written against the result of the patches before it. Today there is one,
-  `E11.patch` (an aligned `realloc` that moves a bucket block keeps its alignment).
+  Each is written against the result of the patches before it. Today there are two:
+  `E6.patch` (`ptr_in_bucket` searches the page lists, and reads nothing in the pointer's page)
+  and `E11.patch` (an aligned `realloc` that moves a bucket block keeps its alignment). No trace
+  can set E6's defect up, since a trace says nothing of what a program writes in its blocks.
 - **`letopis_hooks.h`** declares what those calls need; **`trace_replay.cpp`** defines
   it, and holds the trace parser, the semantic constraints, the address normalization
   and the record writer — ports of `Rust/src/letopis/` and `Zig/src/letopis_*.zig`,

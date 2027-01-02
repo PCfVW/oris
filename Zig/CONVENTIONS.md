@@ -337,7 +337,8 @@ Rust port's annotation on the same loop.
 > tree-rotation count, same coalescing operations, same final RSS.
 >
 > (Scope: the allocator's own state, compared *before* teardown. Debug-only diagnostic storage —
-> record-book pages, callstack contents — is outside it, and so are rotation counts across `Drop` /
+> record-book pages, callstack contents — is outside it, and so are the table of bucket pages, which
+> HPHA does not have (`docs/errata/README.md` E6), and rotation counts across `Drop` /
 > `deinit`: `orisnik` releases memory by read-only walks, `orisnitsa` calls `purge`; only the final
 > result, every idle page released, is common. See the roadmap's scope note.)
 
@@ -378,9 +379,12 @@ HPHA's `DEBUG_ALLOCATOR` mode becomes, in Zig, a layered scheme:
 - **`std.debug.assert`** for cheap structural invariants checked on every operation in `Debug`
   /`ReleaseSafe` and compiled out in `ReleaseFast`: "freed block was marked allocated",
   "coalesced size equals sum of parts", "returned class ≥ requested size". These are the
-  runtime enforcement of each struct's documented invariants. (`std.debug.assert` is itself
-  elided in `ReleaseFast`, so it is the correct tool for hot-path invariants — never a bare
-  `if (!cond) unreachable` that you intend to keep in release.)
+  runtime enforcement of each struct's documented invariants. (`std.debug.assert` checks
+  nothing in `ReleaseFast`, so it is the correct tool for hot-path invariants — never a bare
+  `if (!cond) unreachable` that you intend to keep in release.) **Its argument is still
+  evaluated there**: `assert` is an ordinary function, unlike Rust's `debug_assert!`. The
+  compiler removes a comparison or a field read; do not count on it for a call that loops. Put
+  such a check inside `if (std.debug.runtime_safety)` (`docs/errata/README.md` E13).
 - **The Zig runtime safety checks** (bounds, overflow, alignment, `undefined` access) provide a
   second, free layer in `Debug`/`ReleaseSafe`; the `// INDEX:`/`// CAST:`/`// ALIGN:`
   annotations are the proofs that the same code is correct once `ReleaseFast` turns those off.
@@ -496,7 +500,7 @@ shims. Contracts to keep:
 
 - **Order and semantics mirror `orisnik`'s `orisnik_debug.rs` 1:1, and HPHA's call points except
   one check.** That exception is deliberate and state-neutral: `reallocAligned`'s misaligned-move
-  branch runs `debugCheck` *first*, before `querySize` reads the block's page marker/header (HPHA
+  branch runs `debugCheck` *first*, before `querySize` reads the block's page or block header (HPHA
   verifies only later, inside `free`). It changes no bucket/tree/record state, so it costs no
   cross-port parity. The wiring test pins it (`checks = 1, adds = 1, removes = 1`). `debugRemove` verifies, poisons
   at the *recorded* size, retires the record, then decrements the counters; `debugReplace` with a
@@ -556,7 +560,9 @@ shims. Contracts to keep:
   minimum-size-clamped size, so the caller's `orig_size` is clamped before the compare; a tree-path
   record holds the raw size (`allocAligned(5, 512)`, a tree-path `realloc(p, 5)`), so it is
   compared raw.
-- **OOM budgets.** Under `config.debug` the first record needs one extra `os.map` (the record
+- **OOM budgets.** In every build the first small allocation makes two maps: the table of bucket
+  pages, then the page. A `failMapAfter` budget that forgets the table refuses the bucket page where
+  the test means a later one, and the test can still pass. Under `config.debug` the first record needs one extra `os.map` (the record
   page), so a `failMapAfter(n)` budget written for the default build needs `n + 1`.
 
 **Debug-only state in an otherwise-shared struct** is declared as a field whose *type* depends
