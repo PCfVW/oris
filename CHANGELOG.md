@@ -350,10 +350,24 @@ state transitions (see [`ROADMAP.md`](ROADMAP.md)).
   left them uninitialised (a struct's padding is enough), that read is undefined behaviour in Rust.
   No wrong result was observed. Inherited from the 2007 reference. Both ports now write the whole word
   (`init_next` and `init_parent` / `initNext` and `initParent`). No state transition changes, and no
-  record. Still open: `ptr_in_bucket`, which reads a large block's payload to tell it from a small one.
+  record. The last such read, `ptr_in_bucket`'s, goes with E6, below.
   In Lean, `linkAfter_congr` proves that what `link_after` leaves no longer depends on the bytes
   replaced. For a tree node that was already so (`attachTo_congr`, `linkIntoChain_congr`): the old bits
   were read, then overwritten.
+- **ERRATA E6, and the rest of E12: a large block is never taken for a small one**
+  (`docs/errata/E6-exact-routing.md`). To tell them apart, `free`, `realloc`, `resize` and `size` read
+  a marker at the end of the pointer's 64 KiB page, as HPHA does. In a large block, the program's own
+  data can be there. If it matched, `size` answered 8 for a block of 200,000 bytes, and `free` could
+  corrupt the heap. If it was uninitialised, the read was undefined behaviour in Rust. Both ports
+  now keep a table of their bucket pages (`PageSet`) and read nothing in the page. It takes a mapping
+  of 64 KiB while small allocations use up to 256 MiB, and doubles with them. That mapping is not in
+  `allocated()`, and goes back to the OS with the last bucket page, at a `purge` or at the end. No
+  state transition changes, and no record. The trace oracle carries an equivalent fix,
+  `Cpp/oracle/errata/E6.patch`. A deliberate departure from HPHA, so it ships in a minor release.
+- **ERRATA E13: `orisnitsa` no longer walks a list of pages on each small `free` in release builds**
+  (`docs/errata/README.md`). The check of `ptrInBucket` was the argument of a `std.debug.assert`, which
+  Zig evaluates in every build. With 391 pages in one bucket, a `free` took 1.9 microseconds; it takes
+  10 nanoseconds. `orisnik` never had this.
 
 ## [0.3.2] - 2026-11-15
 

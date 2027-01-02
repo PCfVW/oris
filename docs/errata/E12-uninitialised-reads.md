@@ -1,6 +1,7 @@
 # E12: bytes of a payload are read before anything initialises them
 
-**Status:** sites 1 to 3 fixed, in [Unreleased] (PR #57); site 4 open. Found 2027-01-02, while writing
+**Status:** fixed, in [Unreleased]: sites 1 to 3 in PR #57, and site 4 with E6
+([`E6-exact-routing.md`](E6-exact-routing.md)). What follows is about sites 1 to 3. Found 2027-01-02, while writing
 `split_block` in Verus to compare it with the Lean proofs. The 2007 reference has the defect, and
 both ports reproduced it up to v0.3.2. The plan below was written before the code; [As
 implemented](#as-implemented) says what differs.
@@ -24,7 +25,7 @@ has been observed, because the bits kept are overwritten just after, or are neve
 | 1. `link_after`, from `split_block` | the new header's `size_and_flags` | a block that is split | fixed |
 | 2. `link_after`, from `shift_block` | the same | an aligned request whose gap is too small to split | fixed |
 | 3. `attach_to` and `link_into_chain` | the new node's `parent` | a free block that enters the tree | fixed |
-| 4. `ptr_in_bucket` | a page's index and marker | `free`, `realloc`, `resize` and `size` of a large block | not in this change |
+| 4. `ptr_in_bucket` | a page's index and marker | `free`, `realloc`, `resize` and `size` of a large block | fixed later, with E6 |
 
 Site 3 was found while planning this fix, by looking for other reads of the same kind (below). It is
 in the 2007 source: `tree_attach` casts the payload to a `free_node` without constructing one, and

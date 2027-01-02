@@ -36,6 +36,10 @@ is full exactly when the slot just taken was its last) and immediately before
 performs any other transition, so the event lands at the same position in the record as
 HPHA's, which emits from inside the branch.
 
+**Memory the record does not name.** Both ports keep a table of their bucket pages, in a mapping of
+its own, which HPHA does not have ([ERRATA E6](../../docs/errata/README.md)). It has no event, and is
+not in the `a=` totals: these describe what the two ports and HPHA have in common.
+
 ## Rules for changing this table
 
 - **Every row lands in all three columns in the same commit.** A new transition, or a moved one,

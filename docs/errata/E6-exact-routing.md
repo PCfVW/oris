@@ -1,7 +1,9 @@
 # E6: telling a small block from a large one, exactly
 
-**Status:** planned 2027-01-02. This change fixes E6, and the last of the four reads of E12. The 2007
-reference has both defects, and both ports reproduced them up to v0.3.2.
+**Status:** implemented 2027-01-02, in [Unreleased]. This change fixes E6, and the last of the four reads
+of E12. The 2007 reference has both defects, and both ports reproduced them up to v0.3.2. The plan below
+was written before the code; [As implemented](#as-implemented) says what differs, and has the timings of
+the final code.
 
 Register entries: [E6](README.md#e6--ptr_in_bucket-can-report-a-false-positive),
 [E12](README.md#e12--bytes-of-a-payload-are-read-before-anything-initialises-them).
@@ -114,3 +116,51 @@ pages, without reading the page. That is HPHA's own debug check, made the answer
 
 Timings on macOS; option C's page return; a cache of the last page looked up; the Lean model of the
 bucket path, and a proof of the table.
+
+## As implemented
+
+**Differences from the plan:**
+
+- Commits 2, 3 and 4 are one: the lints refuse a module that nothing uses.
+- `contains` has its own search loop, instead of calling the one that insertion and removal share. It
+  needs what a slot holds, not where the slot is. Loading the slot a second time cost `orisnitsa` 7 % on
+  `synthetic-small`.
+- The debug check goes further than HPHA's. HPHA looks only in the bucket that the page's bytes name.
+  Both ports now search all 32 lists of pages.
+
+**Found on the way: [E13](README.md#e13--orisnitsa-ran-hphas-debug-scan-in-release-builds).** The first
+timings of `orisnitsa` were 10 to 12 % slower on the traces. The cause was older than this change: HPHA's
+debug check ran in release builds too, on each `free` of a small block. It is fixed here.
+
+**Tests that would have gone silent.** Several tests of the debug build allow a fixed number of
+mappings, then expect the next one, a page of the record book, to be refused. With the table, the
+mapping refused was the bucket page, and the tests still passed. Their budgets now count the table.
+
+**Checks of the tests.** With HPHA's routing put back, both tests of E6 fail in both ports, and the test
+of E12 is undefined behaviour under Miri. With a wrong comparison in the removal (`>` for `>=`), the tests
+of `PageSet` fail in both ports.
+
+**The risks:** (a) the oracle, rebuilt with both patches, writes the 20 records unchanged. (b) Giving the
+table back at each `purge` is within the noise. (c) is in the table below.
+
+**Timings of the final code.** MEASURED 2027-01-02, Ryzen 9 5950X, Windows 11, against the code of v0.3.2
+with E12's first fix, as the median of 6 runs for the traces, 13 for the rest on `orisnik` and 6 on
+`orisnitsa`. "Again" is the old code measured twice.
+
+| | `orisnik` | again | `orisnitsa` | again |
+|---|---|---|---|---|
+| `parser` | +3.6 % | +0.8 % | +3.6 % | -0.1 % |
+| `planner` | -0.1 % | -2.5 % | +4.0 % | +0.7 % |
+| `synthetic-aligned` | -0.7 % | -1.5 % | +0.2 % | +0.2 % |
+| `synthetic-large` | -0.4 % | 0.0 % | -1.2 % | -0.3 % |
+| `synthetic-mixed` | -1.1 % | -0.8 % | +2.1 % | +0.1 % |
+| `synthetic-realloc` | -1.8 % | -2.1 % | +0.5 % | -0.5 % |
+| `synthetic-small` | +4.8 % | +0.3 % | +4.4 % | +0.3 % |
+| `alloc` then `free` of 64 bytes, repeated | +17.6 % (4.9 to 5.8 ns) | 0.0 % | -7.8 % (5.1 to 4.7 ns) | +0.3 % |
+| `size` of one large block, repeated | +0.2 % | -0.2 % | -30.6 % | -0.2 % |
+| `free` of small blocks over 400 pages, in random order | | | -99.4 % (1,863 to 10 ns) | -0.3 % |
+| mapping one bucket page and giving it back | +2.3 % | +1.3 % | +4.6 % | -0.5 % |
+
+`orisnitsa` gains where the old code ran the check of E13. Some of these figures move between runs: by
+the best run instead of the median, `parser` on `orisnik` is +7.3 %, and `planner` is -0.9 %. Not measured
+on the final code: Linux, macOS, and resident memory.

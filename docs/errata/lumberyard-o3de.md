@@ -42,7 +42,7 @@ compute the wrong bucket.
   `volatile`, presumably because the compiler removed it.
 
 Oris is not exposed to that failure: a bucket page goes back to the operating system, and a region
-newly mapped is filled with zeros.
+newly mapped is filled with zeros. Since the fix of E6, no answer depends on the marker anyway.
 
 ## After HPHA
 
