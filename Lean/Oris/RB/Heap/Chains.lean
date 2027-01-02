@@ -22,6 +22,7 @@ threaded with it on `prev`/`next`, a circular list, and are not attached (a null
   `eraseCounted_refines`, the groups kept through the footprint, `Groups.of_footprint`) and
   `insertCounted_groups` (both branches of `insert_counted`). The `Keyed` lemmas follow each
   branch (`Keyed.link`, `Keyed.promote`, `Keyed.subtree`, `Keyed.insert`).
+- **What the chained node held before does not matter** (`linkIntoChain_congr`).
 - **Each hypothesis is needed**: `head ≠ null` for `Promote`, whose `is_attached` reads the root's
   `parent` word (`eraseCounted_promote_needs_headNotNull`); `g node = []`, `EraseAtClean` and the
   black root for the `Node` branch (`eraseCounted_node_needs_alone`, `_needs_eraseAtClean`,
@@ -168,7 +169,7 @@ theorem unlinkFromChain_parent (h : Heap) (this x : Addr) :
 theorem linkIntoChain_next (h : Heap) (this node x : Addr) :
     (linkIntoChain h this node x).next =
       if x = (h node).prev then this else if x = this then node else (h x).next := by
-  simp only [linkIntoChain, makeRed, setColour_next, setParentSide_next, setParentPtr_next,
+  simp only [linkIntoChain, makeRed, setColour_next, setParentSide_next, initParent_next,
     setChild_next, setNeighbour_right_next, setNeighbour_left_next]
 
 /-- `link_into_chain`'s `prev` writes: `node` points back to `this`, and `this` to `node`'s old
@@ -176,13 +177,13 @@ predecessor. -/
 theorem linkIntoChain_prev (h : Heap) (this node x : Addr) :
     (linkIntoChain h this node x).prev =
       if x = node then this else if x = this then (h node).prev else (h x).prev := by
-  simp only [linkIntoChain, makeRed, setColour_prev, setParentSide_prev, setParentPtr_prev,
+  simp only [linkIntoChain, makeRed, setColour_prev, setParentSide_prev, initParent_prev,
     setChild_prev, setNeighbour_right_prev, setNeighbour_left_prev]
 
 /-- `link_into_chain` leaves the node it links detached: a null `parent`. -/
 theorem linkIntoChain_parent_this (h : Heap) (this node : Addr) :
     (linkIntoChain h this node this).parent = null := by
-  simp [linkIntoChain, makeRed, setColour, setParentSide, setParentPtr, Heap.modify]
+  simp [linkIntoChain, makeRed, setColour, setParentSide, initParent, Heap.modify]
 
 /-- `link_into_chain` keeps every `parent` word but its node's. -/
 theorem linkIntoChain_parent (h : Heap) (this node : Addr) {x : Addr} (hx : x ≠ this) :
@@ -190,16 +191,48 @@ theorem linkIntoChain_parent (h : Heap) (this node : Addr) {x : Addr} (hx : x �
   obtain ⟨-, -, e, -, -⟩ := linkIntoChain_links h this node hx
   exact e
 
+/-- **`linkIntoChain` does not depend on what the node held**: from two heaps that agree on every
+record but `this`'s, it leaves the same heap, for a node that is not `node`, as `attachTo_congr`
+(`docs/errata/README.md` E12). -/
+theorem linkIntoChain_congr {h h' : Heap} {this node : Addr} (h₁ : this ≠ node)
+    (hh : ∀ x, x ≠ this → h' x = h x) : linkIntoChain h' this node = linkIntoChain h this node := by
+  have hthis : ∀ k : Heap, (linkIntoChain k this node this).left = null ∧
+      (linkIntoChain k this node this).right = null ∧
+      (linkIntoChain k this node this).side = .left ∧
+      (linkIntoChain k this node this).red = true := fun k => by
+    simp [linkIntoChain, makeRed, setColour, setParentSide, initParent, setChild, Heap.modify]
+  have hp : (h' node).prev = (h node).prev := by rw [hh node (Ne.symm h₁)]
+  have ext : ∀ r r' : NodeRec, r.left = r'.left → r.right = r'.right → r.prev = r'.prev →
+      r.next = r'.next → r.parent = r'.parent → r.red = r'.red → r.side = r'.side → r = r' := by
+    rintro ⟨⟩ ⟨⟩ rfl rfl rfl rfl rfl rfl rfl; rfl
+  funext x
+  by_cases hx : x = this
+  · subst hx
+    obtain ⟨a₁, a₂, a₃, a₄⟩ := hthis h'
+    obtain ⟨b₁, b₂, b₃, b₄⟩ := hthis h
+    refine ext _ _ (a₁.trans b₁.symm) (a₂.trans b₂.symm) ?_ ?_ ?_ (a₄.trans b₄.symm)
+      (a₃.trans b₃.symm)
+    · simp only [linkIntoChain_prev, hp, h₁, ite_true, ite_false]
+    · simp only [linkIntoChain_next, hp, ite_true]
+    · simp only [linkIntoChain_parent_this]
+  · obtain ⟨a₁, a₂, a₃, a₄, a₅⟩ := linkIntoChain_links h' this node hx
+    obtain ⟨b₁, b₂, b₃, b₄, b₅⟩ := linkIntoChain_links h this node hx
+    rw [hh x hx] at a₁ a₂ a₃ a₄ a₅
+    refine ext _ _ (a₁.trans b₁.symm) (a₂.trans b₂.symm) ?_ ?_ (a₃.trans b₃.symm)
+      (a₅.trans b₅.symm) (a₄.trans b₄.symm)
+    · simp only [linkIntoChain_prev, hp, hh x hx]
+    · simp only [linkIntoChain_next, hp, hh x hx]
+
 /-- `attach_to`'s chain links: the node it attaches is alone in its group. -/
 theorem attachTo_prev (h : Heap) (this parent : Addr) (s : Side) (x : Addr) :
     (attachTo h this parent s x).prev = if x = this then this else (h x).prev := by
-  simp only [attachTo, makeRed, setColour_prev, setParentSide_prev, setParentPtr_prev,
+  simp only [attachTo, makeRed, setColour_prev, setParentSide_prev, initParent_prev,
     setChild_prev, setNeighbour_right_prev, setNeighbour_left_prev]
 
 /-- `attach_to`'s chain links: the node it attaches is alone in its group. -/
 theorem attachTo_next (h : Heap) (this parent : Addr) (s : Side) (x : Addr) :
     (attachTo h this parent s x).next = if x = this then this else (h x).next := by
-  simp only [attachTo, makeRed, setColour_next, setParentSide_next, setParentPtr_next,
+  simp only [attachTo, makeRed, setColour_next, setParentSide_next, initParent_next,
     setChild_next, setNeighbour_right_next, setNeighbour_left_next]
 
 /-- `switch_with` writes no chain link. -/

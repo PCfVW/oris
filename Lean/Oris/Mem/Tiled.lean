@@ -644,7 +644,7 @@ theorem unlink_pred {m : σ} {base len t p : Addr} {l r A : List Addr}
 /-- **`BlockHeader::link_after(nw, link)` adds a block to a tiled arena** (the Rust's `this`
 is `nw` here): `nw` goes between `link`, the last header of `base :: l`, and the next one. For
 `nw` at a multiple of 16, leaving `link` its header and, if `link` is a real block, 48 bytes,
-and leaving `nw` 48 bytes before the next header. `nw`'s flag is whatever its word held. -/
+and leaving `nw` 48 bytes before the next header. `nw` is left unused. -/
 theorem linkAfter_tiled {m : σ} {base len nw link : Addr} {l r A : List Addr}
     (h : Tiled m base len (l ++ r)) (hA : base :: l = A ++ [link])
     (ht : nw % 16 = 0) (hl : link + 16 ≤ nw) (hreal : link = base ∨ link + 64 ≤ nw)

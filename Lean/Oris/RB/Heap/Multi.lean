@@ -92,7 +92,7 @@ theorem unlinkFromChain_frame (h : Heap) (this : Addr) {x : Addr} (h₁ : x ≠ 
 last member before it. -/
 theorem linkIntoChain_frame (h : Heap) (this node : Addr) {x : Addr} (h₁ : x ≠ this)
     (h₂ : x ≠ node) (h₃ : x ≠ (h node).prev) : linkIntoChain h this node x = h x := by
-  simp [linkIntoChain, setNeighbour, setChild, setParentPtr, setParentSide, makeRed, setColour,
+  simp [linkIntoChain, setNeighbour, setChild, initParent, setParentSide, makeRed, setColour,
     Heap.modify, h₁, h₂, h₃]
 
 /-- `unlink_from_chain` writes the two chain neighbours' addresses. -/
@@ -107,7 +107,7 @@ theorem Writes.linkIntoChain {V : Addr → Prop} {h : Heap} {this node : Addr} (
   (Writes.setNeighbour _ hp).trans <| (Writes.setNeighbour _ hn).trans <|
     (Writes.setNeighbour _ ht).trans <| (Writes.setNeighbour _ ht).trans <|
     (Writes.setChild _ h0).trans <| (Writes.setChild _ h0).trans <|
-    (Writes.setParentPtr h0).trans <| Writes.setParentSide.trans Writes.setColour
+    (Writes.initParent h0).trans <| Writes.setParentSide.trans Writes.setColour
 
 /-- `attach_to` writes the node's own address, its parent's and that of the child it replaces. -/
 theorem Writes.attachTo {V : Addr → Prop} {h : Heap} {this parent : Addr} {s : Side}
@@ -120,7 +120,7 @@ theorem Writes.attachTo {V : Addr → Prop} {h : Heap} {this parent : Addr} {s :
   rw [← e] at hc
   exact (Writes.setNeighbour _ ht).trans <| (Writes.setNeighbour _ ht).trans <|
     (Writes.setChild _ hc).trans <| (Writes.setChild _ hc).trans <|
-    (Writes.setParentPtr hp).trans <| Writes.setParentSide.trans <|
+    (Writes.initParent hp).trans <| Writes.setParentSide.trans <|
     (Writes.setChild _ ht).trans Writes.setColour
 
 /-- The addresses the operations may write: null, the sentinel and the stored nodes. -/

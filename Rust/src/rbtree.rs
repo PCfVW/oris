@@ -312,6 +312,21 @@ impl NodeBase {
         unsafe { NodeBase::raw_set_parent(this, tagged) };
     }
 
+    /// As [`NodeBase::set_parent_ptr`], for a node being created: writes the whole `parent`
+    /// word, both tag bits clear, and reads nothing of `this`.
+    ///
+    /// A deliberate deviation from HPHA (`docs/errata/README.md` E12), whose
+    /// `ptr_bits::operator=` keeps the tag bits the word already holds. In a node being
+    /// created, that word is still bytes of a free block's payload, possibly uninitialised.
+    /// Both callers set both tag bits next, so the node they leave is HPHA's.
+    ///
+    /// # Safety
+    /// `this` must be valid for writes of a `NodeBase`, whatever bytes it holds.
+    unsafe fn init_parent(this: *mut NodeBase, val: *mut NodeBase) {
+        // SAFETY: `this` is valid for writes (this function's contract); writes one field.
+        unsafe { NodeBase::raw_set_parent(this, TaggedPtr::new(val, 0)) };
+    }
+
     /// # Safety
     /// `this` must be live.
     unsafe fn set_parent_side(this: *mut NodeBase, s: Side) {
@@ -479,21 +494,22 @@ impl NodeBase {
     /// `node_base::attach_to`.
     ///
     /// # Safety
-    /// `this` must be a live node that is not currently part of any tree or chain.
+    /// `this` must be valid for writes of a `NodeBase`, whatever bytes it holds (none is
+    /// read: [`NodeBase::init_parent`]), and not currently part of any tree or chain.
     /// `parent` must be live with a live `child(s)` (nil counts).
     pub(crate) unsafe fn attach_to(this: *mut NodeBase, parent: *mut NodeBase, s: Side) {
-        // SAFETY: `this` is live (this function's contract).
+        // SAFETY: `this` is valid for writes (this function's contract); writes one field.
         unsafe { NodeBase::set_neighbour(this, Side::Left, this) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_neighbour(this, Side::Right, this) };
         // SAFETY: `parent` is live (this function's contract).
         let leaf_child = unsafe { NodeBase::child(parent, s) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_child(this, Side::Left, leaf_child) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_child(this, Side::Right, leaf_child) };
-        // SAFETY: `this` is live.
-        unsafe { NodeBase::set_parent_ptr(this, parent) };
+        // SAFETY: `this` is valid for writes; writes one field.
+        unsafe { NodeBase::init_parent(this, parent) };
         // SAFETY: `this` is live.
         unsafe { NodeBase::set_parent_side(this, s) };
         // SAFETY: `parent` is live.
@@ -588,24 +604,26 @@ impl NodeBase {
     /// null parent. Ports `node_base::link`.
     ///
     /// # Safety
-    /// `this` must not currently be part of any tree or chain. `node` must be live.
+    /// `this` must be valid for writes of a `NodeBase`, whatever bytes it holds (none is
+    /// read: [`NodeBase::init_parent`]), and not currently part of any tree or chain.
+    /// `node` must be live.
     pub(crate) unsafe fn link_into_chain(this: *mut NodeBase, node: *mut NodeBase) {
         // SAFETY: `node` is live (this function's contract); reads one field.
         let node_prev = unsafe { NodeBase::raw_neighbour(node, Side::Left) };
-        // SAFETY: `this` is live (this function's contract).
+        // SAFETY: `this` is valid for writes (this function's contract); writes one field.
         unsafe { NodeBase::set_neighbour(this, Side::Left, node_prev) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_neighbour(this, Side::Right, node) };
         // SAFETY: `node` is live.
         unsafe { NodeBase::set_neighbour(node, Side::Left, this) };
         // SAFETY: `node_prev` is live (a live node's neighbour is always live).
         unsafe { NodeBase::set_neighbour(node_prev, Side::Right, this) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_child(this, Side::Left, core::ptr::null_mut()) };
-        // SAFETY: `this` is live.
+        // SAFETY: `this` is valid for writes; writes one field.
         unsafe { NodeBase::set_child(this, Side::Right, core::ptr::null_mut()) };
-        // SAFETY: `this` is live.
-        unsafe { NodeBase::set_parent_ptr(this, core::ptr::null_mut()) };
+        // SAFETY: `this` is valid for writes; writes one field.
+        unsafe { NodeBase::init_parent(this, core::ptr::null_mut()) };
         // SAFETY: `this` is live.
         unsafe { NodeBase::set_parent_side(this, Side::Left) };
         // SAFETY: `this` is live.

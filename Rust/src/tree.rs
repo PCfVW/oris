@@ -1376,6 +1376,7 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::mem::MaybeUninit;
 
     /// A heap-backed, `size_of::<BlockHeader>()`-aligned (in practice far more —
     /// `Vec<u64>` guarantees 8-byte alignment, the same as `os::map`'s real 64 KiB
@@ -1664,5 +1665,194 @@ mod tests {
             0,
             "a freshly-grown, now fully-free arena must be fully reclaimed"
         );
+    }
+
+    // `docs/errata/README.md` E12: a header or a tree node made in a free block's payload
+    // must not read the bytes it replaces, which the program may never have initialised.
+    // Only Miri sees such a read, so natively these tests check the results alone. Each of
+    // the four short ones is for one place where such a word is replaced.
+
+    /// Makes `len` payload bytes of `ptr` uninitialised again, as a program does that
+    /// stores a value with padding, or moves a `MaybeUninit`, into its allocation.
+    ///
+    /// # Safety
+    /// `ptr` must be valid for writes of `len` bytes that nothing else uses.
+    unsafe fn uninitialise(ptr: NonNull<u8>, len: usize) {
+        const CHUNK: usize = 4096;
+        let source = [const { MaybeUninit::<u8>::uninit() }; CHUNK];
+        for offset in (0..len).step_by(CHUNK) {
+            // SAFETY: `offset < len`, within the bytes `ptr` is valid for.
+            let to = unsafe { ptr.as_ptr().byte_add(offset) };
+            let count = CHUNK.min(len - offset);
+            // SAFETY: `source` holds `CHUNK >= count` bytes; `to` is valid for the
+            // `len - offset >= count` that are left; the two do not overlap.
+            unsafe { to.copy_from_nonoverlapping(source.as_ptr().cast::<u8>(), count) };
+        }
+    }
+
+    /// The whole payload a live allocation has, which may exceed its request.
+    ///
+    /// # Safety
+    /// `ptr` must be a live allocation of a `Tree`.
+    unsafe fn payload_size(ptr: NonNull<u8>) -> usize {
+        // SAFETY: `ptr` is a payload a `Tree` returned (this function's contract).
+        let bl = unsafe { block::ptr_get_block_header(ptr.as_ptr()) };
+        // SAFETY: `bl` is that allocation's live header.
+        unsafe { BlockHeader::size(bl) }
+    }
+
+    #[test]
+    fn split_does_not_read_the_bytes_it_replaces() {
+        let tree = Tree::new();
+        let a = tree.alloc(4096).expect("OS map failed");
+        // SAFETY: `a` is a live allocation of 4096 bytes.
+        unsafe { uninitialise(a, 4096) };
+        // SAFETY: `a` is a live allocation this `tree` produced.
+        unsafe { tree.free(a) };
+        // Takes the front of the block just freed; the rest gets a header inside `a`.
+        let b = tree.alloc(992).expect("the freed block has room");
+        assert_eq!(a, b);
+        // SAFETY: `b` is a live allocation this `tree` produced.
+        unsafe { tree.free(b) };
+        tree.purge();
+        assert_eq!(tree.allocated(), 0);
+    }
+
+    #[test]
+    fn shift_does_not_read_the_bytes_it_replaces() {
+        let tree = Tree::new();
+        let a = tree.alloc(4096).expect("OS map failed");
+        let gap = a.addr().get().next_multiple_of(64) - a.addr().get();
+        assert!(
+            (1..size_of::<BlockHeader>() + MIN_BLOCK_SIZE).contains(&gap),
+            "the gap must be shifted over, not split off"
+        );
+        // Only the bytes the moved header can land on, so that the split of the rest of
+        // the block reads initialised ones.
+        // SAFETY: `a` is a live allocation of 4096 bytes.
+        unsafe { uninitialise(a, 64) };
+        // SAFETY: `a` is a live allocation this `tree` produced.
+        unsafe { tree.free(a) };
+        let b = tree
+            .alloc_aligned(992, 64)
+            .expect("the freed block has room");
+        assert_eq!(b.addr().get(), a.addr().get() + gap);
+        // SAFETY: `b` is a live allocation this `tree` produced.
+        unsafe { tree.free(b) };
+        tree.purge();
+        assert_eq!(tree.allocated(), 0);
+    }
+
+    /// Frees three 512-byte blocks in turn, with used blocks between them. Freeing the
+    /// second puts the first in the tree, as a new node; freeing the third puts the second
+    /// there, chained to the first (the sizes are equal). The payload of block `dirty` is
+    /// uninitialised when it is freed.
+    fn insert_over_uninitialised(dirty: usize) {
+        let tree = Tree::new();
+        let blocks = [(); 3].map(|()| {
+            let block = tree.alloc(512).expect("OS map failed");
+            (block, tree.alloc(64).expect("OS map failed"))
+        });
+        for (i, (block, _)) in blocks.into_iter().enumerate() {
+            if i == dirty {
+                // SAFETY: `block` is a live allocation of 512 bytes.
+                unsafe { uninitialise(block, 512) };
+            }
+            // SAFETY: `block` is a live allocation this `tree` produced.
+            unsafe { tree.free(block) };
+        }
+        for (_, between) in blocks {
+            // SAFETY: `between` is a live allocation this `tree` produced.
+            unsafe { tree.free(between) };
+        }
+        tree.purge();
+        assert_eq!(tree.allocated(), 0);
+    }
+
+    #[test]
+    fn insert_does_not_read_the_bytes_the_node_replaces() {
+        insert_over_uninitialised(0);
+    }
+
+    #[test]
+    fn chained_insert_does_not_read_the_bytes_the_node_replaces() {
+        insert_over_uninitialised(1);
+    }
+
+    /// Random operations, each payload uninitialised from its first byte to its last.
+    #[test]
+    fn random_operations_never_read_uninitialised_payloads() {
+        const OPERATIONS: usize = 600;
+        let mut state = 77_777_u32;
+        let mut random = move |bound: usize| {
+            // xorshift32, seeded for reproducibility.
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            usize::try_from(state).expect("64-bit targets only") % bound
+        };
+        let tree = Tree::new();
+        let mut live: Vec<NonNull<u8>> = Vec::new();
+        for _ in 0..OPERATIONS {
+            let bound = 300 << (2 * random(4)); // up to 19,200 bytes
+            // Half of the sizes are equal, so that free blocks also chain in the tree.
+            let size = if random(2) == 0 {
+                512
+            } else {
+                1 + random(bound)
+            };
+            let alignment = 8_usize << random(8);
+            let operation = random(12);
+            if live.is_empty() || operation < 4 {
+                let new = if operation % 2 == 0 {
+                    tree.alloc(size)
+                } else {
+                    tree.alloc_aligned(size, alignment)
+                };
+                live.push(new.expect("OS map failed"));
+            } else {
+                let index = random(live.len());
+                let ptr = live.swap_remove(index);
+                match operation {
+                    4 | 5 => {
+                        // SAFETY: `ptr` is a live allocation this `tree` produced.
+                        let new = unsafe { tree.realloc(ptr, size) };
+                        live.push(new.expect("OS map failed"));
+                    }
+                    6 => {
+                        // `realloc_aligned` asks for a pointer that is already aligned.
+                        let alignment = alignment.min(1 << ptr.addr().trailing_zeros());
+                        // SAFETY: `ptr` is a live allocation this `tree` produced, aligned
+                        // to `alignment`.
+                        let new = unsafe { tree.realloc_aligned(ptr, size, alignment) };
+                        live.push(new.expect("OS map failed"));
+                    }
+                    7 => {
+                        // SAFETY: `ptr` is a live allocation this `tree` produced.
+                        let _ = unsafe { tree.resize(ptr, size) };
+                        live.push(ptr);
+                    }
+                    // SAFETY: `ptr` is a live allocation this `tree` produced, and is no
+                    // longer in `live`.
+                    _ => unsafe { tree.free(ptr) },
+                }
+            }
+            if operation < 8 {
+                if let Some(&ptr) = live.last() {
+                    // SAFETY: `ptr` is a live allocation this `tree` produced.
+                    let len = unsafe { payload_size(ptr) };
+                    // SAFETY: `ptr`'s payload is `len` bytes, used by this test alone.
+                    unsafe { uninitialise(ptr, len) };
+                }
+            } else if operation == 11 {
+                tree.purge();
+            }
+        }
+        for ptr in live {
+            // SAFETY: `ptr` is a live allocation this `tree` produced.
+            unsafe { tree.free(ptr) };
+        }
+        tree.purge();
+        assert_eq!(tree.allocated(), 0);
     }
 }

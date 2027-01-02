@@ -129,6 +129,12 @@ def next (m : σ) (bl : Addr) : Addr := mem bl + (size m bl).toNat
 truncates at 0 where the Rust's `debug_assert!` rules it out (a departure, module doc). -/
 def setNext (m : σ) (bl n : Addr) : σ := setSize m bl (BitVec.ofNat 64 (n - mem bl))
 
+/-- `BlockHeader::init_next`, `set_next` for a header being created: `size = next.addr() -
+mem.addr()`, then `raw_set_size_and_flags(this, size)`. It writes the whole word, both flag bits
+clear, and reads nothing (`docs/errata/README.md` E12). The subtraction truncates at 0 as in
+`setNext`. -/
+def initNext (m : σ) (bl n : Addr) : σ := wr m (sfAddr bl) (BitVec.ofNat 64 (n - mem bl))
+
 /-- `BlockHeader::prev`: `raw_prev(this)`, the header's first word. -/
 def prev (m : σ) (bl : Addr) : Addr := toAddr (rd m bl)
 
@@ -155,13 +161,13 @@ def unlink (m : σ) (this : Addr) : σ :=
   setNext m pv nx
 
 /-- `BlockHeader::link_after`: `set_prev(this, link)`; `link_next = next(link)`;
-`set_next(this, link_next)`; `this_next = next(this)`; `set_prev(this_next, this)`;
-`this_prev = prev(this)`; `set_next(this_prev, this)`. `this`'s flag bits are whatever its
-`size_and_flags` word held before (`set_size`'s read-modify-write). -/
+`init_next(this, link_next)`; `this_next = next(this)`; `set_prev(this_next, this)`;
+`this_prev = prev(this)`; `set_next(this_prev, this)`. Nothing `this` held before is read
+(`linkAfter_congr`), and its flag bits are clear. -/
 def linkAfter (m : σ) (this link : Addr) : σ :=
   let m := setPrev m this link
   let linkNext := next m link
-  let m := setNext m this linkNext
+  let m := initNext m this linkNext
   let thisNext := next m this
   let m := setPrev m thisNext this
   let thisPrev := prev m this
